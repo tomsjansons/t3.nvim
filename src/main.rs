@@ -219,8 +219,12 @@ fn cmd_placeholder() -> ! {
                 "  ↑↓ / j k          move; an open chat shows here as you go\n  Enter             open the chat (or jump into it) to type\n  Alt ←  /  Alt h   back to the board (Zellij's move-focus)",
             ));
             let mut o = std::io::stdout().lock();
-            let _ = write!(o, "{}", out.join("\n"));
-            let _ = o.flush();
+            if write!(o, "{}", out.join("\n")).and_then(|_| o.flush()).is_err() {
+                std::process::exit(0); // the pane is gone
+            }
+        }
+        if unsafe { libc::getppid() } == 1 {
+            std::process::exit(0); // orphaned: the session was killed
         }
         std::thread::sleep(std::time::Duration::from_millis(300));
     }

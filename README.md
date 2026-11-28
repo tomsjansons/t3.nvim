@@ -18,6 +18,16 @@ all removed by running `t3 update` on that machine:
 - a few of their threads (those with linked PRs, it seems) can't be read through the link at all;
   the board counts them in its footer.
 
+## Build
+
+```sh
+cargo build --release          # -> target/release/t3z; link or copy it onto your PATH
+ln -s ~/dev/t3-zellij/target/release/t3z ~/.local/bin/t3z
+```
+
+The Neovim plugin finds the binary at `$T3Z_BIN`, the repo's `target/release/t3z`, or `t3z` on PATH.
+After rebuilding, `t3z up --fresh` rewrites the layout to point at the new binary.
+
 ## Use
 
 ```sh

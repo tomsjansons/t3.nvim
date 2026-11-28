@@ -737,8 +737,9 @@ impl Board {
                 let mut buf = [0u8; 64];
                 let n = unsafe { libc::read(0, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
                 if n <= 0 {
-                    if n == 0 {
-                        break; // stdin closed
+                    let e = std::io::Error::last_os_error().raw_os_error();
+                    if n == 0 || !matches!(e, Some(libc::EINTR) | Some(libc::EAGAIN)) {
+                        break; // the pane's terminal is gone
                     }
                     continue;
                 }

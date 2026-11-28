@@ -6,7 +6,15 @@
 local M = {}
 
 local here = debug.getinfo(1, "S").source:sub(2)
-local T3Z = vim.fn.fnamemodify(here, ":p:h:h:h:h") .. "/t3z" -- nvim/lua/t3/init.lua -> repo root
+local ROOT = vim.fn.fnamemodify(here, ":p:h:h:h:h") -- nvim/lua/t3/init.lua -> repo root
+
+--- The t3z binary: $T3Z_BIN, the repo's release build, or `t3z` on PATH.
+local function t3z_bin()
+  for _, p in ipairs({ vim.env.T3Z_BIN or "", ROOT .. "/target/release/t3z", ROOT .. "/target/debug/t3z" }) do
+    if p ~= "" and vim.fn.executable(p) == 1 then return p end
+  end
+  return vim.fn.exepath("t3z") ~= "" and vim.fn.exepath("t3z") or "t3z"
+end
 local chats = {} -- buffer number (transcript or input) -> chat
 local IMG_LINE = "^%s*!%[(.-)%]%((.-)%)%s*$" -- ![name](path): attachments in the reply, images in the transcript
 
@@ -138,7 +146,7 @@ end
 
 local function start(chat)
   local partial = ""
-  local cmd = { vim.fn.exepath("python3"), T3Z, "bridge", chat.thread }
+  local cmd = { t3z_bin(), "bridge", chat.thread }
   if chat.env then vim.list_extend(cmd, { "--env", chat.env }) end
   if chat.keep then table.insert(cmd, "--keep") end
   chat.job = vim.fn.jobstart(cmd, {
