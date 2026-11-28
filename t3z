@@ -279,14 +279,15 @@ class T3:
 
 def thread_state(t: dict) -> str:
     st = t.get("status")
-    if (t.get("pendingRequestCount") or 0) > 0 or st == "waiting":
+    if (t.get("pendingRequestCount") or 0) > 0:
         return "needs_you"
     if st in ACTIVE:
         return "running"
     if t.get("settled") or t.get("archived"):
         return "settled"
-    # newer servers report waits directly; for older ones `_tail` comes from the thread's last items
-    if t.get("pendingBackgroundTasks") or t.get("blockedOnThreadWait") or t.get("_tail") == "waiting":
+    # newer servers report waits directly (status "waiting": the turn ended, background work is
+    # pending); for older ones `_tail` comes from the thread's last items
+    if st == "waiting" or t.get("pendingBackgroundTasks") or t.get("blockedOnThreadWait") or t.get("_tail") == "waiting":
         return "waiting"
     if t.get("_tail") == "limited":
         return "limited"

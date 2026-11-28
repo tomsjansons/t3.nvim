@@ -432,7 +432,7 @@ impl T3 {
 // ── thread states ──────────────────────────────────────────────────────────
 pub fn thread_state(t: &Obj) -> &'static str {
     let st = t.st("status");
-    if t.i("pendingRequestCount") > 0 || st == "waiting" {
+    if t.i("pendingRequestCount") > 0 {
         return "needs_you";
     }
     if ACTIVE.contains(&st) {
@@ -441,8 +441,9 @@ pub fn thread_state(t: &Obj) -> &'static str {
     if t.b("settled") || t.b("archived") {
         return "settled";
     }
-    // newer servers report waits directly; for older ones `_tail` comes from the thread's last items
-    if t.b("pendingBackgroundTasks") || t.b("blockedOnThreadWait") || t.st("_tail") == "waiting" {
+    // newer servers report waits directly (status "waiting": the turn ended, background work is
+    // pending); for older ones `_tail` comes from the thread's last items
+    if st == "waiting" || t.b("pendingBackgroundTasks") || t.b("blockedOnThreadWait") || t.st("_tail") == "waiting" {
         return "waiting";
     }
     if t.st("_tail") == "limited" {
@@ -558,4 +559,22 @@ pub fn request_questions(req: &Obj) -> Vec<Value> {
         return q;
     }
     req.get("request").map(|r| r.arr("questions")).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn waiting_is_not_needs_you() {
+        let t = |v: Value| thread_state(&obj(v));
+        // 0.1.13: turn ended, a background task is pending
+        assert_eq!(t(json!({"status": "waiting", "pendingBackgroundTasks": [{}], "blockedOnThreadWait": false})), "waiting");
+        assert_eq!(t(json!({"status": "waiting"})), "waiting");
+        assert_eq!(t(json!({"status": "waiting", "pendingRequestCount": 1})), "needs_you");
+        assert_eq!(t(json!({"status": "running", "pendingRequestCount": 2})), "needs_you");
+        assert_eq!(t(json!({"status": "waiting", "settled": true})), "settled");
+        assert_eq!(t(json!({"status": "completed", "blockedOnThreadWait": true})), "waiting");
+    }
 }
