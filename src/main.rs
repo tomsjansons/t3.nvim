@@ -265,6 +265,8 @@ fn run(cli: Cli) -> R<()> {
 }
 
 fn main() {
+    // die quietly on a closed pipe (`t3z list | head`), like other CLI tools
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
     if let Err(e) = run(Cli::parse()) {
         eprintln!("t3z: {e}");
         std::process::exit(1);
