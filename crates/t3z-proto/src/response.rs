@@ -1,0 +1,78 @@
+//! Typed `result`s for the calls that return more than an acknowledgement.
+//!
+//! Calls not listed here answer with [`Ack`] (`{}`); their effects arrive as events.
+use chrono::{DateTime, Utc};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use t3z_model::ThreadKey;
+
+use crate::event::EnvStatus;
+
+/// An empty success.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Ack {}
+
+/// `hello`'s result.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Welcome {
+    /// The daemon's t3z version.
+    pub version: String,
+    /// The daemon's protocol version.
+    pub protocol: u32,
+    /// The daemon's process id.
+    pub pid: u32,
+}
+
+/// One choice in `snooze.presets`' result.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SnoozeChoice {
+    /// What to pass as `snooze{preset_id}`; `"unsnooze"` and `"custom"` are the two extras.
+    pub id: String,
+    /// What to show (`"1 hour"`, `"Tomorrow 09:00"`, …).
+    pub label: String,
+    /// When it wakes, resolved now; absent for the extras.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<DateTime<Utc>>,
+}
+
+/// `snooze.presets`' result.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SnoozeChoices {
+    /// In menu order.
+    pub choices: Vec<SnoozeChoice>,
+}
+
+/// `projects`' result.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct Projects {
+    /// T3's project objects (`id`, `title`, `workspaceRoot`, …), archived and deleted ones left out.
+    pub projects: Vec<Map<String, Value>>,
+}
+
+/// `launch`'s result.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Launched {
+    /// The new thread.
+    #[schemars(with = "String")]
+    pub key: ThreadKey,
+}
+
+/// `status`' result.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Status {
+    /// The daemon's t3z version.
+    pub version: String,
+    /// The protocol version.
+    pub protocol: u32,
+    /// Its process id.
+    pub pid: u32,
+    /// Connected clients.
+    pub clients: u32,
+    /// Followed threads.
+    pub followed: u32,
+    /// Seconds since it started.
+    pub uptime_secs: u64,
+    /// Environments.
+    pub envs: Vec<EnvStatus>,
+}

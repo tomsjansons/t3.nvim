@@ -14,6 +14,9 @@ t3z-render = { path = "crates/t3z-render" }
 t3z-follow = { path = "crates/t3z-follow" }
 t3z-signals = { path = "crates/t3z-signals" }
 t3z-lifecycle = { path = "crates/t3z-lifecycle" }
+t3z-proto = { path = "crates/t3z-proto" }
+t3z-mcp = { path = "crates/t3z-mcp" }
+t3z-ops = { path = "crates/t3z-ops" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
@@ -23,6 +26,10 @@ textwrap = { version = "0.16", default-features = false }
 proptest = "1"
 insta = "1"
 chrono-tz = "0.10"
+schemars = { version = "1.2", features = ["chrono04"] }
+thiserror = "2"
+tempfile = "3"
+ureq = { version = "2.12", default-features = false, features = ["json"] }
 
 [profile.release]
 opt-level = 3

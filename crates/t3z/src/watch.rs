@@ -8,17 +8,17 @@ use chrono::Utc;
 use regex::Regex;
 use t3z_follow::{Config as FollowConfig, Follower, Meta, Next, Phase, ReadError, ReadRequest, ThreadEvent};
 use t3z_model::ThreadKey;
+use t3z_ops::images::{by_remote, sent_with};
+use t3z_ops::{remote_cache_path, send_with_files, FileSpec, ImageMap, RemoteFiles, SendCtx, SshRemoteFiles, T3Uploads, MAX_FETCH};
 use t3z_signals::{Attention, Ctx as SignalCtx, DoneMode, Snapshot, Tracker};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
-
-const MAX_FETCH: u64 = 20 * 1024 * 1024;
 
 /// The followed thread: the pure follower (transcript cursor, items, states) and the inbox
 /// signal tracker.
@@ -47,6 +47,8 @@ pub struct Watcher {
     ready: AtomicBool,
     printer: Mutex<Option<Printer>>,
     fetching: Mutex<HashSet<PathBuf>>,
+    remote: SshRemoteFiles,
+    images: ImageMap,
 }
 
 impl Watcher {
@@ -59,7 +61,7 @@ impl Watcher {
             .find(|e| e.id == env)
             .cloned()
             .unwrap_or_else(|| Env { id: env.clone(), label: take(&env, 8), local: false });
-        let key = ThreadKey::new(env.clone(), thread_id).map_err(|e| T3Error::Other(format!("{env}:{thread_id}: {e}")))?;
+        let key = ThreadKey::new(env.clone(), thread_id).map_err(|e| T3Error::Local(format!("{env}:{thread_id}: {e}")))?;
         let f = Follower::new(FollowConfig { env: envinfo.clone(), history });
         let w = Arc::new(Watcher {
             api,
@@ -78,6 +80,8 @@ impl Watcher {
             ready: AtomicBool::new(false),
             printer: Mutex::new(None),
             fetching: Mutex::new(HashSet::new()),
+            remote: SshRemoteFiles::new(cache_dir()),
+            images: ImageMap::new(ImageMap::default_path()),
         });
         if bridge {
             let w2 = Arc::downgrade(&w);
@@ -179,7 +183,7 @@ impl Watcher {
 
     // ── polling ────────────────────────────────────────────────────────────
     fn read(&self, req: ReadRequest) -> R<Obj> {
-        self.api.call(
+        self.api.tool(
             "t3_thread_read",
             json!({"environmentId": self.env_arg(), "threadId": self.tid, "view": "activity",
                    "maxCharsPerItem": 20000, "afterPosition": req.after_position, "limit": req.limit}),
@@ -211,7 +215,7 @@ impl Watcher {
             match step.next {
                 Next::Read(r) => req = r,
                 Next::Done | Next::Stale => return Ok(settled),
-                Next::Failed => return Err(res.err().unwrap_or_else(|| T3Error::Other("read failed".into()))),
+                Next::Failed => return Err(res.err().unwrap_or_else(|| T3Error::Local("read failed".into()))),
             }
         }
     }
@@ -325,7 +329,7 @@ impl Watcher {
     /// Copy an image from the thread's machine into the local cache, in the background.
     /// Returns the cache path at once; tells nvim ("image") when the file is there.
     fn fetch(self: &Arc<Self>, remote: &str) -> PathBuf {
-        let local = remote_cache_path(&self.env, remote);
+        let local = remote_cache_path(&remote_cache(), &self.env, remote);
         {
             let mut inflight = self.fetching.lock().unwrap();
             if local.is_file() || inflight.contains(&local) {
@@ -335,17 +339,9 @@ impl Watcher {
         }
         let (w, remote, local2) = (self.clone(), remote.to_string(), local.clone());
         std::thread::spawn(move || {
-            let _ = std::fs::create_dir_all(remote_cache());
-            let q = shell_quote(&remote);
-            let cmd = format!("test -f {q} && test $(stat -c %s {q}) -le {MAX_FETCH} && cat {q}");
-            let child = ssh_cmd(&ssh_host(&w.envinfo), &cmd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-            if let Some(out) = child.ok().and_then(|c| wait_with_timeout(c, Duration::from_secs(120))) {
-                if out.status.success() && !out.stdout.is_empty() {
-                    let tmp = PathBuf::from(format!("{}.part", local2.display()));
-                    if std::fs::write(&tmp, &out.stdout).is_ok() && std::fs::rename(&tmp, &local2).is_ok() {
-                        w.event("image", json!({"path": local2.to_string_lossy()}));
-                    }
-                }
+            let host = t3z_ops::ssh_host(&w.envinfo, &t3z_ops::remote::hosts_file());
+            if w.remote.fetch(&host, &remote, &local2, MAX_FETCH).is_ok() {
+                w.event("image", json!({"path": local2.to_string_lossy()}));
             }
         });
         local
@@ -357,20 +353,20 @@ impl Watcher {
     }
 
     fn send_text(&self, text: &str) -> R<Obj> {
-        self.api.call(
+        self.api.tool(
             "t3_thread_send",
             json!({"environmentId": self.env_arg(), "threadId": self.tid, "message": text, "mode": "auto"}),
         )
     }
 
     fn pending(&self) -> R<Vec<(String, Vec<Value>)>> {
-        let lst = self.api.call(
+        let lst = self.api.tool(
             "t3_pending_request",
             json!({"action": "list", "environmentId": self.env_arg(), "threadId": self.tid}),
         )?;
         let mut out = vec![];
         for rid in request_ids(&lst) {
-            let req = self.api.call(
+            let req = self.api.tool(
                 "t3_pending_request",
                 json!({"action": "read", "environmentId": self.env_arg(), "threadId": self.tid, "requestId": rid}),
             )?;
@@ -380,7 +376,7 @@ impl Watcher {
     }
 
     fn respond(&self, rid: &str, answers: &Value) -> R<Obj> {
-        self.api.call(
+        self.api.tool(
             "t3_pending_request",
             json!({"action": "respond", "environmentId": self.env_arg(), "threadId": self.tid,
                    "requestId": rid, "answers": answers}),
@@ -388,14 +384,14 @@ impl Watcher {
     }
 
     fn settle(&self) -> R<Obj> {
-        self.api.call(
+        self.api.tool(
             "t3_thread_organize",
             json!({"environmentId": self.env_arg(), "threadId": self.tid, "action": "settle"}),
         )
     }
 
     fn interrupt(&self) -> R<Obj> {
-        self.api.call("t3_thread_interrupt", json!({"environmentId": self.env_arg(), "threadId": self.tid}))
+        self.api.tool("t3_thread_interrupt", json!({"environmentId": self.env_arg(), "threadId": self.tid}))
     }
 
     /// One bridge command from nvim.
@@ -437,7 +433,7 @@ impl Watcher {
             Ok(())
         })();
         if let Err(e) = res {
-            let hint = if e.msg().contains("limit") {
+            let hint = if matches!(e, T3Error::ModeDenied { .. }) {
                 " (t3z's sign-in allows less than this thread's mode: run `t3z login`, pick Full access)"
             } else {
                 ""
@@ -446,92 +442,22 @@ impl Watcher {
         }
     }
 
-    /// Threads on this machine: real T3 attachments (they show in the app and on the phone).
-    /// Linked machines: T3 can't carry attachments over a link yet, so copy each file there
-    /// over SSH and tell the agent where it is, the way T3 words its own attachments.
+    /// Send with attachments (t3z-ops): T3 attachments on this machine, SSH copies to linked
+    /// ones. Tells nvim how it went.
     fn send_with_files(&self, text: &str, files: &[Value]) -> R<()> {
-        let mut found = vec![];
-        for f in files {
-            let path = expand_user(f.st("path"));
-            if !path.is_file() {
-                return err(format!("no such file: {}", path.display()));
-            }
-            let fname = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let mime = mime_guess::from_path(&path).first().map(|m| m.essence_str().to_string());
-            let mime = mime.unwrap_or_else(|| "application/octet-stream".into());
-            let kind = if ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(&mime.as_str()) { "image" } else { "file" };
-            found.push((path, f.s("name").map(String::from).unwrap_or(fname), mime, kind));
-        }
-        if self.envinfo.local {
-            let mut atts = vec![];
-            for (path, name, mime, kind) in &found {
-                let data = std::fs::read(path).map_err(|e| T3Error::Other(format!("{}: {e}", path.display())))?;
-                let up = self.api.call(
-                    "t3_attachment_prepare_upload",
-                    json!({"upload": {"type": kind, "name": name, "mimeType": mime, "sizeBytes": data.len()}}),
-                )?;
-                let url = match up.s("uploadUrl") {
-                    Some(u) => u.to_string(),
-                    None => server_origin()?.trim_end_matches('/').to_string() + up.st("relativeUrl"),
-                };
-                ureq::post(&url)
-                    .timeout(Duration::from_secs(60))
-                    .set("Content-Type", mime)
-                    .set("Authorization", &format!("Bearer {}", self.api.token))
-                    .send_bytes(&data)
-                    .map_err(|e| T3Error::Other(format!("uploading {name}: {e}")))?;
-                atts.push(json!({"type": kind, "id": up.st("attachmentId"), "name": name, "mimeType": mime,
-                                 "sizeBytes": data.len()}));
-            }
-            self.api.call(
-                "t3_thread_send_attachments",
-                json!({"threadId": self.tid, "message": text, "attachments": atts}),
-            )?;
-            let local: Vec<String> =
-                found.iter().filter(|f| f.3 == "image").map(|f| f.0.to_string_lossy().into_owned()).collect();
-            if !local.is_empty() {
-                let key = text_key(&self.tid, text);
-                remember_images(|m| set_in(m, "by_text", &key, json!(local)));
-            }
-            self.event("info", json!({"msg": format!("sent with {} attachment(s)", atts.len())}));
-            return Ok(());
-        }
-        let host = ssh_host(&self.envinfo);
-        let mut notes = vec![];
-        for (path, name, _mime, kind) in &found {
-            let remote = format!("/tmp/t3z/{}{}", take(&random_hex(), 12), suffix_lower(&path.to_string_lossy()));
-            let fh = std::fs::File::open(path).map_err(|e| T3Error::Other(e.to_string()))?;
-            let child = ssh_cmd(&host, &format!("mkdir -p /tmp/t3z && cat > {}", shell_quote(&remote)))
-                .stdin(fh)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped())
-                .spawn();
-            let out = child.ok().and_then(|c| wait_with_timeout(c, Duration::from_secs(120)));
-            if !out.as_ref().map(|o| o.status.success()).unwrap_or(false) {
-                let stderr = out.map(|o| String::from_utf8_lossy(&o.stderr).trim().to_string()).unwrap_or("timed out".into());
-                return err(format!(
-                    "copying {name} to {host} over SSH failed: {} (set the SSH host for {} in {})",
-                    take(&stderr, 200),
-                    self.envinfo.label,
-                    conf_dir().join("hosts.json").display()
-                ));
-            }
-            notes.push(format!(
-                "[Attached {} \"{name}\" is saved at: {remote}]",
-                if *kind == "image" { "image" } else { "file" }
-            ));
-            if *kind == "image" {
-                let l = path.to_string_lossy().into_owned();
-                remember_images(|m| set_in(m, "by_remote", &remote, json!(l)));
-            }
-        }
-        let message = format!(
-            "{}{}",
-            if text.trim().is_empty() { String::new() } else { format!("{}\n\n", text.trim_end()) },
-            notes.join("\n")
-        );
-        self.send_text(&message)?;
-        self.event("info", json!({"msg": format!("sent; {} file(s) copied to {host}:/tmp/t3z", notes.len())}));
+        let files: Vec<FileSpec> = files.iter().map(FileSpec::from_value).collect();
+        let uploads = T3Uploads { api: &self.api, origin: self.api.origin().to_string(), token: self.api.token.clone() };
+        let hosts = t3z_ops::remote::hosts_file();
+        let ctx = SendCtx {
+            env: &self.envinfo,
+            thread_id: &self.tid,
+            uploads: &uploads,
+            remote: &self.remote,
+            images: &self.images,
+            hosts_file: &hosts,
+        };
+        let info = send_with_files(&ctx, text, &files)?;
+        self.event("info", json!({"msg": info}));
         Ok(())
     }
 
@@ -567,7 +493,7 @@ impl Watcher {
         let w = self.clone();
         std::thread::spawn(move || {
             if let Err(e) = w.send_text(&text) {
-                let hint = if e.msg().contains("limit") {
+                let hint = if matches!(e, T3Error::ModeDenied { .. }) {
                     "\n  t3z's sign-in allows less than this thread's mode: run `t3z login` and pick Full access"
                 } else {
                     ""
@@ -689,7 +615,7 @@ impl Watcher {
 
     pub fn run_plain(self: Arc<Self>) -> R<()> {
         self.poll_once(true)?;
-        let mut rl = rustyline::DefaultEditor::new().map_err(|e| T3Error::Other(e.to_string()))?;
+        let mut rl = rustyline::DefaultEditor::new().map_err(|e| T3Error::Local(e.to_string()))?;
         if let Ok(p) = rl.create_external_printer() {
             *self.printer.lock().unwrap() = Some(Box::new(p));
         }
@@ -746,13 +672,13 @@ struct BridgeImages<'a> {
 
 impl BridgeImages<'_> {
     fn map(&mut self) -> &Value {
-        self.map.get_or_insert_with(image_map)
+        self.map.get_or_insert_with(|| self.w.images.load())
     }
 }
 
 impl ImageResolver for BridgeImages<'_> {
     fn resolve(&mut self, path: &str) -> Option<String> {
-        if let Some(l) = self.map().get("by_remote").and_then(|b| b.s(path)) {
+        if let Some(l) = by_remote(self.map(), path) {
             return Some(l.to_string()); // something t3z itself sent there
         }
         let remote = !self.w.envinfo.local;
@@ -767,112 +693,11 @@ impl ImageResolver for BridgeImages<'_> {
     }
 
     fn sent_with(&mut self, text: &str) -> Vec<String> {
-        let key = text_key(&self.w.tid, text);
-        let list = self.map().get("by_text").and_then(|b| b.get(&key)).and_then(|l| l.as_array()).cloned().unwrap_or_default();
-        list.iter().filter_map(|l| l.as_str()).filter(|l| Path::new(l).is_file()).map(String::from).collect()
+        let tid = self.w.tid.clone();
+        sent_with(self.map(), &tid, text)
     }
-}
-
-fn image_map_path() -> PathBuf {
-    cache_dir().join("images.json")
-}
-
-/// Which local files went with what t3z sent, so the transcript can show them:
-/// by_text: hash(thread + message) -> [local paths]   (threads on this machine)
-/// by_remote: remote /tmp/t3z path -> local path       (threads on linked machines)
-fn image_map() -> Value {
-    std::fs::read_to_string(image_map_path())
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .filter(|v| v.is_object())
-        .unwrap_or_else(|| json!({"by_text": {}, "by_remote": {}}))
-}
-
-fn remember_images(update: impl FnOnce(&mut Value)) {
-    static LOCK: Mutex<()> = Mutex::new(());
-    let _g = LOCK.lock().unwrap();
-    let mut m = image_map();
-    update(&mut m);
-    let _ = std::fs::create_dir_all(cache_dir());
-    let _ = std::fs::write(image_map_path(), m.to_string());
-}
-
-fn set_in(m: &mut Value, section: &str, key: &str, v: Value) {
-    if !m.get(section).map(|s| s.is_object()).unwrap_or(false) {
-        m[section] = json!({});
-    }
-    m[section][key] = v;
-}
-
-fn text_key(tid: &str, text: &str) -> String {
-    sha1_hex(&format!("{tid}\n{}", text.trim()))
 }
 
 fn remote_cache() -> PathBuf {
     cache_dir().join("remote")
-}
-
-fn remote_cache_path(env_id: &str, remote: &str) -> PathBuf {
-    let digest = take(&sha1_hex(&format!("{env_id}:{remote}")), 16);
-    remote_cache().join(format!("{digest}{}", suffix_lower(remote)))
-}
-
-/// ssh with a shared connection (ControlMaster), so repeated copies/fetches are quick.
-fn ssh_cmd(host: &str, remote_cmd: &str) -> Command {
-    let ctl = cache_dir().join("ssh-%C");
-    let _ = std::fs::create_dir_all(cache_dir());
-    let mut c = Command::new("ssh");
-    c.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ControlMaster=auto", "-o"])
-        .arg(format!("ControlPath={}", ctl.display()))
-        .args(["-o", "ControlPersist=120", host, remote_cmd]);
-    c
-}
-
-/// SSH host for a linked machine: ~/.config/t3z/hosts.json ({"<label or env id>": "host"}),
-/// else the machine's T3 label (works when it's a hostname, an ssh alias or a tailnet name).
-fn ssh_host(env: &Env) -> String {
-    let hosts = std::fs::read_to_string(conf_dir().join("hosts.json"))
-        .ok()
-        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
-        .unwrap_or(json!({}));
-    hosts.s(&env.id).or(hosts.s(&env.label)).unwrap_or(&env.label).to_string()
-}
-
-fn shell_quote(s: &str) -> String {
-    if !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "@%+=:,./-_".contains(c)) {
-        return s.to_string();
-    }
-    format!("'{}'", s.replace('\'', "'\"'\"'"))
-}
-
-fn expand_user(p: &str) -> PathBuf {
-    match p.strip_prefix("~/") {
-        Some(rest) => home().join(rest),
-        None if p == "~" => home(),
-        None => PathBuf::from(p),
-    }
-}
-
-fn random_hex() -> String {
-    use std::io::Read;
-    let mut b = [0u8; 16];
-    if let Ok(mut f) = std::fs::File::open("/dev/urandom") {
-        let _ = f.read_exact(&mut b);
-    }
-    b.iter().map(|x| format!("{x:02x}")).collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keys_match_python() {
-        // values computed with the Python t3z
-        assert_eq!(text_key("t1", " hello \n"), sha1_hex("t1\nhello"));
-        assert_eq!(shell_quote("/tmp/t3z/a b.png"), "'/tmp/t3z/a b.png'");
-        assert_eq!(shell_quote("/tmp/t3z/ab.png"), "/tmp/t3z/ab.png");
-        assert!(attached_re().is_match("[Attached image \"x.png\" is saved at: /tmp/t3z/abc.png]"));
-        assert!(md_image_re().is_match("![x](/tmp/a.png)"));
-    }
 }

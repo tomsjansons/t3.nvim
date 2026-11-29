@@ -17,6 +17,7 @@ serde_json = "1"
 t3z-model = { path = "../crates/t3z-model" }
 t3z-render = { path = "../crates/t3z-render" }
 t3z-follow = { path = "../crates/t3z-follow" }
+t3z-proto = { path = "../crates/t3z-proto" }
 
 [[bin]]
 name = "tail_state"
@@ -49,6 +50,20 @@ bench = false
 [[bin]]
 name = "follower"
 path = "fuzz_targets/follower.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "proto_decode"
+path = "fuzz_targets/proto_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "proto_typed"
+path = "fuzz_targets/proto_typed.rs"
 test = false
 doc = false
 bench = false

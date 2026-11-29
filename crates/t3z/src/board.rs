@@ -150,7 +150,7 @@ impl Shared {
                                 continue;
                             }
                             let tail = pool[k]
-                                .call(
+                                .tool(
                                     "t3_thread_read",
                                     json!({"environmentId": eid, "threadId": tid, "view": "activity",
                                            "afterPosition": (count - 25).max(0), "limit": 25, "maxCharsPerItem": 400}),
@@ -658,7 +658,7 @@ impl Board {
             }
         }
         self.say(c(DIM, "starting thread…"));
-        let res = match self.api.call_t("t3_thread_launch", 120.0, args) {
+        let res = match self.api.call("t3_thread_launch", args, std::time::Duration::from_secs(120)) {
             Ok(r) => r,
             Err(e) => return self.say(c("38;5;160", &format!("start failed: {e}"))),
         };
@@ -678,7 +678,7 @@ impl Board {
         let until_iso = until.map(|u| u.with_timezone(&Utc).to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
         self.say(c(DIM, &format!("{action}…")));
         let api = if env.local { &self.api } else { &self.remote_api };
-        let res = api.call(
+        let res = api.tool(
             "t3_thread_organize",
             json!({"environmentId": if env.local { None } else { Some(&env.id) }, "threadId": t.st("threadId"),
                    "action": action, "snoozedUntil": until_iso}),
