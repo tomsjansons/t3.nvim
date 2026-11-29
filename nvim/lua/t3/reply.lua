@@ -68,6 +68,7 @@ function R.on_write(chat, command)
   local text, files = R.split(lines)
   vim.bo[chat.ibuf].modified = false
   if text == "" and #files == 0 then return end
+  if chat.closed then return vim.notify("t3: this chat was closed; :T3 to open it again", vim.log.levels.WARN) end
   local slash = #files == 0 and text:match("^/(%w+)%s*$")
   if slash then
     command(slash, chat)

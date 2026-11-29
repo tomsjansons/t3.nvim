@@ -130,6 +130,7 @@ function C.on_event(chat, method, ev)
     chat.meta = ev
     pcall(vim.api.nvim_buf_set_name, chat.tbuf, "t3://" .. (ev.machine or "") .. "/" .. (ev.title or ""))
     C.redraw_bars(chat)
+    rename_pane(chat)
   elseif method == "state" then
     chat.status = ev
     if ev.state ~= "settled" then chat.settled = false end

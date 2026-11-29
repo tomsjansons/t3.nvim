@@ -158,7 +158,7 @@ T.test("a newer daemon: told once to restart Neovim, nothing shut down", functio
   T.eq(s.c.state, "outdated")
   T.eq(#s.fake:got("shutdown"), 0)
   T.eq(#s.notes, 1)
-  T.eq(s.notes[1].msg, "t3: t3z was updated; restart Neovim")
+  T.match(s.notes[1].msg, "^t3: t3z was updated: the daemon runs 0%.2%.0%+300, this Neovim speaks for 0%.2%.0%+200 %(.*fake_t3z%.sh%); restart Neovim$")
   s.c:request("status", nil, function(err) table.insert(errs, err) end)
   T.eq(#errs, 2)
   T.eq(errs[2].kind, "version")
@@ -275,6 +275,113 @@ T.test("version_of runs --print-version once per binary path and mtime", functio
   local v, why = client.version_of(dir .. "/missing")
   T.eq(v, nil)
   T.match(why, "no t3z binary")
+end)
+
+T.test("the version is read once and kept: a rebuild makes this Neovim outdated", function()
+  local dir = T.tmpdir()
+  vim.env.XDG_CACHE_HOME = dir .. "/cache"
+  local bin = dir .. "/t3z"
+  vim.fn.writefile({ "#!/bin/sh", "echo 0.2.0+100" }, bin)
+  vim.fn.setfperm(bin, "rwxr-xr-x")
+  local s = setup({ client = { version = false, bin = bin } })
+  s.c.version = nil
+  s.c:request("status", nil, function() end)
+  T.wait(function() return s.c.state == "up" end, "up")
+  T.eq(s.c.version, "0.2.0+100")
+  -- rebuilt (newer) on disk; the daemon restarts as the new build
+  vim.fn.writefile({ "#!/bin/sh", "echo 0.2.0+200" }, bin)
+  vim.uv.fs_utime(bin, os.time() + 5, os.time() + 5)
+  s.fake:stop()
+  local fake2 = Fake.start(s.sock, { version = "0.2.0+200" })
+  table.insert(live, fake2)
+  s.c:open("L:t", {}, function() end)
+  T.wait(function() return s.c.state == "outdated" end, "outdated", 8000)
+  T.eq(fake2.hellos[1].version, "0.2.0+100", "still the version it was loaded with")
+  T.eq(#fake2:got("shutdown"), 0)
+end)
+
+T.test("a call made with no daemon fails at its deadline", function()
+  local s = setup({ fake = false, client = { spawn = false } })
+  local err
+  local t0 = vim.uv.now()
+  s.c:request("status", nil, function(e) err = e end, { timeout_ms = 150 })
+  T.wait(function() return err end, "the failure", 3000)
+  T.eq(err.kind, "transport")
+  T.ok(vim.uv.now() - t0 < 1000, "at its deadline, not the backoff's")
+  T.eq(#s.c.queue, 0)
+end)
+
+T.test("an old daemon that refuses to stop: give up, say so", function()
+  local s = setup({ client = { version = "0.2.0+200" }, fake = { version = "0.2.0+100" } })
+  s.fake:on("shutdown", function() return nil, { code = -32005, message = "busy", data = { kind = "transport" } } end)
+  local err
+  s.c:request("status", nil, function(e) err = e end)
+  T.wait(function() return err end, "the failure")
+  T.eq(s.c.state, "down")
+  T.match(s.notes[1].msg, "didn't stop for this Neovim's 0%.2%.0%+200")
+end)
+
+T.test("verbose is kept across a reconnect", function()
+  local s = setup()
+  s.c:open("L:t", {}, function() end)
+  T.wait(function() return #s.fake:got("thread.open") == 1 end, "open")
+  local on
+  s.c:toggle_verbose("L:t", function(_, v) on = v end)
+  T.wait(function() return on ~= nil end, "verbose")
+  T.eq(on, true)
+  T.eq(s.fake:got("verbose")[1].params, { key = "L:t", on = true })
+  s.fake:conn(1):close()
+  T.wait(function() return #s.fake:got("verbose") == 2 end, "verbose again after the reopen")
+  T.eq(s.fake:got("verbose")[2].conn, 2)
+  T.eq(s.fake:got("verbose")[2].params, { key = "L:t", on = true })
+end)
+
+T.test("a frame near 1 MiB in many pieces arrives; one over it drops the connection", function()
+  local s = setup()
+  local got
+  s.fake:on("thread.open", function(_, conn)
+    local big = string.rep("x", 900 * 1024)
+    local line = vim.json.encode({ jsonrpc = "2.0", method = "append", params = { key = "L:t", seq = 1, lines = { big } } }) .. "\n"
+    vim.schedule(function()
+      for i = 1, #line, 8192 do conn:raw(line:sub(i, i + 8191)) end
+    end)
+  end)
+  s.c:open("L:t", {}, function(m, p) got = p.lines[1] end)
+  T.wait(function() return got end, "the big frame")
+  T.eq(#got, 900 * 1024)
+  vim.schedule(function()
+    local c = s.fake:conn(1)
+    for _ = 1, 140 do c:raw(string.rep("y", 8192)) end
+  end)
+  T.wait(function() return #s.fake.hellos == 2 end, "a new connection")
+end)
+
+T.test("a missing binary: chats keep retrying until it is there", function()
+  local dir = T.tmpdir()
+  vim.env.XDG_CACHE_HOME = dir .. "/cache"
+  local bin = dir .. "/t3z"
+  local s = setup({ client = { bin = bin, max_backoff_ms = 200 } })
+  s.c.version = nil
+  s.c:open("L:t", {}, function() end)
+  T.wait(function() return s.c.state == "down" end, "down")
+  T.match(s.notes[1].msg, "no t3z binary")
+  vim.fn.writefile({ "#!/bin/sh", "echo 0.2.0+100" }, bin)
+  vim.fn.setfperm(bin, "rwxr-xr-x")
+  T.wait(function() return #s.fake:got("thread.open") == 1 end, "the open", 5000)
+  T.eq(#s.notes, 1, "said once")
+end)
+
+T.test("the version cache keeps one entry per binary", function()
+  local dir = T.tmpdir()
+  vim.env.XDG_CACHE_HOME = dir .. "/cache"
+  local bin = dir .. "/t3z"
+  vim.fn.writefile({ "#!/bin/sh", "echo 1.0.0+1" }, bin)
+  vim.fn.setfperm(bin, "rwxr-xr-x")
+  client.version_of(bin)
+  vim.uv.fs_utime(bin, os.time() + 9, os.time() + 9)
+  client.version_of(bin)
+  local disk = vim.json.decode(table.concat(vim.fn.readfile(dir .. "/cache/nvim/t3z-version.json"), ""))
+  T.eq(vim.tbl_count(disk), 1)
 end)
 
 T.run()

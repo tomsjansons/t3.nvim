@@ -65,6 +65,10 @@ function M.version_of(bin)
   local v = res.code == 0 and vim.trim(res.stdout or "") or ""
   if v == "" then return nil, path .. " serve --print-version failed: " .. vim.trim(res.stderr or "") end
   versions[id] = v
+  -- one entry per binary: the build it was last seen as
+  for k in pairs(disk) do
+    if k:sub(1, #path + 1) == path .. "\0" then disk[k] = nil end
+  end
   disk[id] = v
   pcall(function()
     vim.fn.mkdir(vim.fn.fnamemodify(file, ":h"), "p")
@@ -90,7 +94,8 @@ local function absent(err)
 end
 
 --- A new client. opts (all optional):
----   socket, bin, version (else from `bin`), role ("main" | "aux"; else $T3Z_ROLE, else aux),
+---   socket, bin, version (else `bin`'s, read once at the first hello and kept: a rebuild
+---   later makes this Neovim outdated, not newer), role ("main" | "aux"; else $T3Z_ROLE, else aux),
 ---   spawn (false: never start a daemon), timeout_ms (per request, 90 s), max_backoff_ms (8 s),
 ---   idle_close_ms (aux: hang up this long after the last chat closed; 0 = never; 60 s),
 ---   notify (function(msg, level); vim.notify).
@@ -114,7 +119,7 @@ function M.new(opts)
   self.subs = {}     -- key -> { params, on_event, last_seq }
   self.handlers = {} -- method -> { fn, … } (events without a key, and every `reset`)
   self.listeners = {} -- fn(state, msg) on status changes
-  self.buf = ""
+  self.parts, self.part_len = {}, 0 -- a partial frame
   self.backoff = 50
   self.failing_since = nil
   self.last_spawn = nil
@@ -148,10 +153,16 @@ end
 
 -- ── handlers ──
 
---- Call fn(params, method) for every `method` notification without a key (and every `reset`).
+--- Call fn(params, method) for every `method` notification without a key, or for a key no
+--- chat here follows (and every `reset`). Returns a function that removes the handler.
 function Client:on(method, fn)
   self.handlers[method] = self.handlers[method] or {}
   table.insert(self.handlers[method], fn)
+  return function()
+    for i, f in ipairs(self.handlers[method] or {}) do
+      if f == fn then return table.remove(self.handlers[method], i) end
+    end
+  end
 end
 
 -- ── the socket ──
@@ -170,7 +181,7 @@ function Client:connect()
   local pipe = uv.new_pipe(false)
   self.pipe = pipe
   self.greeted = false
-  self.buf = ""
+  self.parts, self.part_len = {}, 0
   pipe:connect(self.socket, vim.schedule_wrap(function(err)
     if self.pipe ~= pipe then return end -- given up on meanwhile
     if err then
@@ -202,18 +213,31 @@ function Client:maybe_spawn()
     if not k:match("^ZELLIJ") then table.insert(env, k .. "=" .. v) end
   end
   local handle
-  handle = uv.spawn(self.bin or M.bin(), {
+  handle = uv.spawn(self:binary(), {
     args = { "serve", "--detach", "--socket", self.socket },
     env = env,
     detached = true,
   }, function() if handle then handle:close() end end)
-  if not handle then self.msg = "can't start " .. (self.bin or M.bin()) end
+  if not handle then self.msg = "can't start " .. self:binary() end
+end
+
+--- The t3z this client starts daemons with and takes its version from (resolved once).
+function Client:binary()
+  if not self.bin then
+    local b = M.bin()
+    self.bin = vim.fn.exepath(b) ~= "" and vim.fn.exepath(b) or b
+  end
+  return self.bin
 end
 
 function Client:retry(why)
   self.failing_since = self.failing_since or now_ms()
   local long = now_ms() - self.failing_since >= self.max_backoff_ms
   self:set_state(long and "down" or (self.ever_up and "reconnecting" or "connecting"), long and tostring(why) or nil)
+  if long then
+    -- calls that waited this long for a connection fail now (chats keep retrying)
+    self:fail_queue({ kind = "transport", message = "no t3z daemon: " .. tostring(why) })
+  end
   local wait = self.backoff
   self.backoff = math.min(self.backoff * 2, self.max_backoff_ms)
   local timer = uv.new_timer()
@@ -241,13 +265,11 @@ function Client:lost(why)
   end
   local was_up = self.greeted
   self.greeted = false
+  local replacing = self.replacing
+  self.replacing = false
   self:fail_pending({ kind = "transport", message = "the daemon hung up" })
-  if self.state == "outdated" then return end
-  if self.replacing then
-    -- the old daemon went as asked: start ours at once
-    self.replacing = false
-    self.backoff = 50
-  end
+  if self.state == "outdated" or self.state == "down" and self.gave_up then return end
+  if replacing then self.backoff = 50 end -- the old daemon went as asked: start ours at once
   if not self:wanted() then return self:set_state("idle") end
   if was_up then self.failing_since = nil end
   self:retry(why)
@@ -262,19 +284,36 @@ function Client:fail_pending(err)
   end
 end
 
---- Bytes from the socket: whole lines are frames; a partial line waits for the rest.
+--- Bytes from the socket: whole lines are frames; a partial line waits for the rest (kept
+--- as pieces, joined once its newline comes).
 function Client:feed(data)
-  self.buf = self.buf .. data
-  while true do
-    local nl = self.buf:find("\n", 1, true)
-    if not nl then break end
-    local line = self.buf:sub(1, nl - 1)
-    self.buf = self.buf:sub(nl + 1)
-    if line:match("%S") then self:frame(line) end
+  local nl = data:find("\n", 1, true)
+  if not nl then
+    table.insert(self.parts, data)
+    self.part_len = self.part_len + #data
+    if self.part_len > proto.MAX_FRAME then
+      self.parts, self.part_len = {}, 0
+      self:lost("a frame over 1 MiB")
+    end
+    return
   end
-  if #self.buf > proto.MAX_FRAME then
-    self.buf = ""
-    self:lost("a frame over 1 MiB")
+  local pipe = self.pipe
+  table.insert(self.parts, data)
+  local buf = table.concat(self.parts)
+  self.parts, self.part_len = {}, 0
+  local from = 1
+  while true do
+    nl = buf:find("\n", from, true)
+    if not nl then break end
+    local line = buf:sub(from, nl - 1)
+    from = nl + 1
+    if line:find("%S") then self:frame(line) end
+    if self.pipe ~= pipe then return end -- a frame ended this connection
+  end
+  if from <= #buf then
+    local rest = buf:sub(from)
+    if #rest > proto.MAX_FRAME then return self:lost("a frame over 1 MiB") end
+    self.parts, self.part_len = { rest }, #rest
   end
 end
 
@@ -337,6 +376,7 @@ function Client:send_now(method, params, cb, timeout_ms)
       if self.pending[id] ~= entry then return end
       self.pending[id] = nil
       entry.cb({ kind = "transport", message = "no answer from the daemon (" .. method .. ")" })
+      self:touch()
     end))
   end
   self.pending[id] = entry
@@ -352,13 +392,27 @@ end
 function Client:request(method, params, cb, opts)
   opts = opts or {}
   if self.state == "outdated" then
-    if cb then cb({ kind = "version", message = "t3z was updated; restart Neovim" }) end
+    if cb then cb({ kind = "version", message = self.msg or "t3z was updated; restart Neovim" }) end
     return
   end
   if self.greeted then
     return self:send_now(method, params, cb, opts.timeout_ms)
   end
-  table.insert(self.queue, { method = method, params = params, cb = cb, timeout_ms = opts.timeout_ms })
+  -- the deadline runs from now, connection time included
+  local t = opts.timeout_ms or self.timeout_ms
+  local r = { method = method, params = params, cb = cb, deadline = now_ms() + t }
+  r.timer = uv.new_timer()
+  r.timer:start(t, 0, vim.schedule_wrap(function()
+    pcall(r.timer.close, r.timer)
+    for i, q in ipairs(self.queue) do
+      if q == r then
+        table.remove(self.queue, i)
+        if cb then cb({ kind = "transport", message = "no t3z daemon answered (" .. method .. ")" }) end
+        return self:touch()
+      end
+    end
+  end))
+  table.insert(self.queue, r)
   self:touch()
   self:connect()
 end
@@ -366,18 +420,23 @@ end
 function Client:flush_queue()
   local q = self.queue
   self.queue = {}
-  for _, r in ipairs(q) do self:send_now(r.method, r.params, r.cb, r.timeout_ms) end
+  for _, r in ipairs(q) do
+    pcall(r.timer.close, r.timer)
+    self:send_now(r.method, r.params, r.cb, math.max(1, r.deadline - now_ms()))
+  end
 end
 
 -- ── hello and the version handshake ──
 
 function Client:hello_params()
-  local version = self.version
-  if not version then
-    local v, why = M.version_of(self.bin or M.bin())
+  if not self.version then
+    -- pinned: this Neovim's Lua is the plugin as it was loaded, so it keeps speaking for the
+    -- build it found first; a rebuilt binary makes it outdated (told to restart)
+    local v, why = M.version_of(self:binary())
     if not v then return nil, why end
-    version = v
+    self.version = v
   end
+  local version = self.version
   local h = { role = self.role, version = version, protocol = proto.PROTOCOL, pid = uv.os_getpid() }
   local session, pane = vim.env.ZELLIJ_SESSION_NAME, tonumber(vim.env.ZELLIJ_PANE_ID or "")
   if session and session ~= "" and pane then h.zellij = { session = session, pane_id = pane } end
@@ -387,13 +446,17 @@ end
 function Client:hello()
   local h, why = self:hello_params()
   if not h then
+    if self.msg ~= why then self.notify("t3: " .. why, vim.log.levels.ERROR) end
     self:set_state("down", why)
-    self.notify("t3: " .. why, vim.log.levels.ERROR)
-    -- nothing to say hello with: no retries until the next call
     local pipe = self.pipe
     self.pipe = nil
     if pipe then pcall(pipe.close, pipe) end
     self:fail_queue({ kind = "transport", message = why })
+    -- open chats keep trying (the binary may be mid-build); otherwise wait for the next call
+    if next(self.subs) ~= nil then
+      self.failing_since = self.failing_since or (now_ms() - self.max_backoff_ms)
+      self:retry(why)
+    end
     return
   end
   self:send_now("hello", h, function(err, welcome)
@@ -404,6 +467,7 @@ function Client:hello()
       self.backoff = 50
       self.failing_since = nil
       self.replaced = false
+      self.gave_up = false
       self:set_state("up")
       for key, sub in pairs(self.subs) do self:send_open(key, sub, true) end
       self:flush_queue()
@@ -419,35 +483,49 @@ end
 function Client:fail_queue(err)
   local q = self.queue
   self.queue = {}
-  for _, r in ipairs(q) do if r.cb then pcall(r.cb, err) end end
+  for _, r in ipairs(q) do
+    pcall(r.timer.close, r.timer)
+    if r.cb then pcall(r.cb, err) end
+  end
 end
 
 function Client:version_mismatch(ours, err)
   self:send_now("status", nil, function(_, st)
-    local theirs = type(st) == "table" and st.version or ""
+    local theirs = type(st) == "table" and st.version or "?"
     if proto.replaces(ours, theirs) and not self.replaced then
       -- an older daemon: ask it to go; when it hangs up, `lost` starts ours
       self.replaced = true
       self.replacing = true
       self.backoff = 50
-      self:send_now("shutdown", { graceful = true }, function() end, 10000)
+      self:send_now("shutdown", { graceful = true }, function(serr)
+        if serr and self.replacing then
+          -- no answer, or a refusal, and it didn't hang up: don't wait forever
+          self.replacing = false
+          self:give_up("down", string.format("the t3z daemon (%s) didn't stop for this Neovim's %s (%s): %s",
+            theirs, ours, self:binary(), serr.message))
+        end
+      end, 10000)
       return
     end
     if proto.replaces(ours, theirs) then
-      self:give_up("down", "the daemon still runs t3z " .. theirs .. " after a restart: " .. err.message)
+      self:give_up("down", string.format(
+        "the daemon still runs t3z %s after it was asked to make way for %s (%s): %s",
+        theirs, ours, self:binary(), err.message))
       return
     end
-    self:give_up("outdated", "t3z was updated (the daemon runs " .. theirs .. "); restart Neovim")
+    self:give_up("outdated", string.format(
+      "t3z was updated: the daemon runs %s, this Neovim speaks for %s (%s); restart Neovim",
+      theirs, ours, self:binary()))
   end, 5000)
 end
 
 --- Stop: no more reconnects; queued and pending calls fail.
 function Client:give_up(state, msg)
+  self.gave_up = true
   self:set_state(state, msg)
   if not self.told_outdated then
     self.told_outdated = true
-    self.notify("t3: " .. (state == "outdated" and "t3z was updated; restart Neovim" or msg),
-      state == "outdated" and vim.log.levels.WARN or vim.log.levels.ERROR)
+    self.notify("t3: " .. msg, state == "outdated" and vim.log.levels.WARN or vim.log.levels.ERROR)
   end
   local pipe = self.pipe
   self.pipe = nil
@@ -465,9 +543,22 @@ function Client:send_open(key, sub, resume)
   p.key = key
   if resume and (sub.last_seq or 0) > 0 then p.since = sub.last_seq end
   self:send_now("thread.open", p, function(err)
-    if err and self.subs[key] == sub then
-      pcall(sub.on_event, "error", { key = key, msg = err.message, code = err.kind, tool = err.tool })
+    if self.subs[key] ~= sub then return end
+    if err then
+      return pcall(sub.on_event, "error", { key = key, msg = err.message, code = err.kind, tool = err.tool })
     end
+    -- the daemon's subscription is new: bring back what this one had
+    if sub.verbose then self:send_now("verbose", { key = key, on = true }) end
+  end)
+end
+
+--- Toggle reasoning for a followed thread (kept across reconnects). cb(err, on).
+function Client:toggle_verbose(key, cb)
+  local sub = self.subs[key]
+  local on = not (sub and sub.verbose)
+  self:request("verbose", { key = key, on = on }, function(err)
+    if not err and self.subs[key] == sub and sub then sub.verbose = on end
+    if cb then cb(err, on) end
   end)
 end
 

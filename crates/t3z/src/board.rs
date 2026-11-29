@@ -365,7 +365,18 @@ impl Board {
                 q(env),
                 q(t.st("tag"))
             );
-            cmd.extend(["--".into(), "nvim".into(), "--cmd".into(), format!("set rtp^={}", nvim_rtp()), "-c".into(), format!("lua {call}")]);
+            // the pane's Lua talks to the daemon with this board's t3z (its version and binary)
+            let bin = format!("let $T3Z_BIN = '{}'", self_exe().replace('\'', "''"));
+            cmd.extend([
+                "--".into(),
+                "nvim".into(),
+                "--cmd".into(),
+                format!("set rtp^={}", nvim_rtp()),
+                "--cmd".into(),
+                bin,
+                "-c".into(),
+                format!("lua {call}"),
+            ]);
         } else {
             cmd.extend(["--".into(), self_exe(), "watch".into(), tid.into(), "--env".into(), env.into()]);
             if keep {

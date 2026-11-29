@@ -46,17 +46,42 @@ end
 
 M.conn = conn
 
---- The local environment's id, from the daemon's `status` (it knows the machines once it has
---- read T3's environment list; until then this asks again, for up to 5 s).
-local function local_env(c, cb, tries)
-  tries = tries or 0
+local function find_local(envs)
+  for _, e in ipairs(type(envs) == "table" and envs or {}) do
+    if e["local"] then return e.id end
+  end
+end
+
+--- The local environment's id. The daemon's `status` has it once T3's environment list is
+--- read; a daemon T3 refuses says so (`signed_in: false` → need_login). Before the list is
+--- read, the list subscription's `envs` event brings it (or, past 10 s, an error).
+local function local_env(c, cb)
   c:request("status", nil, function(err, st)
     if err then return cb(nil, err) end
-    for _, e in ipairs(type(st) == "table" and st.envs or {}) do
-      if e["local"] then return cb(e.id) end
+    if type(st) == "table" and st.signed_in == false then
+      return cb(nil, { kind = "need_login", message = "T3 refused t3z's sign-in" })
     end
-    if tries >= 20 then return cb(nil, { kind = "transport", message = "the daemon doesn't know this machine yet (is T3 running?)" }) end
-    vim.defer_fn(function() local_env(c, cb, tries + 1) end, 250)
+    local id = find_local(st and st.envs)
+    if id then return cb(id) end
+    local done, off_envs, off_err = false, nil, nil
+    local function finish(v, e)
+      if done then return end
+      done = true
+      off_envs(); off_err()
+      c:request("list.unsub", nil, function() end)
+      cb(v, e)
+    end
+    off_envs = c:on("envs", function(p)
+      local found = find_local(p.envs)
+      if found then finish(found) end
+    end)
+    off_err = c:on("error", function(p)
+      if p.code == "need_login" or p.code == "transport" then finish(nil, { kind = p.code, message = p.msg }) end
+    end)
+    c:request("list.sub", { all = false }, function(e) if e then finish(nil, e) end end)
+    vim.defer_fn(function()
+      finish(nil, { kind = "transport", message = "the daemon doesn't know this machine yet (is T3 running?)" })
+    end, 10000)
   end)
 end
 
@@ -68,16 +93,33 @@ local function subscribe(chat)
   end)
 end
 
-local function show(chat)
-  vim.api.nvim_win_set_buf(0, chat.tbuf)
+--- Show a chat in `win` (default: the current one), its reply below.
+local function show(chat, win)
+  win = (win and vim.api.nvim_win_is_valid(win)) and win or vim.api.nvim_get_current_win()
+  vim.api.nvim_win_set_buf(win, chat.tbuf)
   local iwin = vim.fn.bufwinid(chat.ibuf)
   if iwin == -1 then
+    vim.api.nvim_set_current_win(win)
     vim.cmd("botright 8split")
     vim.api.nvim_win_set_buf(0, chat.ibuf)
   else
     vim.api.nvim_set_current_win(iwin)
   end
   chat_mod.redraw_bars(chat)
+end
+
+--- Throw away a chat that never followed anything (it lost a race to `other`): its windows
+--- show `other` instead (the reply's window closes), then its buffers go.
+local function discard(chat, other)
+  chat.closed = true
+  chats[chat.tbuf], chats[chat.ibuf] = nil, nil
+  for _, w in ipairs(vim.fn.win_findbuf(chat.ibuf)) do
+    if #vim.api.nvim_list_wins() > 1 then pcall(vim.api.nvim_win_close, w, true) end
+  end
+  for _, w in ipairs(vim.fn.win_findbuf(chat.tbuf)) do pcall(vim.api.nvim_win_set_buf, w, other.tbuf) end
+  for _, b in ipairs({ chat.ibuf, chat.tbuf }) do
+    if vim.api.nvim_buf_is_valid(b) then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
+  end
 end
 
 --- Open a thread. opts: { thread, env?, key?, keep?, dedicated?, tag? }
@@ -89,6 +131,7 @@ end
 function M.open(opts)
   if type(opts) == "string" then opts = { thread = opts } end
   local env, thread = opts.env, opts.thread
+  if env == "" then env = nil end
   if opts.key then env, thread = proto.split_key(opts.key) end
   if not thread or thread == "" then
     return vim.notify("t3: which thread?", vim.log.levels.ERROR)
@@ -102,6 +145,7 @@ function M.open(opts)
   end
 
   local c = conn()
+  local origin = vim.api.nvim_get_current_win()
   local chat = { thread = thread, env = env, key = key, keep = opts.keep, dedicated = opts.dedicated,
                  tag = opts.tag, client = c }
   chat_mod.create(chat)
@@ -118,6 +162,18 @@ function M.open(opts)
         by_key[chat.key] = nil
         chat.client:close_thread(chat.key)
       end
+      -- the reply goes too, unless it holds a draft: that stays, under another name, so a
+      -- reopened chat can name its own reply buffer
+      local ibuf = chat.ibuf
+      vim.schedule(function()
+        if not (ibuf and vim.api.nvim_buf_is_valid(ibuf)) then return end
+        local text = table.concat(vim.api.nvim_buf_get_lines(ibuf, 0, -1, false), "\n")
+        if vim.trim(text) == "" then
+          pcall(vim.api.nvim_buf_delete, ibuf, { force = true })
+        else
+          pcall(vim.api.nvim_buf_set_name, ibuf, vim.api.nvim_buf_get_name(ibuf) .. " (closed " .. ibuf .. ")")
+        end
+      end)
     end,
   })
 
@@ -130,9 +186,15 @@ function M.open(opts)
         return vim.notify("t3: " .. proto.message_for(err), vim.log.levels.ERROR)
       end
       if chat.closed then return end
-      chat.env, chat.key = id, proto.key(id, thread)
-      local other = by_key[chat.key]
-      if other and other ~= chat then return show(other) end
+      local k = proto.key(id, thread)
+      local other = by_key[k]
+      if other and other ~= chat then
+        -- opened meanwhile (or before, without an env): show that one where this was asked for
+        local win = vim.fn.bufwinid(chat.tbuf)
+        discard(chat, other)
+        return show(other, win ~= -1 and win or origin)
+      end
+      chat.env, chat.key = id, k
       subscribe(chat)
     end)
   end
@@ -185,7 +247,7 @@ function M.command(name, chat)
   elseif name == "settle" or name == "stop" then
     c:request(name, { key = key }, report(name))
   elseif name == "v" or name == "verbose" then
-    c:request("verbose", { key = key }, report("verbose"))
+    c:toggle_verbose(key, report("verbose"))
   elseif name == "more" then
     M.more(chat)
   else

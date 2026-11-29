@@ -114,9 +114,13 @@ what a terminal supports.
 How it's split: `nvim/lua/t3` only draws. Every Neovim talks to one t3z daemon (`t3z serve`,
 started on demand, on `$XDG_RUNTIME_DIR/t3z/sock`), which keeps all the T3 logic (sign-in,
 linked machines, polling, state) and speaks JSON-RPC 2.0 in JSON lines over the socket
-(`crates/t3z-proto/schema/protocol.json`). A newer t3z build replaces an older daemon by itself;
-an older Neovim plugin is told to restart. Inbox signals for a board-opened chat come from the
-daemon as `osc` events and go to the terminal through `nvim_ui_send` (Neovim 0.12+).
+(`crates/t3z-proto/schema/protocol.json`). Each Neovim speaks for the t3z binary it found when
+it first connected (`$T3Z_BIN`, else the repo's `target/release` / `target/debug` build, else
+`t3z` on `PATH`; the board's chat panes get the board's own binary) and keeps that version
+while it runs. When a client of a newer build connects, it asks the older daemon to make way and
+starts its own; a Neovim started before a rebuild is told to restart (the message names both
+versions and the binary). Inbox signals for a board-opened chat come from the daemon as `osc`
+events and go to the terminal through `nvim_ui_send` (Neovim 0.12+).
 
 Tests: `tests/nvim/run.sh` (headless Neovim against a fake daemon, plus one end-to-end run with
 the real daemon and a fake T3).
