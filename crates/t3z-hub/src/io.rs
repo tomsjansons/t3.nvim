@@ -115,6 +115,12 @@ pub enum InputKind {
         /// The settings object.
         settings: Value,
     },
+    /// The daemon was told to stop from outside the protocol (SIGTERM): persist and answer
+    /// with [`Effect::Shutdown`], as a `shutdown` request would.
+    Stop {
+        /// Let in-flight sends finish first.
+        graceful: bool,
+    },
 }
 
 /// What the inbox implementation reports.

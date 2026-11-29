@@ -1,0 +1,24 @@
+[package]
+name = "t3z-daemon"
+description = "t3z's daemon runtime: drives the sans-IO hub with threads, a Unix socket, T3 client pools and ops; plus the client library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+t3z-hub.workspace = true
+t3z-model.workspace = true
+t3z-proto.workspace = true
+t3z-mcp.workspace = true
+t3z-ops.workspace = true
+t3z-signals.workspace = true
+t3z-lifecycle.workspace = true
+base64 = "0.22"
+chrono = { workspace = true, features = ["clock"] }
+libc = "0.2"
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+t3z-mcp = { workspace = true, features = ["fake"] }
+tempfile.workspace = true

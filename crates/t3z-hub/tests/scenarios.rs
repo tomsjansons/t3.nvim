@@ -416,6 +416,16 @@ fn idle_shutdown_after_ten_minutes_without_clients() {
 }
 
 #[test]
+fn stop_input_persists_and_shuts_down_once() {
+    let mut h = H::new();
+    h.connect(1, Role::Main);
+    let eff = h.input(InputKind::Stop { graceful: true });
+    assert!(eff.contains(&Effect::Shutdown { graceful: true }));
+    assert!(eff.iter().any(|e| matches!(e, Effect::Persist(Persist::Baseline(_)))));
+    assert!(!h.input(InputKind::Stop { graceful: false }).iter().any(|e| matches!(e, Effect::Shutdown { .. })));
+}
+
+#[test]
 fn interactive_calls_use_the_interactive_lane() {
     let mut h = setup();
     assert!(h.log.iter().filter_map(|e| if let Effect::CallT3 { tool, lane, .. } = e { Some((tool.clone(), *lane)) } else { None }).all(|(_, l)| l == Lane::Poll));

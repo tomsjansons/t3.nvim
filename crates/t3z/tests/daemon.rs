@@ -1,0 +1,190 @@
+//! End to end with the built binary: `t3z serve` (foreground and detached) and `t3z ctl`
+//! against FakeMcp, every path in a temp dir (`T3Z_*` overrides).
+#[path = "../../t3z-daemon/tests/common/mod.rs"]
+mod common;
+
+use common::*;
+use serde_json::{json, Value};
+use std::path::Path;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Barrier};
+use std::time::Duration;
+use t3z_daemon::{connect_or_spawn, ConnectOpts, SpawnCmd};
+use t3z_model::Get;
+use t3z_proto::request::Role;
+
+const T: Duration = Duration::from_secs(10);
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_t3z")
+}
+
+/// The version the binary says hello with.
+fn bin_version() -> String {
+    let out = Command::new(bin()).args(["serve", "--print-version"]).output().unwrap();
+    String::from_utf8(out.stdout).unwrap().trim().to_string()
+}
+
+fn opts(fx: &Fixture, extra: &[(&str, &str)]) -> ConnectOpts {
+    let mut o = ConnectOpts::new(fx.socket(), Role::Cli);
+    o.version = bin_version();
+    let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = fx.env().into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+    env.extend(extra.iter().map(|(k, v)| (k.into(), v.into())));
+    o.spawn = Some(SpawnCmd {
+        program: bin().into(),
+        args: vec!["serve".into(), "--detach".into(), "--socket".into(), fx.socket().into()],
+        env,
+    });
+    o
+}
+
+/// `t3z serve --foreground`, stderr to `log`; returns once it accepts connections.
+fn foreground(fx: &Fixture, extra: &[(&str, &str)], log: &Path) -> Child {
+    let mut c = Command::new(bin());
+    c.args(["serve", "--foreground", "--socket"]).arg(fx.socket());
+    c.envs(fx.env()).envs(extra.iter().copied());
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(std::fs::File::create(log).unwrap());
+    let child = c.spawn().unwrap();
+    wait_for(10.0, "the daemon's socket", || std::os::unix::net::UnixStream::connect(fx.socket()).is_ok());
+    child
+}
+
+fn alive(pid: u32) -> bool {
+    unsafe { libc::kill(pid as i32, 0) == 0 }
+}
+
+/// Field `n` (1-based) of `/proc/<pid>/stat`.
+fn stat_field(pid: u32, n: usize) -> i64 {
+    let s = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let after = &s[s.rfind(')').unwrap() + 2..];
+    after.split_whitespace().nth(n - 3).unwrap().parse().unwrap()
+}
+
+fn shutdown(fx: &Fixture, o: &ConnectOpts) {
+    let mut o = o.clone();
+    o.spawn = None;
+    if let Ok(mut c) = connect_or_spawn(&o) {
+        let _ = c.call("shutdown", json!({"graceful": true}), T);
+        c.wait_closed(T);
+    }
+    wait_for(10.0, "the socket to go", || !fx.socket().exists());
+}
+
+#[test]
+fn concurrent_spawns_start_one_detached_daemon() {
+    let fx = Fixture::new(vec![row("t1", "completed", "r1")]);
+    let o = opts(&fx, &[("ZELLIJ_SESSION_NAME", "someone-elses"), ("ZELLIJ", "0")]);
+    let gate = Arc::new(Barrier::new(3));
+    let racers: Vec<_> = (0..3)
+        .map(|_| {
+            let (o, gate) = (o.clone(), gate.clone());
+            std::thread::spawn(move || {
+                gate.wait();
+                let mut c = connect_or_spawn(&o).expect("connect");
+                c.call("status", json!({}), T).unwrap().i("pid")
+            })
+        })
+        .collect();
+    let pids: Vec<i64> = racers.into_iter().map(|t| t.join().unwrap()).collect();
+    assert!(pids.windows(2).all(|w| w[0] == w[1]), "one daemon: {pids:?}");
+    let pid = pids[0] as u32;
+    let log = read(&fx.cache().join("daemon.log"));
+    assert_eq!(log.matches("t3z daemon").count(), 1, "the losers left quietly:\n{log}");
+    // detached: its own session, no Zellij environment, stdio away from us
+    assert_ne!(stat_field(pid, 6), stat_field(std::process::id(), 6), "a session of its own");
+    let environ = std::fs::read(format!("/proc/{pid}/environ")).unwrap();
+    assert!(!String::from_utf8_lossy(&environ).contains("ZELLIJ"), "spawned without ZELLIJ*");
+    assert!(String::from_utf8_lossy(&environ).contains("T3Z_CACHE_DIR"));
+    shutdown(&fx, &o);
+    wait_for(10.0, "the daemon to exit", || !alive(pid));
+}
+
+#[test]
+fn a_version_mismatch_replaces_the_daemon() {
+    let fx = Fixture::new(vec![]);
+    let mut old = foreground(&fx, &[("T3Z_SERVE_VERSION", "0.0.0-old")], &fx.path("old.log"));
+    let o = opts(&fx, &[]);
+    let c = connect_or_spawn(&o).expect("connect after replacing");
+    let w = c.welcome.clone().unwrap();
+    assert_eq!(w.version, bin_version());
+    assert_ne!(w.pid, old.id());
+    let st = old.wait().unwrap();
+    assert!(st.success(), "the old daemon shut down cleanly: {st:?}");
+    assert!(read(&fx.path("old.log")).contains("shutting down"));
+    drop(c);
+    shutdown(&fx, &o);
+}
+
+#[test]
+fn kill_and_restart_restores_the_baseline() {
+    let fx = Fixture::new(vec![row("t1", "running", "r1"), row("t2", "running", "r1")]);
+    let log1 = fx.path("1.log");
+    let mut d = foreground(&fx, &[], &log1);
+    wait_for(10.0, "turn starts", || read(&log1).matches("TurnStart").count() == 2);
+    fx.world(|w| w.set_status("t1", "completed", "r1"));
+    wait_for(10.0, "t1's turn end", || read(&log1).contains("inbox signal L:t1 TurnEnd"));
+    wait_for(10.0, "the baseline", || {
+        let b: t3z_signals::Baseline = serde_json::from_str(&read(&fx.cache().join("signals.json"))).unwrap_or_default();
+        b.threads.iter().any(|(k, e)| k.thread() == "t1" && e.snapshot.state != t3z_model::State::Running)
+    });
+    d.kill().unwrap(); // SIGKILL: nothing more is persisted, the socket file stays
+    d.wait().unwrap();
+    assert!(fx.socket().exists());
+
+    fx.world(|w| w.set_status("t2", "failed", "r1"));
+    let log2 = fx.path("2.log");
+    let mut d = foreground(&fx, &[], &log2);
+    let lists = fx.fake.calls_of("t3_thread_list").len();
+    wait_for(10.0, "t2's failure", || read(&log2).contains("inbox signal L:t2 TurnEnd { ok: false }"));
+    wait_for(10.0, "two more polls", || fx.fake.calls_of("t3_thread_list").len() >= lists + 2);
+    let l2 = read(&log2);
+    assert!(!l2.contains("inbox signal L:t1"), "nothing repeated for t1:\n{l2}");
+    assert_eq!(l2.matches("inbox signal L:t2 TurnEnd").count(), 1, "{l2}");
+    unsafe { libc::kill(d.id() as i32, libc::SIGTERM) };
+    assert!(d.wait().unwrap().success());
+}
+
+#[test]
+fn sigterm_shuts_down_gracefully() {
+    let fx = Fixture::new(vec![row("t1", "completed", "r1")]);
+    let log = fx.path("d.log");
+    let mut d = foreground(&fx, &[], &log);
+    let mut o = opts(&fx, &[]);
+    o.spawn = None;
+    let mut c = connect_or_spawn(&o).unwrap();
+    c.call("list.sub", json!({}), T).unwrap();
+    unsafe { libc::kill(d.id() as i32, libc::SIGTERM) };
+    assert!(c.wait_closed(T), "clients are hung up on");
+    assert!(d.wait().unwrap().success());
+    assert!(!fx.socket().exists(), "the socket is removed");
+    assert!(fx.cache().join("signals.json").exists(), "the baseline is saved");
+    let l = read(&log);
+    assert!(l.contains("shutting down") && l.contains("stopped"), "{l}");
+}
+
+#[test]
+fn ctl_spawns_calls_and_follows() {
+    let fx = Fixture::new(vec![row("t1", "completed", "r1")]);
+    let ctl = |args: &[&str]| -> (bool, String) {
+        let out = Command::new(bin()).arg("ctl").args(args).envs(fx.env()).stdin(Stdio::null()).output().unwrap();
+        (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let (ok, out) = ctl(&["status"]);
+    assert!(ok, "{out}");
+    let st: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(st.st("version"), bin_version());
+    let (ok, out) = ctl(&["list.sub", "{}", "--follow", "--for", "3"]);
+    assert!(ok);
+    let mut lines = out.lines();
+    assert_eq!(lines.next(), Some("{}"), "the reply first: {out}");
+    let events: Vec<Value> = lines.filter_map(|l| serde_json::from_str(l).ok()).collect();
+    assert!(
+        events.iter().any(|e| e.st("method") == "threads" && e["params"].to_string().contains("\"t1\"")),
+        "{out}"
+    );
+    let (ok, _) = ctl(&["no.such.method"]);
+    assert!(!ok, "errors exit non-zero");
+    let (ok, out) = ctl(&["shutdown", r#"{"graceful": true}"#]);
+    assert!(ok, "{out}");
+    wait_for(10.0, "the socket to go", || !fx.socket().exists());
+}

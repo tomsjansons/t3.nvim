@@ -221,6 +221,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             InputKind::Restore { baseline, journal } => self.restore(baseline, journal),
             InputKind::ImageMap { map } => self.set_image_map(map),
             InputKind::Settings { settings } => self.presets = t3z_model::snooze::presets_from_settings(&settings),
+            InputKind::Stop { graceful } => self.shutdown(graceful),
         }
         self.schedule();
         std::mem::take(&mut self.out)
