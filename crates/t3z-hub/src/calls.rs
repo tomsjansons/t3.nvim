@@ -18,7 +18,7 @@ pub const GRACE: Duration = Duration::from_secs(10);
 /// copies), image fetches, a sign-in (the user has to finish it in a browser).
 pub fn op_timeout(op: &Op) -> Duration {
     match op {
-        Op::SendWithFiles { .. } => Duration::from_secs(300),
+        Op::SendWithFiles { .. } | Op::LaunchWithFiles { .. } => Duration::from_secs(300),
         Op::FetchImage { .. } => Duration::from_secs(120),
         Op::Login => Duration::from_secs(900),
     }
@@ -85,6 +85,8 @@ pub(crate) enum Call {
     Request { reply: Reply, tool: String, then: Then },
     /// `send` with files.
     SendFiles { reply: Reply, key: ThreadKey, text: String },
+    /// `launch` with files.
+    LaunchFiles { reply: Reply, env: String, message: String },
     /// An image fetch.
     Fetch { env: String, remote: String },
     /// `login`.
@@ -94,7 +96,7 @@ pub(crate) enum Call {
 impl Call {
     /// Answered by an [`crate::InputKind::OpsResult`], not a T3 result.
     fn is_op(&self) -> bool {
-        matches!(self, Call::SendFiles { .. } | Call::Fetch { .. } | Call::Login { .. })
+        matches!(self, Call::SendFiles { .. } | Call::LaunchFiles { .. } | Call::Fetch { .. } | Call::Login { .. })
     }
 }
 
@@ -141,7 +143,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             Call::Env { env, job, step } => self.env_result(&env, job, step, result),
             Call::Confirm { env, key } => self.confirm_result(&env, key, result),
             Call::Request { reply, tool, then } => self.request_result(reply, tool, then, result),
-            Call::SendFiles { .. } | Call::Fetch { .. } | Call::Login { .. } => unreachable!("checked above"),
+            Call::SendFiles { .. } | Call::LaunchFiles { .. } | Call::Fetch { .. } | Call::Login { .. } => unreachable!("checked above"),
         }
     }
 
@@ -159,6 +161,10 @@ impl<Tz: TimeZone> Hub<Tz> {
                     self.info(reply.client, Some(&key), msg);
                     self.reply_ok(&reply, crate::io::empty());
                 }
+                Err(e) => self.reply_err(&reply, e.to_proto()),
+            },
+            Call::LaunchFiles { reply, env, message } => match result {
+                Ok(tid) => self.launched(reply, env, tid, Some((message, files))),
                 Err(e) => self.reply_err(&reply, e.to_proto()),
             },
             Call::Fetch { env, remote } => self.fetch_done(&env, &remote, result),

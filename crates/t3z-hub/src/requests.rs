@@ -236,14 +236,10 @@ impl<Tz: TimeZone> Hub<Tz> {
     /// `launch`, as the board did it: a title from the first line (older servers need one),
     /// and, unless the project has a default model, the newest thread's model on that machine.
     fn launch(&mut self, reply: Reply, p: Launch) {
-        if !p.files.is_empty() {
-            // TODO(06): launch, then send the files
-            return self.reply_err(&reply, bad("launch with files is not supported yet"));
-        }
         let env = self.env_of(&p.env);
         let msg = p.message;
         let title = if msg.trim().is_empty() { "New thread".to_string() } else { one_line(msg.trim().lines().next().unwrap_or(""), 60) };
-        let mut args = json!({"environmentId": list_env_arg(&env), "projectId": p.project, "message": msg,
+        let mut args = json!({"environmentId": list_env_arg(&env), "projectId": p.project, "message": msg.clone(),
                               "title": title, "generateTitle": true});
         let poll = self.envs.iter().find(|e| e.env.id == p.env);
         let proj = poll.and_then(|e| e.projects.iter().find(|pr| pr.st("id") == p.project));
@@ -254,7 +250,31 @@ impl<Tz: TimeZone> Hub<Tz> {
                 args["modelSelection"] = json!({"instanceId": last.get("providerInstanceId"), "model": last.st("model")});
             }
         }
+        if !p.files.is_empty() {
+            // the attachments go with the first message: uploaded (this machine) or copied over
+            // SSH (linked machines) by the op, which then launches
+            let op = Op::LaunchWithFiles { env, args, files: p.files };
+            self.op(op, crate::calls::Call::LaunchFiles { reply, env: p.env, message: msg });
+            return;
+        }
         self.request_call(reply, &p.env.clone(), "t3_thread_launch", args, LAUNCH_TIMEOUT, Then::Launch { env: p.env });
+    }
+
+    /// A launch answered with the new thread's id: answer the client, fetch the list again.
+    /// With files: remember the images sent with the first message.
+    pub(crate) fn launched(&mut self, reply: Reply, env: String, tid: String, sent: Option<(String, Vec<String>)>) {
+        match ThreadKey::new(env.clone(), tid) {
+            Ok(key) => {
+                if let Some((message, files)) = sent {
+                    let n = files.len();
+                    self.remember_sent(&key, &message, &files);
+                    self.info(reply.client, Some(&key), format!("started with {n} file(s)"));
+                }
+                self.reply_with(&reply, &Launched { key })
+            }
+            Err(_) => self.reply_err(&reply, ProtoError::t3("t3_thread_launch", "no thread id in the answer")),
+        }
+        self.refetch(&env);
     }
 
     fn viewing(&mut self, reply: Reply, p: Viewing) {
@@ -330,11 +350,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             }
             Then::Launch { env } => {
                 let tid = d.st("threadId").to_string();
-                match ThreadKey::new(env.clone(), tid) {
-                    Ok(key) => self.reply_with(&reply, &Launched { key }),
-                    Err(_) => self.reply_err(&reply, ProtoError::t3("t3_thread_launch", "no thread id in the answer")),
-                }
-                self.refetch(&env);
+                self.launched(reply, env, tid, None);
             }
         }
     }

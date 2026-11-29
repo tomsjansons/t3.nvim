@@ -10,7 +10,7 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use t3z_hub::{Corr, ErrorInfo, Op};
 use t3z_mcp::{T3Error, R};
-use t3z_ops::{expand_user, send_with_files, FileSpec, ImageMap, RemoteFiles, SendCtx, SshRemoteFiles, T3Uploads};
+use t3z_ops::{expand_user, launch_with_files, send_with_files, FileSpec, ImageMap, RemoteFiles, SendCtx, SshRemoteFiles, T3Uploads};
 use t3z_proto::{ErrorKind, FileRef};
 
 /// What every op needs.
@@ -85,6 +85,10 @@ impl OpsCtx {
                 Ok((note, paths)) => (Ok(note), paths),
                 Err(e) => (Err(error_info(&e)), vec![]),
             },
+            Op::LaunchWithFiles { env, args, files } => match self.launch(&env, args, &files) {
+                Ok((tid, paths)) => (Ok(tid), paths),
+                Err(e) => (Err(error_info(&e)), vec![]),
+            },
             Op::FetchImage { env, remote, local } => {
                 let host = t3z_ops::ssh_host(&env, &self.cfg.hosts_file);
                 let r = self.remote.fetch(&host, &remote, Path::new(&local), t3z_ops::MAX_FETCH);
@@ -96,6 +100,23 @@ impl OpsCtx {
 
     /// `send_with_files`, after spooling inline bytes. Returns the note and the local paths.
     fn send(&self, env: &t3z_model::Env, thread_id: &str, text: &str, files: &[FileRef]) -> R<(String, Vec<String>)> {
+        self.with_files(env, thread_id, files, |ctx, specs| send_with_files(ctx, text, specs))
+    }
+
+    /// `launch_with_files`, after spooling inline bytes. Returns the new thread's id and the
+    /// local paths.
+    fn launch(&self, env: &t3z_model::Env, args: serde_json::Value, files: &[FileRef]) -> R<(String, Vec<String>)> {
+        self.with_files(env, "", files, |ctx, specs| launch_with_files(ctx, args, specs).map(|(tid, _note)| tid))
+    }
+
+    /// Spool `files`, build the send context, run `f`; the image map is re-read afterwards.
+    fn with_files<T>(
+        &self,
+        env: &t3z_model::Env,
+        thread_id: &str,
+        files: &[FileRef],
+        f: impl FnOnce(&SendCtx, &[FileSpec]) -> R<T>,
+    ) -> R<(T, Vec<String>)> {
         let mut specs = vec![];
         for f in files {
             specs.push(match f {
@@ -117,10 +138,10 @@ impl OpsCtx {
             images: &images,
             hosts_file: &self.cfg.hosts_file,
         };
-        let note = send_with_files(&ctx, text, &specs)?;
+        let out = f(&ctx, &specs)?;
         // the image map changed: the hub's copy should follow at once
         let _ = self.results.send(Msg::ImageMap(crate::store::image_map(&self.cfg.images_file())));
-        Ok((note, specs.into_iter().map(|s| s.path).collect()))
+        Ok((out, specs.into_iter().map(|s| s.path).collect()))
     }
 
     /// T3's OAuth: the URL goes out as a note, the token is saved, the environments reread.

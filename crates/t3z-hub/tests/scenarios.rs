@@ -637,6 +637,35 @@ fn launch_reuses_the_newest_model_and_titles_from_the_first_line() {
 }
 
 #[test]
+fn launch_with_files_goes_through_ops_and_answers_with_the_key() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "launch", json!({"env": "L", "project": "p1", "message": "look at this", "files": [{"path": "/tmp/a.png"}]}));
+    assert!(!eff.iter().any(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_launch")), "the op launches");
+    let (corr, op) = eff.iter().find_map(|e| if let Effect::Ops { corr, op } = e { Some((*corr, op.clone())) } else { None }).unwrap();
+    match &op {
+        Op::LaunchWithFiles { env, args, files } => {
+            assert!(env.local);
+            assert_eq!(args["projectId"], "p1");
+            assert_eq!(args["message"], "look at this");
+            assert_eq!(args["title"], "look at this");
+            assert_eq!(files.len(), 1);
+        }
+        o => panic!("{o:?}"),
+    }
+    assert!(replies_to(&eff, 1).is_empty(), "answered when done");
+    let eff = h.input(InputKind::OpsResult { corr, result: Ok("t9".into()), files: vec!["/tmp/a.png".into()] });
+    assert_eq!(replies_to(&eff, 1), vec![Ok(json!({"key": "L:t9"}))]);
+    assert!(events_to(&eff, 1).iter().any(|e| matches!(e, Event::Info(m) if m.msg == "started with 1 file(s)")));
+    assert!(eff.iter().any(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_list")), "the list is fetched again");
+    // a failure answers with its kind, and nothing was launched
+    let eff = h.req_json(1, "launch", json!({"env": "L", "project": "p1", "message": "m", "files": [{"path": "/nope"}]}));
+    let corr = eff.iter().find_map(|e| if let Effect::Ops { corr, .. } = e { Some(*corr) } else { None }).unwrap();
+    let eff = h.input(InputKind::OpsResult { corr, result: Err(t3z_hub::ErrorInfo::new(ErrorKind::NotFound, "no such file: /nope")), files: vec![] });
+    assert!(replies_to(&eff, 1).remove(0).is_err());
+}
+
+#[test]
 fn remote_images_are_fetched_and_announced() {
     let mut h = H::new();
     h.t3.threads.insert("R".into(), vec![row("t1", "completed", "r1", t0())]);

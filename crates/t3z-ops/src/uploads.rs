@@ -23,6 +23,8 @@ pub trait Uploads: Send + Sync {
     fn send_attachments(&self, thread_id: &str, message: &str, attachments: &[Value]) -> R<()>;
     /// Send a plain message; `env` is `None` for this machine's threads (no `environmentId`).
     fn send_text(&self, env: Option<&str>, thread_id: &str, message: &str) -> R<()>;
+    /// Start a thread: `t3_thread_launch` with these arguments. Returns T3's answer.
+    fn launch(&self, args: &Value) -> R<t3z_model::Obj>;
 }
 
 /// [`Uploads`] over a [`T3Api`] plus plain HTTP for the bytes.
@@ -68,5 +70,10 @@ impl<A: T3Api> Uploads for T3Uploads<A> {
         self.api
             .tool("t3_thread_send", json!({"environmentId": env, "threadId": thread_id, "message": message, "mode": "auto"}))
             .map(|_| ())
+    }
+
+    fn launch(&self, args: &Value) -> R<t3z_model::Obj> {
+        // worktrees can take a while
+        self.api.call("t3_thread_launch", args.clone(), Duration::from_secs(120))
     }
 }

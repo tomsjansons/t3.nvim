@@ -34,8 +34,8 @@ pub fn visible(threads: Vec<Obj>, show_all: bool, now: DateTime<Utc>) -> Vec<Obj
     out
 }
 
-// TODO(06): the nvim list (via the hub) draws its group headers from this; the old board still
-// groups inline in `Board::draw`.
+// The nvim list (nvim/lua/t3/list.lua) groups the same way in Lua, by these labels; the old
+// board groups inline in `Board::draw` until chunk 07 deletes it.
 /// The list's groups: (label, index range into `rows`) for each run of rows sharing a style label.
 pub fn groups(rows: &[Obj]) -> Vec<(&'static str, std::ops::Range<usize>)> {
     let mut out: Vec<(&'static str, std::ops::Range<usize>)> = vec![];

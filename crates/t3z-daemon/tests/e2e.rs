@@ -196,6 +196,29 @@ fn send_with_a_data_b64_file_goes_through_the_upload_sink() {
 }
 
 #[test]
+fn launch_with_a_file_uploads_it_and_launches_once_with_the_attachment() {
+    use base64::Engine;
+    let fx = chat();
+    let (d, _) = start(&fx);
+    let mut c = client(&fx, Role::Main);
+    let data = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG launch image");
+    let r = c.call("launch", json!({"env": "L", "project": "p1", "message": "look", "files": [{"data_b64": data, "name": "l.png"}]}), T);
+    assert_eq!(r.unwrap(), json!({"key": "L:t-new"}));
+    let ups = fx.fake.with(|s| s.uploads.clone());
+    assert_eq!(ups.len(), 1);
+    assert_eq!(ups[0].body, b"\x89PNG launch image");
+    let sent = fx.world(|w| w.sent.clone());
+    assert_eq!(sent.len(), 1, "one launch, no follow-up message: {sent:?}");
+    let (tool, args) = &sent[0];
+    assert_eq!(tool, "t3_thread_launch");
+    assert_eq!(args.st("message"), "look");
+    assert_eq!(args.st("projectId"), "p1");
+    assert_eq!(args.arr("attachments")[0].st("id"), "att-l.png");
+    d.stop(true);
+    d.join();
+}
+
+#[test]
 fn a_client_that_stops_reading_is_reset() {
     let fx = Fixture::new(vec![row("t1", "completed", "r1")]);
     fx.world(|w| {

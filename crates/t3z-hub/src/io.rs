@@ -68,13 +68,14 @@ pub enum InputKind {
         result: Result<Obj, ErrorInfo>,
     },
     /// An [`Effect::Ops`] finished: the note to show (`send_with_files`), the local path
-    /// (`fetch_image`), or the sign-in result (`login`).
+    /// (`fetch_image`), the new thread's id
+    /// (`launch_with_files`), or the sign-in result (`login`).
     OpsResult {
         /// The op's correlation id.
         corr: Corr,
         /// The outcome.
         result: Result<String, ErrorInfo>,
-        /// For `send_with_files`: the local paths of the files sent, in order, with `data_b64`
+        /// For `send_with_files` / `launch_with_files`: the local paths of the files sent, in order, with `data_b64`
         /// ones as the files the daemon spooled them to (`~/` expanded). Empty otherwise.
         files: Vec<String>,
     },
@@ -199,6 +200,17 @@ pub enum Op {
         thread_id: String,
         /// The message.
         text: String,
+        /// The attachments (the daemon spools `data_b64` ones to files first).
+        files: Vec<FileRef>,
+    },
+    /// `t3z_ops::launch_with_files`: start a thread whose first message carries files (T3
+    /// attachments on this machine, SSH copies named in the message on linked ones). Answers
+    /// with the new thread's id; `files` as for `SendWithFiles`.
+    LaunchWithFiles {
+        /// Where.
+        env: Env,
+        /// `t3_thread_launch`'s arguments as the hub built them (`message` included).
+        args: Value,
         /// The attachments (the daemon spools `data_b64` ones to files first).
         files: Vec<FileRef>,
     },
