@@ -11,6 +11,7 @@ use std::sync::Arc;
 use t3code_nvim_hub::{Corr, ErrorInfo, Op};
 use t3code_nvim_mcp::{T3Error, R};
 use t3code_nvim_ops::{expand_user, launch_with_files, send_with_files, FileSpec, ImageMap, RemoteFiles, SendCtx, SshRemoteFiles, T3Uploads};
+use t3code_nvim_proto::request::CompleteWhat;
 use t3code_nvim_proto::{ErrorKind, FileRef};
 
 /// What every op needs.
@@ -111,7 +112,38 @@ impl OpsCtx {
                 }
                 (r.map_err(|e| ErrorInfo::new(ErrorKind::Transport, e.0)), vec![])
             }
+            Op::Complete { env, cwd, provider, what } => (self.complete(&env, cwd, provider.as_deref(), what).map_err(|e| error_info(&e)), vec![]),
         }
+    }
+
+    /// `Op::Complete`: the listing script, here or over SSH, parsed into `Completions` (JSON).
+    fn complete(&self, env: &t3code_nvim_model::Env, cwd: Option<String>, provider: Option<&str>, what: CompleteWhat) -> R<String> {
+        use t3code_nvim_ops::complete as c;
+        let timeout = std::time::Duration::from_secs(15);
+        let family = c::family(provider);
+        let (script, args): (String, Vec<&str>) = match what {
+            CompleteWhat::Files => {
+                let Some(dir) = cwd.as_deref() else {
+                    return Err(T3Error::Local("the thread has no worktree or project folder".into()));
+                };
+                (c::files_script(), vec![dir])
+            }
+            CompleteWhat::Commands => (c::commands_script(), vec![cwd.as_deref().unwrap_or(""), family]),
+        };
+        let out = if env.local {
+            let mut cmd = std::process::Command::new("sh");
+            cmd.arg("-c").arg(&script).arg("t3").args(&args);
+            t3code_nvim_ops::output_of(cmd, timeout, "listing")?
+        } else {
+            let host = t3code_nvim_ops::ssh_host(env, &self.cfg.hosts_file);
+            self.remote.run(&host, &script, &args, timeout)?
+        };
+        let out = String::from_utf8_lossy(&out);
+        let list = match what {
+            CompleteWhat::Files => c::parse_files(cwd, &out),
+            CompleteWhat::Commands => c::parse_commands(cwd, family, &out),
+        };
+        serde_json::to_string(&list).map_err(|e| T3Error::Local(e.to_string()))
     }
 
     /// `send_with_files`, after spooling inline bytes. Returns the note and the local paths.

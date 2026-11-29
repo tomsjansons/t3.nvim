@@ -91,6 +91,35 @@ pub struct TermOpened {
     pub attach: String,
 }
 
+/// One thing `complete` offers.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CompletionItem {
+    /// What goes into the message: a path relative to `cwd` (directories end in `/`), or the
+    /// command as typed (`/name`; a Codex skill is `$name`).
+    pub word: String,
+    /// `file`, `dir`, `skill` or `command`.
+    pub kind: String,
+    /// A one-line description (skills and commands).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub info: Option<String>,
+    /// Where it comes from (`project`, `user`, a plugin's name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+/// `complete`'s result.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Completions {
+    /// The directory the files are relative to (the thread's worktree, else its project root).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    /// The items.
+    pub items: Vec<CompletionItem>,
+    /// The listing was cut short.
+    #[serde(default)]
+    pub truncated: bool,
+}
+
 /// `status`' result.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Status {

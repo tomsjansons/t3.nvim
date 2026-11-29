@@ -106,6 +106,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             Request::Launch(p) => self.launch(reply, p),
             Request::Viewing(p) => self.viewing(reply, p),
             Request::TermOpen(p) => self.term_open(reply, p.key, p.ssh_auth_sock),
+            Request::Complete(p) => self.complete(reply, p.key, p.what),
             Request::Login(_) => {
                 self.op(Op::Login, crate::calls::Call::Login { reply });
             }
@@ -377,6 +378,7 @@ impl<Tz: TimeZone> Hub<Tz> {
                 self.launched(reply, env, tid, None);
             }
             Then::TermRow { key, ssh_auth_sock } => self.term_read(reply, key, ssh_auth_sock, d),
+            Then::CompleteRow { key, what } => self.complete_read(reply, key, what, d),
         }
     }
 

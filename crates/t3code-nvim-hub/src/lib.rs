@@ -40,6 +40,7 @@ use t3code_nvim_signals::{Attention, DoneMode};
 
 mod calls;
 mod clients;
+mod complete;
 mod follow;
 mod images;
 pub mod io;

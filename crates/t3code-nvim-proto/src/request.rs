@@ -79,6 +79,26 @@ pub struct TermOpen {
     pub ssh_auth_sock: Option<String>,
 }
 
+/// What `complete` lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CompleteWhat {
+    /// Files in the thread's worktree (else its project root), relative to it.
+    Files,
+    /// The skills and slash commands the thread's provider offers there.
+    Commands,
+}
+
+/// `complete`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Complete {
+    /// The thread.
+    #[schemars(with = "String")]
+    pub key: ThreadKey,
+    /// What to list.
+    pub what: CompleteWhat,
+}
+
 /// No params.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct NoParams {}
@@ -315,6 +335,10 @@ pub enum Request {
     /// Have T3 generate the thread's title again (from its conversation).
     #[serde(rename = "retitle")]
     Retitle(KeyParams),
+    /// What the reply can complete for the thread: files in its worktree, or its provider's
+    /// skills and slash commands (read on the thread's machine).
+    #[serde(rename = "complete")]
+    Complete(Complete),
     /// Run T3's OAuth; the URL comes back as an `info` event.
     #[serde(rename = "login")]
     Login(NoParams),
@@ -328,7 +352,7 @@ pub enum Request {
 
 impl Request {
     /// Every method name, in declaration order.
-    pub const METHODS: [&'static str; 24] = [
+    pub const METHODS: [&'static str; 25] = [
         "hello",
         "list.sub",
         "list.unsub",
@@ -350,6 +374,7 @@ impl Request {
         "viewing",
         "term.open",
         "retitle",
+        "complete",
         "login",
         "status",
         "shutdown",
@@ -379,9 +404,10 @@ impl Request {
             Request::Viewing(_) => 18,
             Request::TermOpen(_) => 19,
             Request::Retitle(_) => 20,
-            Request::Login(_) => 21,
-            Request::Status(_) => 22,
-            Request::Shutdown(_) => 23,
+            Request::Complete(_) => 21,
+            Request::Login(_) => 22,
+            Request::Status(_) => 23,
+            Request::Shutdown(_) => 24,
         };
         Request::METHODS[i]
     }
@@ -404,6 +430,7 @@ impl Request {
             | Request::Questions(p)
             | Request::Retitle(p) => Some(&p.key),
             Request::TermOpen(p) => Some(&p.key),
+            Request::Complete(p) => Some(&p.key),
             Request::Viewing(p) => p.key.as_ref(),
             Request::Hello(h) => h.key.as_ref(),
             _ => None,

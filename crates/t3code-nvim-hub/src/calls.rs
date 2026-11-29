@@ -22,6 +22,7 @@ pub fn op_timeout(op: &Op) -> Duration {
         Op::FetchImage { .. } => Duration::from_secs(120),
         Op::Login => Duration::from_secs(900),
         Op::TermOpen { .. } => Duration::from_secs(30),
+        Op::Complete { .. } => Duration::from_secs(20),
     }
 }
 
@@ -70,6 +71,8 @@ pub(crate) enum Then {
     Launch { env: String },
     /// `term.open` for a thread the list doesn't show: its row came back.
     TermRow { key: ThreadKey, ssh_auth_sock: Option<String> },
+    /// `complete` for a thread the list doesn't show: its row came back.
+    CompleteRow { key: ThreadKey, what: t3code_nvim_proto::request::CompleteWhat },
     /// settle / unsettle / snooze / unsnooze: answer `{}`, show the row changed at once, fetch
     /// the list again. A settle's journal entry (`journaled`) is taken back if it fails.
     Organized { key: ThreadKey, action: String, until: Option<String>, info: String, journaled: Option<chrono::DateTime<chrono::Utc>> },
@@ -98,12 +101,14 @@ pub(crate) enum Call {
     Login { reply: Reply },
     /// `term.open`.
     Term { reply: Reply, key: ThreadKey },
+    /// `complete`.
+    Complete { reply: Reply },
 }
 
 impl Call {
     /// Answered by an [`crate::InputKind::OpsResult`], not a T3 result.
     fn is_op(&self) -> bool {
-        matches!(self, Call::SendFiles { .. } | Call::LaunchFiles { .. } | Call::Fetch { .. } | Call::Login { .. } | Call::Term { .. })
+        matches!(self, Call::SendFiles { .. } | Call::LaunchFiles { .. } | Call::Fetch { .. } | Call::Login { .. } | Call::Term { .. } | Call::Complete { .. })
     }
 }
 
@@ -150,7 +155,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             Call::Env { env, job, step } => self.env_result(&env, job, step, result),
             Call::Confirm { env, key } => self.confirm_result(&env, key, result),
             Call::Request { reply, tool, then } => self.request_result(reply, tool, then, result),
-            Call::SendFiles { .. } | Call::LaunchFiles { .. } | Call::Fetch { .. } | Call::Login { .. } | Call::Term { .. } => {
+            Call::SendFiles { .. } | Call::LaunchFiles { .. } | Call::Fetch { .. } | Call::Login { .. } | Call::Term { .. } | Call::Complete { .. } => {
                 unreachable!("checked above")
             }
         }
@@ -192,6 +197,7 @@ impl<Tz: TimeZone> Hub<Tz> {
                 Err(e) => self.reply_err(&reply, e.to_proto()),
             },
             Call::Term { reply, key } => self.term_opened(reply, key, result),
+            Call::Complete { reply } => self.completed(reply, result),
             _ => unreachable!("checked above"),
         }
     }

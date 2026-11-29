@@ -116,7 +116,7 @@ T.test("slash commands in the reply become requests", function()
   script(fake, {})
   local chat = t3.open({ thread = "t1", env = "L" })
   T.wait(function() return #fake:got("thread.open") == 1 end, "open")
-  for _, cmd in ipairs({ "/stop", "/settle", "/v", "/verbose", "/answer", "/bogus" }) do
+  for _, cmd in ipairs({ "/stop", "/settle", "/v", "/verbose", "/answer" }) do
     vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { cmd })
     vim.api.nvim_buf_call(chat.ibuf, function() vim.cmd("write") end)
   end
@@ -127,7 +127,78 @@ T.test("slash commands in the reply become requests", function()
   T.eq(fake:got("verbose")[1].params, { key = "L:t1", on = true })
   T.eq(fake:got("stop")[1].params, { key = "L:t1" })
   T.eq(#fake:got("send"), 0, "commands aren't sent as text")
-  T.ok(T.notified(notes, "unknown command /bogus"))
+end)
+
+T.test("any other /name (a skill, the provider's command) is sent to the agent", function()
+  local fake = setup()
+  script(fake, {})
+  local chat = t3.open({ thread = "t1", env = "L" })
+  T.wait(function() return #fake:got("thread.open") == 1 end, "open")
+  for _, cmd in ipairs({ "/simplify", "/code-review high", "/git:push" }) do
+    vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { cmd })
+    vim.api.nvim_buf_call(chat.ibuf, function() vim.cmd("write") end)
+  end
+  T.wait(function() return #fake:got("send") == 3 end, "the sends")
+  T.eq(vim.tbl_map(function(f) return f.params.text end, fake:got("send")), { "/simplify", "/code-review high", "/git:push" })
+end)
+
+T.test("completion: /skills, @files from the thread's machine, cached", function()
+  local fake = setup()
+  script(fake, {})
+  local cm = require("t3.complete")
+  cm.clear()
+  fake:on("complete", function(p)
+    if p.what == "files" then
+      return { cwd = "/w/t1", items = {
+        { word = "src/", kind = "dir" }, { word = "src/main.rs", kind = "file" }, { word = "README.md", kind = "file" },
+      } }
+    end
+    return { items = {
+      { word = "/simplify", kind = "skill", info = "Review the code", source = "user" },
+      { word = "/stop", kind = "skill", source = "user" },
+      { word = "$review", kind = "skill", source = "user" },
+    } }
+  end)
+  local chat = t3.open({ thread = "t1", env = "L" })
+  T.wait(function() return #fake:got("thread.open") == 1 end, "open")
+  T.eq({ cm.context("/sim", 4) }, { "/", "sim", 0 })
+  T.eq({ cm.context("see @src/ma", 11) }, { "@", "src/ma", 4 })
+  T.eq({ cm.context("a@b", 3) }, {}, "not in a word")
+  T.eq({ cm.context("x /y", 4) }, {}, "a command starts the line")
+  local got
+  T.ok(cm.fetch(chat, "commands", function(items) got = items end) == nil, "not cached yet")
+  T.wait(function() return got ~= nil end, "the listing")
+  T.eq(fake:got("complete")[1].params, { key = "L:t1", what = "commands" })
+  local words = vim.tbl_map(function(i) return i.word end, cm.items("/", "", got))
+  T.eq(words, { "/answer", "/stop", "/settle", "/open", "/verbose", "/v", "/more", "/simplify" }, "ours first, no shadowed one")
+  T.eq(cm.items("/", "smpl", got)[1].word, "/simplify", "fuzzy")
+  T.eq(cm.items("/", "smpl", got)[1].info, "Review the code")
+  T.eq(vim.tbl_map(function(i) return i.word end, cm.items("$", "", got)), { "$review" })
+  T.ok(cm.fetch(chat, "commands") ~= nil, "cached")
+  T.eq(#fake:got("complete"), 1, "no second request")
+  local files
+  cm.fetch(chat, "files", function(items) files = items end)
+  T.wait(function() return files ~= nil end, "the files")
+  T.eq(vim.tbl_map(function(i) return i.word end, cm.items("@", "", files)), { "@src/", "@README.md" }, "top level, folders first")
+  T.eq(cm.items("@", "main", files)[1].word, "@src/main.rs")
+  -- the reply's omnifunc
+  vim.api.nvim_set_current_buf(chat.ibuf)
+  T.eq(vim.bo[chat.ibuf].omnifunc, "v:lua.require't3.complete'.omnifunc")
+  vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "look at @mai" })
+  vim.api.nvim_win_set_cursor(0, { 1, 12 })
+  T.eq(cm.omnifunc(1, ""), 8)
+  T.eq(cm.omnifunc(0, "@mai")[1].word, "@src/main.rs")
+  -- typing opens the menu by itself
+  vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "" })
+  local seen
+  vim.api.nvim_create_autocmd("CompleteChanged", { buffer = chat.ibuf, once = true, callback = function()
+    seen = vim.tbl_map(function(i) return i.word end, vim.fn.complete_info({ "items" }).items)
+  end })
+  -- (fed keys don't raise TextChangedI headless: refresh as it would)
+  vim.api.nvim_feedkeys("i/smp" .. vim.keycode("<Cmd>lua require't3.complete'.refresh_current()<CR>"), "tx", false)
+  T.wait(function() return seen ~= nil end, "the menu")
+  T.eq(seen[1], "/simplify")
+  vim.cmd("stopinsert")
 end)
 
 T.test("error codes become messages that say what to do", function()

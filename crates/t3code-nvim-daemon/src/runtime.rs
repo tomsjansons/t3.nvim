@@ -437,6 +437,7 @@ impl Daemon {
                     Op::FetchImage { .. } => ("image fetch", false),
                     Op::Login => ("sign-in", false),
                     Op::TermOpen { .. } => ("terminal session", false),
+                    Op::Complete { .. } => ("completion", false),
                 };
                 let what = what.to_string();
                 let deadline = Instant::now() + op_timeout(&op) + SLACK;

@@ -235,6 +235,20 @@ pub enum Op {
         /// The requesting client's `SSH_AUTH_SOCK`, for the session's shells.
         ssh_auth_sock: Option<String>,
     },
+    /// List what the thread's reply can complete, on the thread's machine (locally, or over
+    /// SSH for a linked one). Answers with a `t3code_nvim_proto::response::Completions` as
+    /// JSON text.
+    Complete {
+        /// The thread's machine.
+        env: Env,
+        /// Its worktree, else its project root (no files without one).
+        cwd: Option<String>,
+        /// Its provider instance (`claudeAgent`, `codex`, …), which decides where skills and
+        /// commands are looked for.
+        provider: Option<String>,
+        /// Files, or skills and commands.
+        what: t3code_nvim_proto::request::CompleteWhat,
+    },
 }
 
 /// What the daemon should persist (to `~/.cache/t3code-nvim/`).
