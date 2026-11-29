@@ -293,6 +293,7 @@ function A.launch(d)
     if err then return vim.notify("t3: not started: " .. proto.message_for(err), vim.log.levels.ERROR) end
     if vim.api.nvim_buf_is_valid(d.ibuf) then vim.bo[d.ibuf].modified = false end
     local key = res and res.key
+    require("t3.recent").add(d.env, d.project)
     if not proto.split_key(key) then return vim.notify("t3: started, but no thread came back", vim.log.levels.WARN) end
     for name, x in pairs(A.drafts) do
       if x == d then A.drafts[name] = nil end

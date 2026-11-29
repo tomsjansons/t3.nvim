@@ -60,6 +60,7 @@ T.after_each = function()
   live = {}
   vim.ui.select, vim.ui.input, vim.ui.open = real_select, real_input, real_open
   vim.g.t3_max_followed = nil
+  vim.fn.delete(require("t3.recent").path())
   pcall(vim.cmd, "silent! tabonly!")
 end
 
@@ -406,6 +407,52 @@ T.test("n with several machines: unreachable ones are listed with why and can't 
   vim.cmd("stopinsert")
   vim.cmd("write")
   T.eq(#fake:got("launch"), 0)
+end)
+
+T.test("n offers the last 3 machine + project pairs started, then the machines", function()
+  local recent = require("t3.recent")
+  local envs = { LOCAL, { id = "far", label = "box", ["local"] = false }, { id = "dead", label = "old", ["local"] = false, error = "no route" } }
+  local fake = start_app({}, envs)
+  recent.add({ id = "dead", label = "old" }, { id = "p0", title = "gone" })
+  recent.add(envs[2], { id = "p8", title = "infra" })
+  recent.add(LOCAL, { id = "p1", title = "web", workspaceRoot = "/w/web" })
+  recent.add(envs[2], { id = "p8", title = "infra" })
+  recent.add(LOCAL, { id = "p2", title = "api" })
+  T.eq(#recent.load(), 3, "only 3 kept")
+  local calls = {}
+  vim.ui.select = function(items, o, cb)
+    table.insert(calls, { prompt = o.prompt, items = vim.tbl_map(o.format_item, items) })
+    cb(items[2])
+  end
+  press("n")
+  T.wait(function() return vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()):match("t3%-new://far/p8$") end, "the draft")
+  T.eq(#calls, 1, "straight to the draft")
+  T.eq(calls[1].prompt, "New thread")
+  T.eq(calls[1].items, { "↺ api · here", "↺ infra · box", "↺ web · here  /w/web",
+                         "here (this machine)", "box", "old  — unreachable: no route" })
+  T.eq(#fake:got("projects"), 0)
+  -- a launch puts its pair first
+  fake:on("launch", function() return { key = "far:t-new" } end)
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "go" })
+  vim.cmd("stopinsert")
+  vim.cmd("write")
+  T.wait(function() return app.current == "far:t-new" end, "launched")
+  T.eq(vim.tbl_map(function(r) return r.env .. "/" .. r.project end, recent.load()), { "far/p8", "L/p2", "L/p1" })
+end)
+
+T.test("n with one reachable machine still shows the list when it has a recent pair", function()
+  local fake = start_app({}, { LOCAL })
+  require("t3.recent").add(LOCAL, { id = "p1", title = "web" })
+  fake:on("projects", function() return { projects = { { id = "p2", title = "api" } } } end)
+  local calls = {}
+  vim.ui.select = function(items, o, cb)
+    table.insert(calls, { prompt = o.prompt, items = vim.tbl_map(o.format_item, items) })
+    cb(items[#items])
+  end
+  press("n")
+  T.wait(function() return #calls == 2 end, "list, then projects")
+  T.eq(calls[1].items, { "↺ web · here", "here (this machine)" })
+  T.eq(calls[2].prompt, "Project on here")
 end)
 
 -- ── following, viewing, focus, questions ────────────────────────────────────
