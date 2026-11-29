@@ -1,278 +1,203 @@
 -- t3.nvim: a T3 Code thread as two buffers.
 --   top:    the transcript (markdown, read-only, follows the thread live)
 --   bottom: your reply (a normal buffer: edit as usual, :w sends it)
--- Everything T3 (sign-in, linked machines, polling) lives in `t3z bridge`, which this
--- talks to in JSON lines. This file only draws.
+-- Everything T3 (sign-in, linked machines, polling) lives in the t3z daemon (`t3z serve`),
+-- which this talks to over its socket (t3.client). This only draws.
+--
+-- Modules: client (the socket), proto (names, errors, versions), chat (transcript), reply
+-- (the reply buffer), ask (questions), image (kitty images).
+local client = require("t3.client")
+local proto = require("t3.proto")
+local chat_mod = require("t3.chat")
+local reply = require("t3.reply")
+
 local M = {}
 
-local here = debug.getinfo(1, "S").source:sub(2)
-local ROOT = vim.fn.fnamemodify(here, ":p:h:h:h:h") -- nvim/lua/t3/init.lua -> repo root
+local chats = {}  -- buffer number (transcript or input) -> chat
+local by_key = {} -- key -> chat
 
---- The t3z binary: $T3Z_BIN, the repo's release build, or `t3z` on PATH.
-local function t3z_bin()
-  for _, p in ipairs({ vim.env.T3Z_BIN or "", ROOT .. "/target/release/t3z", ROOT .. "/target/debug/t3z" }) do
-    if p ~= "" and vim.fn.executable(p) == 1 then return p end
-  end
-  return vim.fn.exepath("t3z") ~= "" and vim.fn.exepath("t3z") or "t3z"
-end
-local chats = {} -- buffer number (transcript or input) -> chat
-local IMG_LINE = "^%s*!%[(.-)%]%((.-)%)%s*$" -- ![name](path): attachments in the reply, images in the transcript
+--- The t3z binary: $T3Z_BIN, the repo's release build, its debug build, or `t3z` on PATH.
+M.bin = client.bin
 
-local STATE_HL = {
-  needs_you = "DiagnosticWarn", limited = "DiagnosticWarn", failed = "DiagnosticError",
-  done = "DiagnosticOk", running = "DiagnosticInfo", waiting = "DiagnosticInfo",
-  idle = "Comment", settled = "Comment",
-}
+local listening -- the shared client's global handlers are installed
 
-local function esc(s) return (tostring(s or ""):gsub("%%", "%%%%")) end
-
-local function winbar(chat)
-  local st, meta = chat.status or {}, chat.meta or {}
-  local where = meta.machine and (meta.local_ and "" or ("  " .. meta.machine)) or ""
-  local detail = (st.detail and st.detail ~= "") and ("  %#Comment#" .. esc(st.detail)) or ""
-  return string.format("%%#%s# %s %s %%* %%#Title#%s%%*%%#Comment#%s%%*%s",
-    STATE_HL[st.state or "idle"] or "Comment", st.glyph or "○", esc(st.label or "…"),
-    esc(meta.title or "T3"), esc(where), detail)
-end
-
-local function redraw_bars(chat)
-  for _, win in ipairs(vim.api.nvim_list_wins()) do
-    local buf = vim.api.nvim_win_get_buf(win)
-    if buf == chat.tbuf then
-      vim.wo[win].winbar = winbar(chat)
-    elseif buf == chat.ibuf then
-      vim.wo[win].winbar = "%#Comment# reply · :w send · :T3Answer · :T3Stop · :T3Settle · :T3Open%*"
-    end
-  end
-end
-
-local function append(chat, lines)
-  local buf = chat.tbuf
-  if not vim.api.nvim_buf_is_valid(buf) then return end
-  local count = vim.api.nvim_buf_line_count(buf)
-  local empty = count == 1 and vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == ""
-  -- follow the end only in windows that were already at the end
-  local follow = {}
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-    if vim.api.nvim_win_get_cursor(win)[1] >= count - 1 then table.insert(follow, win) end
-  end
-  vim.bo[buf].modifiable = true
-  vim.api.nvim_buf_set_lines(buf, empty and 0 or -1, -1, false, lines)
-  vim.bo[buf].modifiable = false
-  local last = vim.api.nvim_buf_line_count(buf)
-  for _, win in ipairs(follow) do vim.api.nvim_win_set_cursor(win, { last, 0 }) end
-  -- new image lines need space reserved; any append can move the visible ones
-  local has_img = false
-  for _, l in ipairs(lines) do if l:match(IMG_LINE) then has_img = true; break end end
-  if vim.g.t3_images ~= false then require("t3.image").refresh(buf, has_img) end
-end
-
-local function send(chat, msg)
-  if chat.job then vim.fn.chansend(chat.job, vim.json.encode(msg) .. "\n") end
-end
-
--- answer the agent's questions one by one with vim.ui.select / vim.ui.input
-local function ask(chat, requests)
-  if #requests == 0 then
-    vim.notify("t3: nothing to answer (permission approvals need :T3Open)", vim.log.levels.INFO)
-    return
-  end
-  local req = table.remove(requests, 1)
-  local answers, i = {}, 0
-  local function next_q()
-    i = i + 1
-    local q = req.questions[i]
-    if not q then
-      send(chat, { cmd = "answer", requestId = req.requestId, answers = answers })
-      if #requests > 0 then ask(chat, requests) end
-      return
-    end
-    local key = q.id or q.question
-    local prompt = (q.header and (q.header .. ": ") or "") .. (q.question or "")
-    local labels = {}
-    for _, o in ipairs(q.options or {}) do table.insert(labels, o.label) end
-    if #labels == 0 then
-      vim.ui.input({ prompt = prompt .. " " }, function(v)
-        if v and v ~= "" then answers[key] = v; next_q() end
-      end)
-      return
-    end
-    table.insert(labels, "Other…")
-    vim.ui.select(labels, { prompt = prompt }, function(choice)
-      if not choice then return end
-      if choice == "Other…" then
-        vim.ui.input({ prompt = prompt .. " " }, function(v)
-          if v and v ~= "" then answers[key] = v; next_q() end
-        end)
-      else
-        answers[key] = choice
-        next_q()
+local function conn()
+  local c = client.get()
+  if listening ~= c then
+    listening = c
+    c:on_status(function()
+      for _, chat in pairs(by_key) do chat_mod.redraw_bars(chat) end
+    end)
+    -- messages about no thread shown here (login, machines, other threads)
+    c:on("info", function(p)
+      vim.notify("t3: " .. p.msg, vim.log.levels.INFO)
+      local url = M._login_pending and p.msg:match("(https?://%S+)")
+      if url then
+        M._login_pending = false
+        pcall(vim.ui.open, url)
       end
     end)
+    c:on("error", function(p)
+      vim.notify("t3: " .. proto.message_for({ kind = p.code, message = p.msg, tool = p.tool }), vim.log.levels.ERROR)
+    end)
   end
-  next_q()
+  return c
 end
 
-local function on_event(chat, ev)
-  if ev.t == "append" then
-    append(chat, ev.lines)
-  elseif ev.t == "meta" then
-    ev.local_ = ev["local"]
-    chat.meta = ev
-    pcall(vim.api.nvim_buf_set_name, chat.tbuf, "t3://" .. (ev.machine or "") .. "/" .. (ev.title or ""))
-    redraw_bars(chat)
-  elseif ev.t == "state" then
-    chat.status = ev
-    if chat.meta then chat.meta.title = ev.title end
-    redraw_bars(chat)
-  elseif ev.t == "osc" then
-    -- Zellij's inbox reads these from the pane's terminal. 0.12+: nvim_ui_send hands raw
-    -- bytes to the TUI (your Lua runs in a separate --embed process with no terminal).
-    local seq = "\27]" .. ev.seq .. "\7"
-    if vim.api.nvim_ui_send then pcall(vim.api.nvim_ui_send, seq) else pcall(vim.api.nvim_chan_send, 2, seq) end
-  elseif ev.t == "image" then -- a remote image finished copying: reserve its space and draw it
-    if vim.g.t3_images ~= false then require("t3.image").refresh(chat.tbuf, true) end
-  elseif ev.t == "questions" then
-    ask(chat, ev.requests or {})
-  elseif ev.t == "info" then
-    vim.notify("t3: " .. ev.msg, vim.log.levels.INFO)
-  elseif ev.t == "error" then
-    vim.notify("t3: " .. ev.msg, vim.log.levels.ERROR)
-  elseif ev.t == "settled" then
-    vim.notify("t3: thread settled", vim.log.levels.INFO)
-    if chat.dedicated then vim.defer_fn(function() vim.cmd("qall!") end, 1500) end
+M.conn = conn
+
+local function find_local(envs)
+  for _, e in ipairs(type(envs) == "table" and envs or {}) do
+    if e["local"] then return e.id end
   end
 end
 
-local function start(chat)
-  local partial = ""
-  local cmd = { t3z_bin(), "bridge", chat.thread }
-  if chat.env then vim.list_extend(cmd, { "--env", chat.env }) end
-  if chat.keep then table.insert(cmd, "--keep") end
-  chat.job = vim.fn.jobstart(cmd, {
-    on_stdout = function(_, data)
-      data[1] = partial .. data[1]
-      partial = table.remove(data)
-      for _, line in ipairs(data) do
-        local ok, ev = pcall(vim.json.decode, line)
-        if ok and type(ev) == "table" then on_event(chat, ev) end
-      end
-    end,
-    on_exit = function(_, code)
-      chat.job = nil
-      if code ~= 0 and code ~= 143 then vim.notify("t3: bridge exited (" .. code .. ")", vim.log.levels.WARN) end
-    end,
-  })
-end
-
--- Attachments live in the reply as markdown image lines: ![name](path). Visible, deletable,
--- movable like any text; on :w they're taken out of the message and sent as files.
-
-local function add_attachment(chat, path, name)
-  name = name or vim.fn.fnamemodify(path, ":t")
-  local win = vim.fn.bufwinid(chat.ibuf)
-  local row = win ~= -1 and vim.api.nvim_win_get_cursor(win)[1] or vim.api.nvim_buf_line_count(chat.ibuf)
-  local cur = vim.api.nvim_buf_get_lines(chat.ibuf, row - 1, row, false)[1] or ""
-  local line = "![" .. name .. "](" .. path .. ")"
-  if cur == "" then -- fill an empty line, then leave an empty one below for typing
-    vim.api.nvim_buf_set_lines(chat.ibuf, row - 1, row, false, { line, "" })
-  else
-    vim.api.nvim_buf_set_lines(chat.ibuf, row, row, false, { line, "" })
-    row = row + 1
-  end
-  if win ~= -1 then vim.api.nvim_win_set_cursor(win, { row + 1, 0 }) end
-end
-
---- Save the clipboard's image (if it holds one) to /tmp/t3z and attach it. Returns true if it did.
-local function paste_image(chat)
-  local wayland = vim.env.WAYLAND_DISPLAY and vim.fn.executable("wl-paste") == 1
-  local list = wayland and { "wl-paste", "--list-types" } or { "xclip", "-selection", "clipboard", "-t", "TARGETS", "-o" }
-  if vim.fn.executable(list[1]) == 0 then return false end
-  local types = vim.fn.systemlist(list)
-  local mime
-  for _, want in ipairs({ "image/png", "image/jpeg", "image/webp", "image/gif" }) do
-    if vim.tbl_contains(types, want) then mime = want; break end
-  end
-  if not mime then return false end
-  vim.fn.mkdir("/tmp/t3z", "p")
-  local path = string.format("/tmp/t3z/paste-%s-%04d.%s", os.date("%H%M%S"), math.random(9999),
-    mime:match("/(%w+)"):gsub("jpeg", "jpg"))
-  local get = wayland and { "wl-paste", "--no-newline", "--type", mime } or { "xclip", "-selection", "clipboard", "-t", mime, "-o" }
-  local cmd = table.concat(vim.tbl_map(vim.fn.shellescape, get), " ") .. " > " .. vim.fn.shellescape(path)
-  vim.fn.system({ "sh", "-c", cmd })
-  if vim.fn.getfsize(path) <= 0 then return false end
-  add_attachment(chat, path, "pasted image")
-  return true
-end
-
-local function on_write(chat)
-  local lines = vim.api.nvim_buf_get_lines(chat.ibuf, 0, -1, false)
-  local files, keep = {}, {}
-  for _, l in ipairs(lines) do
-    local name, path = l:match(IMG_LINE)
-    if path and vim.fn.filereadable(vim.fn.expand(path)) == 1 then
-      table.insert(files, { path = vim.fn.expand(path), name = name ~= "" and name or nil })
-    else
-      table.insert(keep, l)
+--- The local environment's id. The daemon's `status` has it once T3's environment list is
+--- read; a daemon T3 refuses says so (`signed_in: false` → need_login). Before the list is
+--- read, the list subscription's `envs` event brings it (or, past 10 s, an error).
+local function local_env(c, cb)
+  c:request("status", nil, function(err, st)
+    if err then return cb(nil, err) end
+    if type(st) == "table" and st.signed_in == false then
+      return cb(nil, { kind = "need_login", message = "T3 refused t3z's sign-in" })
     end
-  end
-  local text = vim.trim(table.concat(keep, "\n"))
-  vim.bo[chat.ibuf].modified = false
-  if text == "" and #files == 0 then return end
-  local slash = #files == 0 and text:match("^/(%w+)%s*$")
-  if slash then
-    M.command(slash, chat)
-  else
-    send(chat, { cmd = "send", text = text, files = #files > 0 and files or nil })
-    vim.notify("t3: sent" .. (#files > 0 and (" with " .. #files .. " attachment(s)") or ""), vim.log.levels.INFO)
-  end
-  vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "" })
-  vim.bo[chat.ibuf].modified = false
+    local id = find_local(st and st.envs)
+    if id then return cb(id) end
+    local done, off_envs, off_err = false, nil, nil
+    local function finish(v, e)
+      if done then return end
+      done = true
+      off_envs(); off_err()
+      c:request("list.unsub", nil, function() end)
+      cb(v, e)
+    end
+    off_envs = c:on("envs", function(p)
+      local found = find_local(p.envs)
+      if found then finish(found) end
+    end)
+    off_err = c:on("error", function(p)
+      if p.code == "need_login" or p.code == "transport" then finish(nil, { kind = p.code, message = p.msg }) end
+    end)
+    c:request("list.sub", { all = false }, function(e) if e then finish(nil, e) end end)
+    vim.defer_fn(function()
+      finish(nil, { kind = "transport", message = "the daemon doesn't know this machine yet (is T3 running?)" })
+    end, 10000)
+  end)
 end
 
---- Open a thread. opts: { thread, env?, keep?, dedicated? }
---- dedicated = this Neovim exists only for the chat (the board's panes): quit when it's settled.
+local function subscribe(chat)
+  by_key[chat.key] = chat
+  pcall(vim.api.nvim_buf_set_name, chat.ibuf, "t3-reply://" .. chat.key)
+  chat.client:open(chat.key, { history = 60, osc = chat.dedicated and true or false }, function(method, ev)
+    chat_mod.on_event(chat, method, ev)
+  end)
+end
+
+--- Show a chat in `win` (default: the current one), its reply below.
+local function show(chat, win)
+  win = (win and vim.api.nvim_win_is_valid(win)) and win or vim.api.nvim_get_current_win()
+  vim.api.nvim_win_set_buf(win, chat.tbuf)
+  local iwin = vim.fn.bufwinid(chat.ibuf)
+  if iwin == -1 then
+    vim.api.nvim_set_current_win(win)
+    vim.cmd("botright 8split")
+    vim.api.nvim_win_set_buf(0, chat.ibuf)
+  else
+    vim.api.nvim_set_current_win(iwin)
+  end
+  chat_mod.redraw_bars(chat)
+end
+
+--- Throw away a chat that never followed anything (it lost a race to `other`): its windows
+--- show `other` instead (the reply's window closes), then its buffers go.
+local function discard(chat, other)
+  chat.closed = true
+  chats[chat.tbuf], chats[chat.ibuf] = nil, nil
+  for _, w in ipairs(vim.fn.win_findbuf(chat.ibuf)) do
+    if #vim.api.nvim_list_wins() > 1 then pcall(vim.api.nvim_win_close, w, true) end
+  end
+  for _, w in ipairs(vim.fn.win_findbuf(chat.tbuf)) do pcall(vim.api.nvim_win_set_buf, w, other.tbuf) end
+  for _, b in ipairs({ chat.ibuf, chat.tbuf }) do
+    if vim.api.nvim_buf_is_valid(b) then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
+  end
+end
+
+--- Open a thread. opts: { thread, env?, key?, keep?, dedicated?, tag? }
+---   key        "<env>:<thread>" instead of thread + env; with neither env nor key, this machine
+---   keep       it was opened on purpose while settled: don't close on `settled`
+---   dedicated  this Neovim exists only for the chat (the board's panes): quit when it's
+---              settled, and carry its inbox signals (`thread.open{osc}`)
+---   tag        the board's short tag for the pane (its name follows the thread's state)
 function M.open(opts)
   if type(opts) == "string" then opts = { thread = opts } end
-  local chat = { thread = opts.thread, env = opts.env, keep = opts.keep, dedicated = opts.dedicated }
-
-  chat.tbuf = vim.api.nvim_create_buf(false, true)
-  vim.bo[chat.tbuf].filetype = "markdown"
-  vim.bo[chat.tbuf].modifiable = false
-  vim.bo[chat.tbuf].bufhidden = "hide"
-  vim.api.nvim_win_set_buf(0, chat.tbuf)
-  local twin = vim.api.nvim_get_current_win()
-  for opt, v in pairs({ wrap = true, linebreak = true, number = false, relativenumber = false,
-                         signcolumn = "no", foldenable = false }) do
-    vim.wo[twin][opt] = v
+  local env, thread = opts.env, opts.thread
+  if env == "" then env = nil end
+  if opts.key then env, thread = proto.split_key(opts.key) end
+  if not thread or thread == "" then
+    return vim.notify("t3: which thread?", vim.log.levels.ERROR)
+  end
+  local key = env and proto.key(env, thread) or nil
+  local existing = key and by_key[key]
+  if existing and vim.api.nvim_buf_is_valid(existing.tbuf) and vim.api.nvim_buf_is_valid(existing.ibuf) then
+    show(existing)
+    vim.cmd("startinsert")
+    return existing
   end
 
-  vim.cmd("botright 8split")
-  chat.ibuf = vim.api.nvim_create_buf(false, false)
-  vim.api.nvim_win_set_buf(0, chat.ibuf)
-  vim.bo[chat.ibuf].buftype = "acwrite"
-  vim.bo[chat.ibuf].filetype = "markdown"
-  pcall(vim.api.nvim_buf_set_name, chat.ibuf, "t3-reply://" .. chat.thread)
-  vim.bo[chat.ibuf].modified = false
-  local iwin = vim.api.nvim_get_current_win()
-  vim.wo[iwin].number = false
-  vim.wo[iwin].relativenumber = false
-  vim.wo[iwin].winfixheight = true
-
+  local c = conn()
+  local origin = vim.api.nvim_get_current_win()
+  local chat = { thread = thread, env = env, key = key, keep = opts.keep, dedicated = opts.dedicated,
+                 tag = opts.tag, client = c }
+  chat_mod.create(chat)
+  reply.create(chat, M.command)
   chats[chat.tbuf], chats[chat.ibuf] = chat, chat
-  vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = chat.ibuf, callback = function() on_write(chat) end })
+
   vim.api.nvim_create_autocmd("BufWipeout", {
     buffer = chat.tbuf,
-    callback = function() if chat.job then vim.fn.jobstop(chat.job) end end,
+    callback = function()
+      chat.closed = true
+      chats[chat.tbuf] = nil
+      if chat.ibuf then chats[chat.ibuf] = nil end
+      if chat.key and by_key[chat.key] == chat then
+        by_key[chat.key] = nil
+        chat.client:close_thread(chat.key)
+      end
+      -- the reply goes too, unless it holds a draft: that stays, under another name, so a
+      -- reopened chat can name its own reply buffer
+      local ibuf = chat.ibuf
+      vim.schedule(function()
+        if not (ibuf and vim.api.nvim_buf_is_valid(ibuf)) then return end
+        local text = table.concat(vim.api.nvim_buf_get_lines(ibuf, 0, -1, false), "\n")
+        if vim.trim(text) == "" then
+          pcall(vim.api.nvim_buf_delete, ibuf, { force = true })
+        else
+          pcall(vim.api.nvim_buf_set_name, ibuf, vim.api.nvim_buf_get_name(ibuf) .. " (closed " .. ibuf .. ")")
+        end
+      end)
+    end,
   })
-  -- Ctrl+V in the reply: paste a clipboard image as an attachment, else the usual Ctrl+V
-  vim.keymap.set("i", "<C-v>", function()
-    if not paste_image(chat) then vim.api.nvim_feedkeys(vim.keycode("<C-v>"), "n", false) end
-  end, { buffer = chat.ibuf, desc = "T3: paste clipboard image (else literal insert)" })
 
-  if vim.g.t3_images ~= false then require("t3.image").attach(chat.tbuf) end
-  redraw_bars(chat)
-  start(chat)
+  chat_mod.redraw_bars(chat)
+  if key then
+    subscribe(chat)
+  else
+    local_env(c, function(id, err)
+      if not id then
+        return vim.notify("t3: " .. proto.message_for(err), vim.log.levels.ERROR)
+      end
+      if chat.closed then return end
+      local k = proto.key(id, thread)
+      local other = by_key[k]
+      if other and other ~= chat then
+        -- opened meanwhile (or before, without an env): show that one where this was asked for
+        local win = vim.fn.bufwinid(chat.tbuf)
+        discard(chat, other)
+        return show(other, win ~= -1 and win or origin)
+      end
+      chat.env, chat.key = id, k
+      subscribe(chat)
+    end)
+  end
   vim.cmd("startinsert")
   return chat
 end
@@ -283,7 +208,7 @@ local function current()
   return chat
 end
 
---- :T3Attach <file>  /  :T3Paste (clipboard image)
+--- :T3Attach <file>
 function M.attach(path)
   local chat = current()
   if not chat then return end
@@ -291,29 +216,75 @@ function M.attach(path)
   if vim.fn.filereadable(path) == 0 then
     return vim.notify("t3: no such file: " .. path, vim.log.levels.ERROR)
   end
-  add_attachment(chat, path)
+  reply.add_attachment(chat, path)
 end
 
+--- :T3Paste (the clipboard's image)
 function M.paste()
   local chat = current()
-  if chat and not paste_image(chat) then vim.notify("t3: no image on the clipboard", vim.log.levels.WARN) end
+  if chat and not reply.paste_image(chat) then vim.notify("t3: no image on the clipboard", vim.log.levels.WARN) end
 end
 
+local function report(what)
+  return function(err)
+    if err then vim.notify("t3: " .. what .. ": " .. proto.message_for(err), vim.log.levels.ERROR) end
+  end
+end
+
+--- A chat command (:T3Answer, :T3Stop, …, or `/name` in the reply).
 function M.command(name, chat)
   chat = chat or current()
   if not chat then return end
-  if name == "answer" then
-    send(chat, { cmd = "questions" })
-  elseif name == "settle" or name == "stop" then
-    send(chat, { cmd = name })
-  elseif name == "v" or name == "verbose" then
-    send(chat, { cmd = "verbose" })
-  elseif name == "open" then
+  if name == "open" then
     local link = chat.meta and chat.meta.link
     if link and link:match("^https?://") then vim.ui.open(link) else vim.notify("t3: no web link", vim.log.levels.WARN) end
+    return
+  end
+  if not chat.key then return vim.notify("t3: not connected to the thread yet", vim.log.levels.WARN) end
+  local c, key = chat.client, chat.key
+  if name == "answer" then
+    c:request("questions", { key = key }, report("questions"))
+  elseif name == "settle" or name == "stop" then
+    c:request(name, { key = key }, report(name))
+  elseif name == "v" or name == "verbose" then
+    c:toggle_verbose(key, report("verbose"))
+  elseif name == "more" then
+    M.more(chat)
   else
     vim.notify("t3: unknown command /" .. name, vim.log.levels.WARN)
   end
 end
+
+--- :T3More: older history above what the chat shows.
+function M.more(chat)
+  chat = chat or current()
+  if not chat or not chat.key then return end
+  if chat.more_first == 0 then return vim.notify("t3: that's the start of the thread", vim.log.levels.INFO) end
+  chat.client:request("thread.more", { key = chat.key, before = chat.more_first or 0 }, function(err, res)
+    if err then return report("more")(err) end
+    chat.more_first = res.first or 0
+    if #(res.lines or {}) == 0 then return vim.notify("t3: that's the start of the thread", vim.log.levels.INFO) end
+    chat_mod.prepend(chat, res.lines)
+  end)
+end
+
+--- :T3Login: the daemon runs T3's sign-in; its URL (an `info` event) opens in the browser.
+function M.login()
+  M._login_pending = true
+  conn():request("login", nil, function(err)
+    M._login_pending = false
+    if err then vim.notify("t3: login: " .. proto.message_for(err), vim.log.levels.ERROR) end
+  end, { timeout_ms = 15 * 60 * 1000 })
+end
+
+--- The T3 app. For now only its role: `app{main = true}` makes this Neovim the daemon's `main`
+--- client (focus requests come here).
+-- TODO(06): the list, layout, new thread, settle, snooze presets.
+function M.app(opts)
+  opts = opts or {}
+  if opts.main then conn():set_role("main") end
+end
+
+M._chats = function() return by_key end
 
 return M

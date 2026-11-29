@@ -1,0 +1,353 @@
+-- The chat and reply buffers (require('t3').open) against the in-process fake daemon.
+local T = dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/helpers.lua")
+local Fake = require("fake_daemon")
+local client = require("t3.client")
+local proto = require("t3.proto")
+local chat_mod = require("t3.chat")
+local t3 = require("t3")
+
+local live = {}
+local notes
+
+local function setup(fake_opts)
+  local dir = T.tmpdir()
+  local sock = dir .. "/sock"
+  local fake = Fake.start(sock, fake_opts)
+  local c = client.new({ socket = sock, bin = T.root .. "/tests/nvim/fake_t3z.sh", version = "0.2.0+100",
+                         idle_close_ms = 0 })
+  client.set(c)
+  table.insert(live, fake)
+  notes = T.capture_notify()
+  return fake, c, dir
+end
+
+T.after_each = function()
+  for key, chat in pairs(t3._chats()) do
+    if vim.api.nvim_buf_is_valid(chat.tbuf) then pcall(vim.api.nvim_buf_delete, chat.tbuf, { force = true }) end
+    if vim.api.nvim_buf_is_valid(chat.ibuf) then pcall(vim.api.nvim_buf_delete, chat.ibuf, { force = true }) end
+  end
+  client.set(nil)
+  for _, f in ipairs(live) do pcall(f.stop, f) end
+  live = {}
+  vim.cmd("stopinsert")
+end
+
+--- Answer thread.open by sending these events (functions of the conn), in order.
+local function script(fake, events)
+  fake:on("thread.open", function(p, conn)
+    vim.schedule(function()
+      for _, e in ipairs(events) do conn:event(e[1], vim.tbl_extend("keep", e[2], { key = p.key })) end
+    end)
+  end)
+end
+
+local function wait_lines(buf, want, what)
+  T.wait(function() return vim.deep_equal(T.lines(buf), want) end, what or vim.inspect(want))
+end
+
+T.test("append, reset and replay land in order; meta and state set the bars", function()
+  local fake = setup()
+  script(fake, {
+    { "append", { seq = 1, lines = { "old 1", "old 2" } } },
+    { "reset", { seq = 4 } },
+    { "meta", { seq = 2, title = "Fix it", machine = "box", ["local"] = false, link = "https://t3/x" } },
+    { "append", { seq = 3, lines = { "**you**", "hello" } } },
+    { "state", { seq = 4, state = "needs_you", glyph = "◆", label = "NEEDS YOU", detail = "a question" } },
+    { "append", { seq = 5, lines = { "", "**agent**", "hi" } } },
+  })
+  local chat = t3.open({ thread = "t1", env = "L" })
+  T.eq(chat.key, "L:t1")
+  wait_lines(chat.tbuf, { "**you**", "hello", "", "**agent**", "hi" })
+  local open = fake:got("thread.open")[1].params
+  T.eq(open, { key = "L:t1", history = 60, osc = false })
+  T.match(vim.api.nvim_buf_get_name(chat.tbuf), "t3://box/Fix it$")
+  local bar = vim.wo[vim.fn.bufwinid(chat.tbuf)].winbar
+  T.match(bar, "NEEDS YOU")
+  T.match(bar, "Fix it")
+  T.match(bar, "box")
+  T.match(bar, "a question")
+  T.eq(vim.bo[chat.tbuf].modifiable, false)
+  T.eq(vim.wo[vim.fn.bufwinid(chat.ibuf)].winbar, chat_mod.REPLY_BAR)
+  -- opening it again shows the same chat
+  T.eq(t3.open({ thread = "t1", env = "L" }), chat)
+  T.eq(#fake:got("thread.open"), 1)
+end)
+
+T.test("without an env the local machine's id comes from status", function()
+  local fake = setup()
+  fake.envs = { { id = "far", label = "far", ["local"] = false }, { id = "L0", label = "here", ["local"] = true } }
+  script(fake, { { "append", { seq = 1, lines = { "x" } } } })
+  local chat = t3.open("t9")
+  T.wait(function() return chat.key end, "the key")
+  T.eq(chat.key, "L0:t9")
+  wait_lines(chat.tbuf, { "x" })
+end)
+
+T.test("osc events go to the terminal as they are; only board panes ask for them", function()
+  local fake = setup()
+  local sent = {}
+  local orig = vim.api.nvim_ui_send
+  vim.api.nvim_ui_send = function(s) table.insert(sent, s) end
+  script(fake, {
+    { "osc", { seq = 1, data = "\27]133;A\7" } },
+    { "osc", { seq = 2, data = "\27]777;notify;T3: x;done\7" } },
+  })
+  local chat = t3.open({ thread = "t1", env = "L", dedicated = true, keep = true })
+  T.wait(function() return #sent == 2 end, "two escapes")
+  vim.api.nvim_ui_send = orig
+  T.eq(sent, { "\27]133;A\7", "\27]777;notify;T3: x;done\7" })
+  T.eq(fake:got("thread.open")[1].params.osc, true)
+  T.eq(chat.dedicated, true)
+end)
+
+T.test(":w sends the text and the attachments, split out of the reply", function()
+  local fake, _, dir = setup()
+  script(fake, {})
+  local img = dir .. "/shot.png"
+  vim.fn.writefile({ "png" }, img)
+  local chat = t3.open({ thread = "t1", env = "L" })
+  T.wait(function() return #fake:got("thread.open") == 1 end, "open")
+  vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false,
+    { "look at this", "![screen](" .. img .. ")", "![gone](/nope/missing.png)", "", "thanks" })
+  vim.api.nvim_buf_call(chat.ibuf, function() vim.cmd("write") end)
+  T.eq(T.lines(chat.ibuf), { "" }, "emptied")
+  T.wait(function() return #fake:got("send") == 1 end, "the send")
+  T.eq(fake:got("send")[1].params, {
+    key = "L:t1", text = "look at this\n![gone](/nope/missing.png)\n\nthanks",
+    files = { { path = img, name = "screen" } },
+  })
+  T.wait(function() return T.notified(notes, "sent with 1 attachment") end, "the note")
+  -- text only: no files field
+  vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "just text" })
+  vim.api.nvim_buf_call(chat.ibuf, function() vim.cmd("write") end)
+  T.wait(function() return #fake:got("send") == 2 end, "the second send")
+  T.eq(fake:got("send")[2].params, { key = "L:t1", text = "just text" })
+  -- :T3Attach adds a line
+  vim.api.nvim_set_current_buf(chat.ibuf)
+  t3.attach(img)
+  T.eq(T.lines(chat.ibuf), { "![shot.png](" .. img .. ")", "" })
+end)
+
+T.test("slash commands in the reply become requests", function()
+  local fake = setup()
+  script(fake, {})
+  local chat = t3.open({ thread = "t1", env = "L" })
+  T.wait(function() return #fake:got("thread.open") == 1 end, "open")
+  for _, cmd in ipairs({ "/stop", "/settle", "/v", "/verbose", "/answer", "/bogus" }) do
+    vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { cmd })
+    vim.api.nvim_buf_call(chat.ibuf, function() vim.cmd("write") end)
+  end
+  T.wait(function() return #fake:got("questions") == 1 end, "questions")
+  T.eq(#fake:got("stop"), 1)
+  T.eq(#fake:got("settle"), 1)
+  T.eq(#fake:got("verbose"), 2)
+  T.eq(fake:got("verbose")[1].params, { key = "L:t1", on = true })
+  T.eq(fake:got("stop")[1].params, { key = "L:t1" })
+  T.eq(#fake:got("send"), 0, "commands aren't sent as text")
+  T.ok(T.notified(notes, "unknown command /bogus"))
+end)
+
+T.test("error codes become messages that say what to do", function()
+  T.match(proto.message_for({ kind = "mode_denied", message = "refused" }), "run `t3z login`, pick Full access")
+  local hinted = "x (t3z's sign-in allows less than this thread's mode: run `t3z login`, pick Full access)"
+  T.eq(proto.message_for({ kind = "mode_denied", message = hinted }), hinted, "no second hint")
+  T.match(proto.message_for({ kind = "need_login", message = "401" }), ":T3Login")
+  T.eq(proto.message_for({ kind = "version", message = "x" }), "t3z was updated; restart Neovim")
+  T.eq(proto.message_for({ kind = "t3", message = "boom", tool = "t3_thread_send" }), "t3_thread_send: boom")
+  T.eq(proto.message_for({ kind = "transport", message = "down" }), "down")
+  T.eq(proto.error_of({ code = -32001, message = "m" }).kind, "need_login")
+  T.eq(proto.error_of({ code = -32700, message = "m" }).kind, "bad_request")
+  T.eq(proto.error_of({ code = 1, message = "m" }).kind, "t3")
+  T.eq(proto.error_of({ code = -32005, message = "m", data = { kind = "not_found" } }).kind, "not_found")
+
+  local fake = setup()
+  script(fake, { { "error", { seq = 1, msg = "T3 refused the token", code = "need_login" } } })
+  fake:on("send", function() return nil, { code = -32004, message = "refused", data = { kind = "mode_denied" } } end)
+  local chat = t3.open({ thread = "t1", env = "L" })
+  T.wait(function() return T.notified(notes, "T3Login") end, "the need_login hint")
+  vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "my draft" })
+  vim.api.nvim_buf_call(chat.ibuf, function() vim.cmd("write") end)
+  T.wait(function() return T.notified(notes, "pick Full access") end, "the mode hint")
+  T.ok(T.notified(notes, "not sent"))
+  T.eq(T.lines(chat.ibuf), { "my draft" }, "the draft comes back")
+end)
+
+T.test("questions are asked one by one and answered", function()
+  local fake = setup()
+  script(fake, {})
+  fake:on("questions", function(p, conn, id)
+    conn:event("questions", { key = p.key, seq = 7, requests = {
+      { request_id = "r1", questions = {
+        { id = "q1", header = "Pick", question = "Which?", options = { { label = "A" }, { label = "B" } } },
+        { id = "q2", question = "Why?" },
+      } },
+    } })
+    conn:reply(id)
+    return Fake.NO_REPLY
+  end)
+  local orig_select, orig_input = vim.ui.select, vim.ui.input
+  vim.ui.select = function(items, _, cb) cb(items[2]) end
+  vim.ui.input = function(_, cb) cb("because") end
+  local chat = t3.open({ thread = "t1", env = "L" })
+  T.wait(function() return #fake:got("thread.open") == 1 end, "open")
+  vim.api.nvim_set_current_buf(chat.ibuf)
+  t3.command("answer")
+  T.wait(function() return #fake:got("answer") == 1 end, "the answer")
+  vim.ui.select, vim.ui.input = orig_select, orig_input
+  T.eq(fake:got("answer")[1].params, { key = "L:t1", request_id = "r1", answers = { q1 = "B", q2 = "because" } })
+end)
+
+T.test("settled closes a board pane unless it was opened to keep", function()
+  local quits = 0
+  chat_mod.quit = function() quits = quits + 1 end
+  local fake = setup()
+  script(fake, { { "settled", { seq = 3 } } })
+  t3.open({ thread = "t1", env = "L", dedicated = true })
+  t3.open({ thread = "t2", env = "L", dedicated = true, keep = true })
+  T.wait(function() return quits == 1 end, "the quit", 4000)
+  T.sleep(1700)
+  T.eq(quits, 1, "the kept pane stays")
+  T.eq(#vim.tbl_filter(function(n) return n.msg == "t3: thread settled" end, notes), 1)
+  chat_mod.quit = nil
+end)
+
+T.test("wiping the chat closes the thread", function()
+  local fake = setup()
+  script(fake, {})
+  local chat = t3.open({ thread = "t1", env = "L" })
+  T.wait(function() return #fake:got("thread.open") == 1 end, "open")
+  vim.api.nvim_buf_delete(chat.tbuf, { force = true })
+  T.wait(function() return #fake:got("thread.close") == 1 end, "close")
+  T.eq(fake:got("thread.close")[1].params, { key = "L:t1" })
+  T.eq(t3._chats()["L:t1"], nil)
+  T.wait(function() return not vim.api.nvim_buf_is_valid(chat.ibuf) end, "the empty reply to go")
+  -- with a draft, the reply stays (renamed) and a reopened chat can still :w
+  local again = t3.open({ thread = "t1", env = "L" })
+  vim.api.nvim_buf_set_lines(again.ibuf, 0, -1, false, { "draft" })
+  vim.api.nvim_buf_delete(again.tbuf, { force = true })
+  T.wait(function() return vim.api.nvim_buf_get_name(again.ibuf):find("closed") end, "the rename")
+  local third = t3.open({ thread = "t1", env = "L" })
+  T.match(vim.api.nvim_buf_get_name(third.ibuf), "t3%-reply://L:t1$")
+  pcall(vim.api.nvim_buf_delete, again.ibuf, { force = true })
+end)
+
+T.test(":T3Login opens the URL the daemon reports", function()
+  local fake = setup()
+  local opened
+  local orig = vim.ui.open
+  vim.ui.open = function(u) opened = u end
+  fake:on("login", function(_, conn)
+    vim.schedule(function() conn:event("info", { msg = "Approve t3z in T3 (choose Full access): https://t3.test/oauth?x=1" }) end)
+    return Fake.NO_REPLY
+  end)
+  t3.login()
+  T.wait(function() return opened end, "the browser")
+  vim.ui.open = orig
+  T.eq(opened, "https://t3.test/oauth?x=1")
+  T.ok(T.notified(notes, "Approve t3z"))
+end)
+
+T.test("board panes keep their Zellij name in step with the state", function()
+  local fake = setup()
+  script(fake, {
+    { "meta", { seq = 1, title = "Long", machine = "box", ["local"] = false } },
+    { "state", { seq = 2, state = "running", glyph = "●", label = "WORKING", title = "A   new\ntitle" } },
+  })
+  vim.env.ZELLIJ, vim.env.ZELLIJ_PANE_ID = "0", "12"
+  local calls = {}
+  local orig = vim.system
+  vim.system = function(cmd, o) table.insert(calls, cmd); return { wait = function() return { code = 0 } end } end
+  t3.open({ thread = "t1", env = "L", dedicated = true, keep = true, tag = "abcd1234" })
+  T.wait(function() return #calls == 2 end, "renames on meta and state")
+  vim.system = orig
+  vim.env.ZELLIJ, vim.env.ZELLIJ_PANE_ID = nil, nil
+  T.eq(calls[1], { "zellij", "action", "rename-pane", "-p", "12", "○ box: Long [abcd1234]" })
+  T.eq(calls[2], { "zellij", "action", "rename-pane", "-p", "12", "● box: A new title [abcd1234]" })
+end)
+
+T.test(":T3More puts older lines on top", function()
+  local fake = setup()
+  script(fake, { { "append", { seq = 1, lines = { "new" } } } })
+  fake:on("thread.more", function(p)
+    if p.before == 0 then return { lines = { "older 1", "older 2" }, first = 5 } end
+    return { lines = {}, first = 0 }
+  end)
+  local chat = t3.open({ thread = "t1", env = "L" })
+  wait_lines(chat.tbuf, { "new" })
+  t3.more(chat)
+  wait_lines(chat.tbuf, { "older 1", "older 2", "new" })
+  t3.more(chat)
+  T.wait(function() return #fake:got("thread.more") == 2 end, "the second page")
+  T.eq(fake:got("thread.more")[2].params.before, 5)
+  T.wait(function() return T.notified(notes, "start of the thread") end, "the end")
+end)
+
+T.test("the winbar shows the connection when it isn't up", function()
+  local fake, c = setup()
+  script(fake, {})
+  local chat = t3.open({ thread = "t1", env = "L" })
+  T.wait(function() return c.state == "up" end, "up")
+  fake:stop()
+  T.wait(function()
+    return vim.wo[vim.fn.bufwinid(chat.tbuf)].winbar:find("connecting", 1, true) ~= nil
+  end, "a reconnecting winbar")
+end)
+
+T.test("a send that can't reach the daemon gives the draft back", function()
+  local fake, c = setup()
+  script(fake, {})
+  local chat = t3.open({ thread = "t1", env = "L" })
+  T.wait(function() return c.state == "up" end, "up")
+  fake:stop()
+  T.wait(function() return c.state ~= "up" end, "the drop")
+  c.timeout_ms = 200
+  vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "my words", "more" })
+  vim.api.nvim_buf_call(chat.ibuf, function() vim.cmd("write") end)
+  T.eq(T.lines(chat.ibuf), { "" })
+  T.wait(function() return T.notified(notes, "not sent") end, "the failure", 3000)
+  T.eq(T.lines(chat.ibuf), { "my words", "more" })
+end)
+
+T.test(":T3 without an env: signed out says so", function()
+  local fake = setup()
+  fake:on("status", function() return { version = "0.2.0+100", envs = {}, signed_in = false } end)
+  local chat = t3.open({ thread = "t1", env = "" })
+  T.wait(function() return T.notified(notes, "T3Login") end, "the need_login message")
+  T.eq(chat.key, nil)
+  T.eq(#fake:got("thread.open"), 0)
+end)
+
+T.test(":T3 without an env before the daemon knows the machines waits for envs", function()
+  local fake = setup()
+  fake:on("status", function() return { version = "0.2.0+100", envs = {} } end)
+  fake:on("list.sub", function(_, conn)
+    vim.defer_fn(function()
+      conn:event("threads", { full = {} })
+      conn:event("envs", { envs = { { id = "L7", label = "here", ["local"] = true } } })
+    end, 50)
+  end)
+  script(fake, {})
+  local chat = t3.open({ thread = "t1" })
+  T.wait(function() return chat.key end, "the key")
+  T.eq(chat.key, "L7:t1")
+  T.wait(function() return #fake:got("list.unsub") == 1 end, "the unsub")
+end)
+
+T.test(":T3 twice without an env: one chat, the other cleaned up", function()
+  local fake = setup()
+  fake.envs = { { id = "L", label = "here", ["local"] = true } }
+  script(fake, {})
+  local first = t3.open({ thread = "t1", env = "L" })
+  local win = vim.api.nvim_get_current_win()
+  vim.cmd("tabnew")
+  local tabwin = vim.api.nvim_get_current_win()
+  local loser = t3.open({ thread = "t1" })
+  T.wait(function() return loser.closed end, "the loser to go")
+  T.ok(not vim.api.nvim_buf_is_valid(loser.tbuf) and not vim.api.nvim_buf_is_valid(loser.ibuf), "buffers gone")
+  T.eq(vim.api.nvim_win_get_buf(tabwin), first.tbuf, "shown where it was asked for")
+  T.eq(#fake:got("thread.open"), 1)
+  T.ok(vim.api.nvim_win_is_valid(win))
+  vim.cmd("tabclose!")
+end)
+
+T.run()
