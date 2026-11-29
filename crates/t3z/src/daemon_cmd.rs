@@ -81,6 +81,8 @@ pub fn ctl(a: CtlArgs) -> R<()> {
     let socket = a.socket.unwrap_or_else(t3z_daemon::config::socket_path);
     let role: Role = serde_json::from_value(Value::from(a.role.clone())).map_err(|e| T3Error::Local(e.to_string()))?;
     let mut opts = ConnectOpts::new(socket, role);
+    // run in a pane, it says where (so a `main` ctl can stand in for the T3 tab's Neovim)
+    opts.zellij = crate::panes::zellij_here();
     if a.no_spawn {
         opts.spawn = None;
     }

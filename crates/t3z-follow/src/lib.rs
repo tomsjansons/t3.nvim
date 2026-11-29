@@ -1,5 +1,4 @@
-//! t3z's pure thread follower: the state machine behind `t3z watch` and `t3z bridge` (and, later,
-//! each thread the daemon follows).
+//! t3z's pure thread follower: the state machine behind each thread the daemon follows.
 //!
 //! It never reads anything itself. The caller asks [`Follower::next_read`] what to fetch, runs
 //! `t3_thread_read` with that `afterPosition`/`limit`, and hands the result (or the failure) to
@@ -14,7 +13,7 @@
 //! ```
 //!
 //! **Rendering stays outside.** Items come out as [`ThreadEvent::Item`] with a [`Phase`]; the
-//! caller renders them (markdown for Neovim, ANSI for the plain view, with its own image lookups
+//! caller renders them (markdown for Neovim, with its own image lookups
 //! and verbosity). That keeps this crate free of terminal widths and image resolvers, keeps the
 //! bookkeeping (what was printed, and as what) testable without any rendering, and lets the
 //! daemon hand raw items to clients that render for themselves.
@@ -156,7 +155,7 @@ pub enum ThreadEvent {
         prev_run_id: Option<String>,
         /// The new `latestRunId`.
         run_id: Option<String>,
-        /// During an initial poll (the plain view prints no "── state" line then).
+        /// During an initial poll (nothing changed: this is what the thread already was).
         initial: bool,
         /// The normalized thread row.
         thread: Obj,
@@ -253,7 +252,7 @@ impl Follower {
     }
 
     /// Start over with an initial poll (header and all items again), keeping the last state, so
-    /// no transition is reported for a state already known. The plain view's `/redraw`. Call
+    /// no transition is reported for a state already known. Call
     /// [`Follower::start_poll`] next.
     pub fn reset(&mut self) {
         self.printed.clear();

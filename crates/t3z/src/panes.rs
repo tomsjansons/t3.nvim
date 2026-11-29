@@ -65,7 +65,7 @@ impl Guard {
 }
 
 /// This pane, from Zellij's variables.
-fn zellij_here() -> Option<Zellij> {
+pub fn zellij_here() -> Option<Zellij> {
     let session = std::env::var("ZELLIJ_SESSION_NAME").ok().filter(|s| !s.is_empty())?;
     let pane_id = std::env::var("ZELLIJ_PANE_ID").ok()?.parse().ok()?;
     Some(Zellij { session, pane_id })

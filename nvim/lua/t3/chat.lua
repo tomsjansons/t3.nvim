@@ -140,7 +140,7 @@ function C.handle(chat, method, ev)
   elseif method == "error" then
     vim.notify("t3: " .. proto.message_for({ kind = ev.code, message = ev.msg, tool = ev.tool }), vim.log.levels.ERROR)
   elseif method == "settled" then
-    -- with `keep` (opened on purpose while settled) the chat stays, as the bridge's --keep did
+    -- with `keep` (opened on purpose while settled) it isn't announced
     if chat.keep then return end
     chat.settled = true
     vim.notify("t3: thread settled", vim.log.levels.INFO)

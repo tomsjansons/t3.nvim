@@ -1,6 +1,6 @@
 [package]
 name = "t3z-render"
-description = "t3z's pure transcript rendering: items as markdown (and ANSI for the plain view)"
+description = "t3z's pure transcript rendering: items as markdown, and image-line rewriting"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
