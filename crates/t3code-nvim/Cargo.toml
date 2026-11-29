@@ -1,0 +1,29 @@
+[package]
+name = "t3code-nvim"
+description = "T3 Code threads in Zellij, wired into the Zellij inbox"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "t3code-nvim"
+path = "src/main.rs"
+
+[dependencies]
+t3code-nvim-model.workspace = true
+t3code-nvim-mcp.workspace = true
+t3code-nvim-daemon.workspace = true
+t3code-nvim-proto.workspace = true
+t3code-nvim-term.workspace = true
+t3code-nvim-lifecycle.workspace = true
+chrono = { workspace = true, features = ["clock"] }
+clap = { version = "4", features = ["derive"] }
+libc = "0.2"
+serde_json = "1"
+
+[dev-dependencies]
+t3code-nvim-mcp = { workspace = true, features = ["fake"] }
+t3code-nvim-model.workspace = true
+t3code-nvim-signals.workspace = true
+regex = "1"
+tempfile.workspace = true
