@@ -17,6 +17,7 @@ t3z-lifecycle = { path = "crates/t3z-lifecycle" }
 t3z-proto = { path = "crates/t3z-proto" }
 t3z-mcp = { path = "crates/t3z-mcp" }
 t3z-ops = { path = "crates/t3z-ops" }
+t3z-hub = { path = "crates/t3z-hub" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }

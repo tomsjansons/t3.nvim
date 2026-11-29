@@ -1,0 +1,20 @@
+[package]
+name = "t3z-hub"
+description = "t3z's sans-IO daemon core: Hub::handle(Input) -> Vec<Effect>"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+t3z-model.workspace = true
+t3z-render.workspace = true
+t3z-follow.workspace = true
+t3z-signals.workspace = true
+t3z-lifecycle.workspace = true
+t3z-proto.workspace = true
+chrono.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

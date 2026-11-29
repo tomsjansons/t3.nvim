@@ -15,7 +15,7 @@
 //!    any other settle keeps the session and retires the notifier; archived or gone kills both.
 //!
 //! The owners of the resources (inbox, terminal host, followers) only carry out actions; they
-//! never decide on their own. TODO(03): the hub runs [`diff`] on list updates and turns the
+//! never decide on their own. `t3z-hub` runs [`diff`] on list updates and turns the
 //! actions into effects; TODO(08): terminal sessions are wired in.
 //!
 //! # Extending

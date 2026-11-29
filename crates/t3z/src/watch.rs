@@ -240,7 +240,7 @@ impl Watcher {
             }
             ThreadEvent::Transition { new, run_id, initial, thread, .. } => {
                 let snap = Snapshot { state: new, run_id, title: thread.s("title").map(String::from) };
-                // TODO(03): the hub knows whether the chat is seen and whether it is snoozed
+                // TODO(05): replaced by t3z-hub (which knows seen and snoozed) once chats run on the daemon
                 let ctx = SignalCtx { seen: false, snoozed: false, done_mode: DoneMode::parse(&done_mode()), now: Utc::now() };
                 for a in st.signals.observe(&self.key, snap, &ctx) {
                     match a {

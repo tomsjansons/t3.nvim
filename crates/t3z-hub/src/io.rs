@@ -1,0 +1,296 @@
+//! What goes into the hub ([`Input`]) and what comes out ([`Effect`]).
+use chrono::{DateTime, Utc};
+use serde_json::{Map, Value};
+use std::time::Duration;
+use t3z_lifecycle::{Action, ActionJournal};
+use t3z_model::{Env, Obj, ThreadKey};
+use t3z_proto::{ErrorKind, FileRef, Frame, ProtoError};
+use t3z_signals::{Attention, Baseline};
+
+/// One connection, as the daemon numbers them. Never reused within a daemon's life.
+pub type ClientId = u64;
+
+/// Correlates an effect (a T3 call, an op) with its result input.
+pub type Corr = u64;
+
+/// One input, observed at `now`. Pure code never reads a clock: every input says when it
+/// happened.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Input {
+    /// When the daemon saw it.
+    pub now: DateTime<Utc>,
+    /// What happened.
+    pub kind: InputKind,
+}
+
+impl Input {
+    /// `kind` at `now`.
+    pub fn at(now: DateTime<Utc>, kind: InputKind) -> Input {
+        Input { now, kind }
+    }
+}
+
+/// Everything the daemon can tell the hub.
+#[derive(Clone, Debug, PartialEq)]
+pub enum InputKind {
+    /// A connection was accepted. Its first frame must be `hello`.
+    ClientConnected {
+        /// The new connection.
+        client: ClientId,
+    },
+    /// A frame arrived on a connection.
+    ClientFrame {
+        /// From.
+        client: ClientId,
+        /// The frame.
+        frame: Frame,
+    },
+    /// The daemon wrote frames of a client's queue to its socket: the hub's per-client queue
+    /// accounting goes down by this much.
+    ClientDrained {
+        /// The connection.
+        client: ClientId,
+        /// Frames written.
+        frames: u64,
+        /// Bytes written (as the hub counts them: the frame's JSON without the newline).
+        bytes: u64,
+    },
+    /// A connection closed. Nothing is sent to it afterwards.
+    ClientGone {
+        /// The connection.
+        client: ClientId,
+    },
+    /// A [`Effect::CallT3`] finished.
+    T3Result {
+        /// The call's correlation id.
+        corr: Corr,
+        /// The tool's `structuredContent`, or why it failed.
+        result: Result<Obj, ErrorInfo>,
+    },
+    /// An [`Effect::Ops`] finished: the note to show (`send_with_files`), the local path
+    /// (`fetch_image`), or the sign-in result (`login`).
+    OpsResult {
+        /// The op's correlation id.
+        corr: Corr,
+        /// The outcome.
+        result: Result<String, ErrorInfo>,
+    },
+    /// Something an op wants the user to see while it is still running (the OAuth URL).
+    OpsNote {
+        /// The op's correlation id.
+        corr: Corr,
+        /// The text.
+        msg: String,
+    },
+    /// From the inbox implementation.
+    Inbox(InboxEvent),
+    /// A timer the hub asked for ([`Effect::ScheduleTick`]) fired, or any wake-up.
+    Tick,
+    /// The environments to poll (this machine first). Replaces the previous list.
+    EnvsLoaded {
+        /// The machines.
+        envs: Vec<Env>,
+    },
+    /// The persisted signal baseline and action journal, read at startup.
+    Restore {
+        /// The last signal snapshots.
+        baseline: Baseline,
+        /// What t3z did.
+        journal: ActionJournal,
+    },
+    /// The image map (`~/.cache/t3z/images.json`) as the daemon last read it. The daemon
+    /// sends it at startup and whenever it changes (after a send with files); it should leave
+    /// out `by_text` paths that no longer exist, since the hub can't check files.
+    ImageMap {
+        /// `{"by_text": {...}, "by_remote": {...}}`.
+        map: Value,
+    },
+    /// T3's user settings (`~/.t3/userdata/settings.json`), for `snoozePresets`.
+    Settings {
+        /// The settings object.
+        settings: Value,
+    },
+}
+
+/// What the inbox implementation reports.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InboxEvent {
+    /// The user picked the thread's entry: focus it in `main`.
+    Activated(ThreadKey),
+    /// The thread's notifier pane is gone (the user closed it): it is untracked until its
+    /// next turn start or question.
+    PaneGone(ThreadKey),
+    /// The tab holding the Zellij pane `pane_id` became active or inactive. A client whose
+    /// hello names that pane counts as on screen only while its tab is active.
+    Visibility {
+        /// `ZELLIJ_PANE_ID` as the client's hello gave it.
+        pane_id: u32,
+        /// Its tab is the active one.
+        active: bool,
+    },
+}
+
+/// A failed call or op, as the daemon classifies it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ErrorInfo {
+    /// The protocol kind (t3z-mcp's `T3Error::kind`).
+    pub kind: ErrorKind,
+    /// The T3 tool that failed, if one did.
+    pub tool: Option<String>,
+    /// The text to show.
+    pub message: String,
+    /// An older linked server couldn't decode the request or a row (t3z-mcp's
+    /// `T3Error::VersionMismatch`): the list falls back to reading project by project.
+    pub mismatch: bool,
+}
+
+impl ErrorInfo {
+    /// An error of `kind`.
+    pub fn new(kind: ErrorKind, message: impl Into<String>) -> ErrorInfo {
+        ErrorInfo { kind, tool: None, message: message.into(), mismatch: false }
+    }
+
+    /// As a protocol error.
+    pub fn to_proto(&self) -> ProtoError {
+        let mut e = ProtoError::new(self.kind, self.message.clone());
+        e.tool = self.tool.clone();
+        e
+    }
+}
+
+/// Which of an environment's T3 clients runs a call. Interactive calls (a user's request)
+/// never queue behind polls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Lane {
+    /// List polls, tails, follower polls.
+    Poll,
+    /// Sends, settles, questions, launches, … and the first read of a newly opened chat.
+    Interactive,
+}
+
+/// A side effect the daemon performs outside T3's MCP (t3z-ops, OAuth).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    /// `t3z_ops::send_with_files`: T3 attachments locally, SSH copies to linked machines.
+    /// Answers with the note to show.
+    SendWithFiles {
+        /// The thread's machine.
+        env: Env,
+        /// The thread.
+        thread_id: String,
+        /// The message.
+        text: String,
+        /// The attachments (the daemon spools `data_b64` ones to files first).
+        files: Vec<FileRef>,
+    },
+    /// Copy an image from a linked machine into the local cache (skip it when `local` is
+    /// already there). Answers with `local`.
+    FetchImage {
+        /// The machine.
+        env: Env,
+        /// The path there.
+        remote: String,
+        /// Where to put it (the path the chat already shows).
+        local: String,
+    },
+    /// Run T3's OAuth sign-in. The URL comes back as an [`InputKind::OpsNote`], the outcome
+    /// as the result.
+    Login,
+}
+
+/// What the daemon should persist (to `~/.cache/t3z/`).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Persist {
+    /// The signal baseline (`signals.json`).
+    Baseline(Baseline),
+    /// The action journal.
+    Journal(ActionJournal),
+}
+
+/// Something for the daemon to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Effect {
+    /// Run a T3 tool on `env`'s client pool and answer with [`InputKind::T3Result`].
+    CallT3 {
+        /// Correlation id.
+        corr: Corr,
+        /// The environment whose pool runs it.
+        env: String,
+        /// The tool.
+        tool: String,
+        /// Its arguments (null members are dropped by the client).
+        args: Value,
+        /// How long to wait.
+        timeout: Duration,
+        /// Which lane.
+        lane: Lane,
+    },
+    /// Run an op and answer with [`InputKind::OpsResult`].
+    Ops {
+        /// Correlation id.
+        corr: Corr,
+        /// The op.
+        op: Op,
+    },
+    /// Write a frame to a client (a response or a notification).
+    Send {
+        /// To.
+        client: ClientId,
+        /// The frame.
+        frame: Frame,
+    },
+    /// Close a client's connection (its queue blew past the hard cap).
+    Disconnect {
+        /// The connection.
+        client: ClientId,
+    },
+    /// The thread may need attention: the inbox prepares an entry (a notifier pane).
+    InboxTrack {
+        /// The thread.
+        key: ThreadKey,
+        /// Its label.
+        label: String,
+    },
+    /// Raise an attention on the thread's entry.
+    InboxSignal {
+        /// The thread.
+        key: ThreadKey,
+        /// What.
+        attention: Attention,
+    },
+    /// The user is looking at the thread: clear its entry.
+    InboxSeen {
+        /// The thread.
+        key: ThreadKey,
+    },
+    /// Remove the thread's entry.
+    InboxRetire {
+        /// The thread.
+        key: ThreadKey,
+    },
+    /// Lifecycle decisions for resources the hub doesn't own (today: the terminal session).
+    /// The hub carries out its own (the notifier pane becomes [`Effect::InboxRetire`]).
+    Lifecycle {
+        /// The thread.
+        key: ThreadKey,
+        /// The decisions, merged with `t3z_lifecycle::merge_actions`.
+        actions: Vec<Action>,
+    },
+    /// Save state.
+    Persist(Persist),
+    /// Send [`InputKind::Tick`] at `at` (replaces any earlier request).
+    ScheduleTick {
+        /// When.
+        at: DateTime<Utc>,
+    },
+    /// Stop the daemon.
+    Shutdown {
+        /// Let in-flight sends finish first (up to 5 s).
+        graceful: bool,
+    },
+}
+
+/// An empty JSON object.
+pub(crate) fn empty() -> Value {
+    Value::Object(Map::new())
+}
