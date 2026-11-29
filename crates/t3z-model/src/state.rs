@@ -4,6 +4,7 @@ use crate::key::short;
 use crate::time::parse_iso;
 use chrono::{DateTime, Utc};
 use regex::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::OnceLock;
 
@@ -21,8 +22,10 @@ pub struct Env {
     pub local: bool,
 }
 
-/// What a thread is doing, as far as the user cares. Declared in board order.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// What a thread is doing, as far as the user cares. Declared in board order. Serializes as
+/// its [`State::as_str`] name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum State {
     /// It asked a question or needs an approval.
     NeedsYou,
@@ -151,13 +154,32 @@ pub fn thread_state(t: &Obj) -> State {
     State::Idle
 }
 
+/// What an older server's thread tail says ([`tail_state`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Tail {
+    /// Background tasks or a waited-on thread are still pending.
+    Waiting,
+    /// The latest turn hit a usage limit.
+    Limited,
+}
+
+impl Tail {
+    /// The value stored in a row's `_tail` field.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Tail::Waiting => "waiting",
+            Tail::Limited => "limited",
+        }
+    }
+}
+
 const WAIT_TOOLS: &[&str] = &["t3_background_wait", "t3_thread_wait"];
 
 /// For servers that don't report waits (0.1.6), from a thread's last items:
 /// "limited" if its latest turn hit a usage limit; "waiting" if background tasks or another
 /// thread it waits on are still pending. That can outlast the turn that started them: a Monitor
 /// wakes the thread, the turn ends, and T3 keeps it Waiting until the task stops.
-pub fn tail_state(items: &[Value], run_id: Option<&str>) -> Option<&'static str> {
+pub fn tail_state(items: &[Value], run_id: Option<&str>) -> Option<Tail> {
     static RE: OnceLock<(Regex, Regex, Regex)> = OnceLock::new();
     let (re_false, re_matched, re_stop) = RE.get_or_init(|| {
         (
@@ -173,7 +195,7 @@ pub fn tail_state(items: &[Value], run_id: Option<&str>) -> Option<&'static str>
     };
     for it in latest.iter().rev() {
         if it.st("type") == "error" && text_of(it).to_lowercase().contains("limit") {
-            return Some("limited");
+            return Some(Tail::Limited);
         }
     }
     let mut waiting = false;
@@ -194,7 +216,7 @@ pub fn tail_state(items: &[Value], run_id: Option<&str>) -> Option<&'static str>
             waiting = false;
         }
     }
-    waiting.then_some("waiting")
+    waiting.then_some(Tail::Waiting)
 }
 
 /// Older server, finished turn, not settled, touched in the week before `now`: its state needs
@@ -228,9 +250,9 @@ pub fn set_state(t: &mut Obj) {
     t.insert("state".into(), s.as_str().into());
 }
 
-/// Record a row's [`tail_state`] (`null` for none).
-pub fn set_tail(t: &mut Obj, tail: Option<&str>) {
-    t.insert("_tail".into(), tail.map(Value::from).unwrap_or(Value::Null));
+/// Record a row's [`tail_state`] in its `_tail` field (`null` for none).
+pub fn set_tail(t: &mut Obj, tail: Option<Tail>) {
+    t.insert("_tail".into(), tail.map(|t| Value::from(t.as_str())).unwrap_or(Value::Null));
 }
 
 #[cfg(test)]
@@ -277,18 +299,38 @@ mod tests {
     }
 
     #[test]
+    fn serde_names_match_as_str() {
+        for s in State::ALL {
+            assert_eq!(serde_json::to_value(s).unwrap(), Value::from(s.as_str()));
+            assert_eq!(serde_json::from_value::<State>(Value::from(s.as_str())).unwrap(), s);
+        }
+        assert!(serde_json::from_value::<State>(Value::from("NeedsYou")).is_err());
+    }
+
+    #[test]
+    fn set_tail_writes_the_string() {
+        let mut r = obj(json!({"status": "completed"}));
+        set_tail(&mut r, Some(Tail::Limited));
+        assert_eq!(r.st("_tail"), "limited");
+        set_state(&mut r);
+        assert_eq!(r.st("state"), "limited");
+        set_tail(&mut r, None);
+        assert_eq!(r.get("_tail"), Some(&Value::Null));
+    }
+
+    #[test]
     fn tails() {
         let wait = json!({"type": "mcp_tool_call", "text": "{\"toolName\":\"t3_background_wait\",\"matched\":[\"x\"]}"});
         let wait_done = json!({"type": "mcp_tool_call", "text": "t3_background_wait {\"waiting\": false}"});
         let thread_wait = json!({"type": "dynamic_tool", "title": "t3_thread_wait"});
         let stop = json!({"type": "notification", "text": "task stopped"});
-        assert_eq!(tail_state(std::slice::from_ref(&wait), None), Some("waiting"));
+        assert_eq!(tail_state(std::slice::from_ref(&wait), None), Some(Tail::Waiting));
         assert_eq!(tail_state(&[wait.clone(), wait_done], None), None);
         assert_eq!(tail_state(&[wait.clone(), stop], None), None);
-        assert_eq!(tail_state(&[thread_wait], None), Some("waiting"));
+        assert_eq!(tail_state(&[thread_wait], None), Some(Tail::Waiting));
         let lim = json!({"type": "error", "text": "Usage LIMIT reached", "runId": "r2"});
-        assert_eq!(tail_state(&[wait.clone(), lim.clone()], Some("r2")), Some("limited"));
-        assert_eq!(tail_state(&[wait, lim], Some("r1")), Some("waiting"));
+        assert_eq!(tail_state(&[wait.clone(), lim.clone()], Some("r2")), Some(Tail::Limited));
+        assert_eq!(tail_state(&[wait, lim], Some("r1")), Some(Tail::Waiting));
     }
 
     #[test]
@@ -319,6 +361,8 @@ mod tests {
             any::<i64>().prop_map(Value::from),
             any::<f64>().prop_filter("finite", |f| f.is_finite()).prop_map(Value::from),
             "[a-z_]{0,12}".prop_map(Value::from),
+            any::<i64>().prop_map(|n| Value::from(n.to_string())), // stringified numbers
+            Just(Value::from("1")),
             prop_oneof![
                 Just("waiting"), Just("running"), Just("queued"), Just("failed"), Just("completed"),
                 Just("limited"), Just("idle"), Just("cancelled")
@@ -326,7 +370,11 @@ mod tests {
             .prop_map(Value::from),
         ];
         leaf.prop_recursive(2, 8, 4, |inner| {
-            prop_oneof![prop::collection::vec(inner.clone(), 0..3).prop_map(Value::from)]
+            prop_oneof![
+                prop::collection::vec(inner.clone(), 0..3).prop_map(Value::from),
+                prop::collection::vec(("[a-z]{1,6}", inner), 0..3)
+                    .prop_map(|kv| Value::Object(kv.into_iter().collect())),
+            ]
         })
     }
 
@@ -356,7 +404,11 @@ mod tests {
         fn waiting_never_needs_you(mut row in arb_row()) {
             row.insert("status".into(), "waiting".into());
             let pending = row.i("pendingRequestCount") > 0;
-            prop_assert_eq!(thread_state(&row) == State::NeedsYou, pending);
+            let st = thread_state(&row);
+            prop_assert_eq!(st == State::NeedsYou, pending);
+            if !pending {
+                prop_assert!(st == State::Waiting || st == State::Settled, "{:?}", st);
+            }
         }
     }
 }

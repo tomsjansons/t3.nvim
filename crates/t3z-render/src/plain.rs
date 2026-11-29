@@ -42,9 +42,13 @@ fn wrap(text: &str, indent: &str, width: usize) -> String {
     out.join("\n")
 }
 
+/// Width used when the given one is too small to hold anything (under 6 columns).
+const FALLBACK_WIDTH: usize = 100;
+
 /// A transcript item as ANSI text for a terminal `width` columns wide, or `None` for items the
-/// view doesn't show.
+/// view doesn't show. Widths under 6 fall back to 100 columns.
 pub fn render_item(it: &Value, verbose: bool, width: usize) -> Option<String> {
+    let width = if width < 6 { FALLBACK_WIDTH } else { width };
     let (typ, st, text) = (it.st("type"), it.st("status"), it.st("text"));
     let more = if it.b("textTruncated") { c(DIM, " …(cut, /open for the rest)") } else { String::new() };
     let title = it.s("title");
@@ -112,5 +116,8 @@ mod tests {
         assert!(long.lines().count() > 3);
         assert!(render_item(&json!({"type": "reasoning"}), false, 80).is_none());
         assert_eq!(render_item(&json!({"type": "reasoning"}), true, 80).unwrap(), c(DIM, "  · thinking"));
+        // a too-narrow width falls back instead of cutting everything to "…"
+        let tiny = render_item(&json!({"type": "web_search", "text": "chrono docs"}), false, 3).unwrap();
+        assert_eq!(tiny, render_item(&json!({"type": "web_search", "text": "chrono docs"}), false, 100).unwrap());
     }
 }

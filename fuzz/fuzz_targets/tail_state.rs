@@ -18,5 +18,5 @@ fuzz_target!(|data: &[u8]| {
         })
         .collect();
     let st = t3z_model::tail_state(&items, Some("r1"));
-    assert!(matches!(st, None | Some("waiting") | Some("limited")));
+    assert!(st.map(|t| t.as_str()).is_none_or(|s| s == "waiting" || s == "limited"));
 });

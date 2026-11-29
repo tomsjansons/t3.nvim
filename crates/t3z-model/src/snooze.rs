@@ -137,6 +137,10 @@ pub fn default_presets() -> Vec<Preset> {
 
 /// The presets in a T3 settings object (`settings.json`): its `snoozePresets` when present and
 /// within T3's schema, else [`default_presets`].
+///
+/// Falling back to the defaults on an *invalid* value is a guess: T3's schema only shows a
+/// decoding default for a missing key, and what it does with a malformed stored value wasn't
+/// checked.
 pub fn presets_from_settings(settings: &Value) -> Vec<Preset> {
     settings
         .get("snoozePresets")
@@ -146,16 +150,23 @@ pub fn presets_from_settings(settings: &Value) -> Vec<Preset> {
 }
 
 /// A preset resolved against a clock.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Resolved {
     /// [`Preset::id`].
     pub id: String,
-    /// T3's label: `In 3 hours`, `This evening`, `Tomorrow`, `Next week`, `Friday`.
+    /// The label, an English approximation of T3's: `In 3 hours`, `This evening`, `Tomorrow`,
+    /// `Next week`, `Friday`.
     pub label: String,
-    /// When, as T3 shows it next to the label: `18:00`, or `Tue 01:00` on another day.
+    /// When, next to the label: `18:00`, or `Tue 01:00` on another day (a 24-hour English
+    /// approximation of T3's locale-formatted labels).
     pub when_label: String,
-    /// The `snoozedUntil` to send.
+    /// The `snoozedUntil` to send. Serializes the way T3 writes it (`2026-11-29T09:00:00.000Z`).
+    #[serde(serialize_with = "iso_millis")]
     pub until: DateTime<Utc>,
+}
+
+fn iso_millis<S: serde::Serializer>(t: &DateTime<Utc>, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_str(&t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
 
 /// A local wall-clock time in `tz` as an instant, the way JS `Date#setHours` picks one: the
@@ -259,7 +270,8 @@ pub fn wake_label(until: DateTime<Utc>, now: DateTime<Utc>) -> String {
     }
 }
 
-/// `"2"`, `"1.5"`, `"2h"`, `"90m"`, `"2d"` → a span of time (a bare number is hours). At most a year.
+/// `"2"`, `"1.5"`, `"2h"`, `"90m"`, `"2d"` → a span of time (a bare number is hours). Longer than
+/// zero (after rounding to whole seconds) and at most a year.
 pub fn parse_span(s: &str) -> Option<Duration> {
     let s = s.trim().to_lowercase().replace(' ', "");
     let (num, unit) = match s.char_indices().find(|(_, ch)| ch.is_ascii_alphabetic()) {
@@ -273,13 +285,14 @@ pub fn parse_span(s: &str) -> Option<Duration> {
         "d" | "day" | "days" => n * 1440.0,
         _ => return None,
     };
-    (mins <= 60.0 * 24.0 * 365.0).then(|| Duration::seconds((mins * 60.0).round() as i64))
+    let secs = (mins * 60.0).round() as i64;
+    (mins <= 60.0 * 24.0 * 365.0 && secs > 0).then(|| Duration::seconds(secs))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{FixedOffset, Timelike};
+    use chrono::FixedOffset;
     use proptest::prelude::*;
     use serde_json::json;
 
@@ -302,6 +315,7 @@ mod tests {
         assert_eq!(parse_span("3 hours"), Some(Duration::hours(3)));
         assert_eq!(parse_span("soon"), None);
         assert_eq!(parse_span("0"), None);
+        assert_eq!(parse_span("0.001m"), None); // rounds to 0 s
         assert_eq!(parse_span("366d"), None);
         assert_eq!(parse_span("2w"), None);
     }
@@ -406,6 +420,15 @@ mod tests {
     }
 
     #[test]
+    fn resolved_serializes_like_t3() {
+        let r = resolve(&at(Day::Tomorrow, "09:00"), &riga("2026-11-25 15:10")).unwrap();
+        assert_eq!(
+            serde_json::to_value(&r).unwrap(),
+            json!({"id": "at:tomorrow:09:00", "label": "Tomorrow", "when_label": "09:00", "until": "2026-11-26T07:00:00.000Z"})
+        );
+    }
+
+    #[test]
     fn wake_labels() {
         let now = DateTime::parse_from_rfc3339("2026-01-01T12:00:30Z").unwrap().with_timezone(&Utc);
         assert_eq!(wake_label(now, now), "now");
@@ -484,13 +507,12 @@ mod tests {
                 prop_assert!(w[0].until.timestamp() / 60 < w[1].until.timestamp() / 60);
             }
             prop_assert!(menu.iter().all(|r| r.until > now));
-            let _ = now.minute();
         }
 
         #[test]
         fn spans_are_positive(s in ".{0,12}") {
             if let Some(d) = parse_span(&s) {
-                prop_assert!(d >= Duration::zero() && d <= Duration::days(365));
+                prop_assert!(d > Duration::zero() && d <= Duration::days(365));
             }
         }
     }

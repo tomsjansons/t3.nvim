@@ -6,7 +6,8 @@ use t3z_model::ThreadKey;
 fuzz_target!(|s: &str| {
     if let Ok(k) = s.parse::<ThreadKey>() {
         assert_eq!(k.to_string(), s);
-        assert!(!k.env.contains(':'));
+        assert!(!k.env().contains(':') && !k.env().is_empty() && !k.thread().is_empty());
+        assert_eq!(ThreadKey::new(k.env(), k.thread()).as_ref(), Ok(&k));
         let json = serde_json::to_string(&k).unwrap();
         assert_eq!(serde_json::from_str::<ThreadKey>(&json).unwrap(), k);
     }

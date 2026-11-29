@@ -38,7 +38,7 @@ type TailKey = (String, String, String);
 pub struct Shared {
     envs: Vec<Env>,
     data: Mutex<HashMap<String, EnvData>>,
-    tails: Mutex<HashMap<TailKey, Option<&'static str>>>, // (env, thread, updatedAt) -> waiting | limited
+    tails: Mutex<HashMap<TailKey, Option<t3z_model::Tail>>>, // (env, thread, updatedAt) -> waiting | limited
     show_all: AtomicBool,
     stop: AtomicBool,
     peekers: Mutex<HashMap<String, Arc<Vec<T3>>>>, // env -> T3 clients for parallel tail reads
@@ -137,7 +137,7 @@ impl Shared {
             })
             .collect();
         let n = pool.len();
-        let results: Vec<(TailKey, usize, Option<&'static str>)> = std::thread::scope(|s| {
+        let results: Vec<(TailKey, usize, Option<t3z_model::Tail>)> = std::thread::scope(|s| {
             let handles: Vec<_> = (0..n)
                 .map(|k| {
                     let (pool, jobs, eid) = (&pool, &jobs, &eid);

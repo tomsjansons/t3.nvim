@@ -15,4 +15,4 @@ pub mod time;
 
 pub use json::{obj, truthy, Get, Obj};
 pub use key::{short, ParseKeyError, ThreadKey};
-pub use state::{norm, set_state, set_tail, style, state_order, tail_state, thread_state, needs_tail, Env, State, Style};
+pub use state::{needs_tail, norm, set_state, set_tail, state_order, style, tail_state, thread_state, Env, State, Style, Tail};
