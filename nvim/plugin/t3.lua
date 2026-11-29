@@ -2,6 +2,7 @@
 -- :T3 <thread-id> [environment-id]   open a T3 thread here
 -- :T3Answer / :T3Stop / :T3Settle / :T3Open / :T3Verbose / :T3More   act on the chat you're in
 -- :T3Login   sign t3z in to T3 (opens the approval page)
+-- :T3Term [thread]   the thread's terminal session (a Zellij session of shells on its machine)
 local cmd = vim.api.nvim_create_user_command
 
 cmd("T3", function(o)
@@ -13,6 +14,8 @@ cmd("T3Attach", function(o) require("t3").attach(o.args) end,
   { nargs = 1, complete = "file", desc = "T3: attach a file to the reply" })
 cmd("T3Paste", function() require("t3").paste() end, { desc = "T3: attach the clipboard image" })
 cmd("T3Login", function() require("t3").login() end, { desc = "T3: sign t3z in to T3" })
+cmd("T3Term", function(o) require("t3").term(o.args) end,
+  { nargs = "?", desc = "T3: the thread's terminal session (shells on its machine, in its worktree)" })
 
 for name, action in pairs({ T3Answer = "answer", T3Stop = "stop", T3Settle = "settle",
                             T3Open = "open", T3Verbose = "verbose", T3More = "more" }) do

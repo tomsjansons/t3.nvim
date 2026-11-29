@@ -297,8 +297,8 @@ pub enum Request {
     /// What this client shows.
     #[serde(rename = "viewing")]
     Viewing(Viewing),
-    /// A terminal for the thread's environment.
-    // TODO(chunk 08): also allow an env-only / cwd target once TermTarget is settled.
+    /// The thread's terminal session (a Zellij session whose every pane is a shell on the
+    /// thread's machine, in its worktree). Terminals always belong to a thread (plan §9.5).
     #[serde(rename = "term.open")]
     TermOpen(KeyParams),
     /// Run T3's OAuth; the URL comes back as an `info` event.

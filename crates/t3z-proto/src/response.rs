@@ -77,6 +77,20 @@ pub struct Launched {
     pub key: ThreadKey,
 }
 
+/// `term.open`'s result: the thread's terminal session (`t3@<machine>-<tag>`), running (the
+/// daemon created it in the background if it wasn't). A client in Zellij switches to it with
+/// `zellij action switch-session <session>`; elsewhere, `attach` is the command to run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TermOpened {
+    /// The Zellij session.
+    pub session: String,
+    /// It was just created.
+    #[serde(default)]
+    pub created: bool,
+    /// The shell command that attaches to it from outside Zellij (`zellij attach <session>`).
+    pub attach: String,
+}
+
 /// `status`' result.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Status {

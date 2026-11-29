@@ -306,6 +306,24 @@ function M.command(name, chat)
   end
 end
 
+--- :T3Term [thread]: the thread's terminal session (t3.term). No argument: the chat you're
+--- in, or the list's thread under the cursor.
+function M.term(arg)
+  local term = require("t3.term")
+  local list = package.loaded["t3.list"]
+  local chat = chats[vim.api.nvim_get_current_buf()]
+  local key
+  if arg and arg ~= "" then
+    key = term.key_of(arg, list and list.envs or {}, chat and chat.key and chat.key:match("^([^:]+):"))
+  elseif chat then
+    key = chat.key
+  elseif list and list.buf == vim.api.nvim_get_current_buf() then
+    key = list.current_key()
+  end
+  if not key then return vim.notify("t3: no thread here (:T3Term <thread>)", vim.log.levels.WARN) end
+  term.open(chat and chat.client or conn(), key)
+end
+
 --- :T3More: older history above what the chat shows.
 function M.more(chat)
   chat = chat or current()

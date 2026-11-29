@@ -99,8 +99,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             Request::Projects(p) => self.projects(reply, p.env),
             Request::Launch(p) => self.launch(reply, p),
             Request::Viewing(p) => self.viewing(reply, p),
-            // TODO(08): terminals (TermHost) are wired in with t3z-term
-            Request::TermOpen(_) => self.reply_err(&reply, bad("term.open is not available yet")),
+            Request::TermOpen(p) => self.term_open(reply, p.key),
             Request::Login(_) => {
                 self.op(Op::Login, crate::calls::Call::Login { reply });
             }
@@ -371,6 +370,7 @@ impl<Tz: TimeZone> Hub<Tz> {
                 let tid = d.st("threadId").to_string();
                 self.launched(reply, env, tid, None);
             }
+            Then::TermRow { key } => self.term_read(reply, key, d),
         }
     }
 

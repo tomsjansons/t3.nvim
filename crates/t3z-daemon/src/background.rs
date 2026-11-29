@@ -1,6 +1,7 @@
 //! Background readers that feed the hub: the environment list, and the image map and T3's
 //! settings (polled by mtime). Each stops when its stop channel's sender is dropped.
 use crate::runtime::Msg;
+use crate::term::Terminals;
 use crate::{store, DaemonConfig, Factory};
 use serde_json::Value;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -58,14 +59,30 @@ pub(crate) fn env_loader(factory: Arc<Factory>, tx: Sender<Msg>, nudge: Receiver
 ///
 /// Also watches the socket file (inode `socket_ino`): when it is gone or another one took its
 /// place, twice in a row, nobody can reach this daemon any more and it should stop.
-pub(crate) fn file_watcher(cfg: Arc<DaemonConfig>, tx: Sender<Msg>, stop: Receiver<()>, socket_ino: Option<u64>) {
+///
+/// And the terminal session files: the threads that have a session go to the hub at start
+/// and whenever that directory changes.
+pub(crate) fn file_watcher(cfg: Arc<DaemonConfig>, tx: Sender<Msg>, stop: Receiver<()>, socket_ino: Option<u64>, terms: Arc<dyn Terminals>) {
     use std::os::unix::fs::MetadataExt;
     let mut lost = 0;
     let (images, settings) = (cfg.images_file(), cfg.t3_settings.clone());
     let (mut img_stamp, mut set_stamp) = (None, None);
     let (mut img_last, mut set_last): (Option<Value>, Option<Value>) = (None, None);
     let mut n: u64 = 0;
+    let registry = terms.registry();
+    let (mut reg_stamp, mut reg_last): (Option<_>, Option<Vec<t3z_model::ThreadKey>>) = (None, None);
     loop {
+        let s = registry.as_deref().and_then(store::stamp);
+        if reg_last.is_none() || s != reg_stamp || n % 15 == 0 {
+            reg_stamp = s;
+            let keys = terms.threads();
+            if reg_last.as_ref() != Some(&keys) {
+                reg_last = Some(keys.clone());
+                if tx.send(Msg::TermSessions(keys)).is_err() {
+                    return;
+                }
+            }
+        }
         let s = store::stamp(&images);
         if img_last.is_none() || s != img_stamp || n % 15 == 0 {
             img_stamp = s;

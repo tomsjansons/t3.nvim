@@ -354,6 +354,7 @@ fn settle_is_journaled_and_kills_the_term_session() {
     let mut h = H::new();
     h.t3.threads.insert("L".into(), vec![row("t1", "running", "r1", t0())]);
     h.envs(vec![local()]);
+    h.input(InputKind::TermSessions { keys: vec![key("L", "t1")] });
     let eff = h.serve();
     assert!(inbox(&eff).contains(&"track L:t1".to_string()), "a turn start tracks it");
     h.connect(1, Role::Main);
@@ -384,6 +385,7 @@ fn a_settle_elsewhere_keeps_the_term_session() {
     let mut h = H::new();
     h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
     h.envs(vec![local()]);
+    h.input(InputKind::TermSessions { keys: vec![key("L", "t1")] });
     h.serve();
     {
         let r = &mut h.t3.threads.get_mut("L").unwrap()[0];
@@ -435,6 +437,7 @@ fn a_deleted_thread_is_gone_after_asking() {
     let mut h = H::new();
     h.t3.threads.insert("L".into(), vec![row("t1", "running", "r1", t0())]);
     h.envs(vec![local()]);
+    h.input(InputKind::TermSessions { keys: vec![key("L", "t1")] });
     h.serve();
     h.t3.threads.get_mut("L").unwrap().clear();
     h.advance(3);
@@ -1531,4 +1534,82 @@ fn the_recipient_is_the_pane_in_the_inbox_session() {
     let eff = h.serve();
     assert_eq!(osc_to(&eff, 2), ["TurnStart"]);
     assert!(osc_to(&eff, 1).is_empty());
+}
+
+#[test]
+fn no_term_session_no_term_decision() {
+    let mut h = H::new();
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.t3.threads.get_mut("L").unwrap()[0].insert("archivedAt".into(), t0().to_rfc3339().into());
+    h.advance(3);
+    let eff = h.serve();
+    assert!(!eff.iter().any(|e| matches!(e, Effect::Lifecycle { .. })), "the thread has no terminal session");
+}
+
+#[test]
+fn term_open_runs_the_host_and_names_the_session() {
+    let mut h = H::new();
+    let mut r = row("t1", "completed", "r1", t0());
+    r.insert("worktreePath".into(), "/w/t1".into());
+    h.t3.threads.insert("L".into(), vec![r, row("t2", "completed", "r1", t0())]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    // a listed thread: no T3 call, its worktree
+    h.req_json(1, "term.open", json!({"key": "L:t1"}));
+    let (corr, op) = h.ops.pop().expect("an op");
+    assert_eq!(op, Op::TermOpen { key: key("L", "t1"), env: local(), cwd: Some("/w/t1".into()), title: "title t1".into() });
+    assert!(!h.pending.iter().any(|c| c.tool == "t3_thread_read"));
+    let eff = h.input(InputKind::OpsResult { corr, result: Ok(json!({"session": "t3@here-abc", "created": true}).to_string()), files: vec![] });
+    assert_eq!(replies_to(&eff, 1), vec![Ok(json!({"session": "t3@here-abc", "created": true, "attach": "zellij attach t3@here-abc"}))]);
+    // no worktree: the project root
+    h.req_json(1, "term.open", json!({"key": "L:t2"}));
+    let (_, op) = h.ops.pop().unwrap();
+    assert!(matches!(op, Op::TermOpen { cwd: Some(ref c), .. } if c == "/w"), "{op:?}");
+    // a thread the list doesn't show is read first
+    let mut s = row("t3", "completed", "r1", t0());
+    s.insert("settled".into(), true.into());
+    s.insert("worktreePath".into(), "/w/t3".into());
+    h.t3.threads.get_mut("L").unwrap().push(s);
+    h.req_json(1, "term.open", json!({"key": "L:t3"}));
+    assert!(h.pending.iter().any(|c| c.tool == "t3_thread_read" && c.lane == Lane::Interactive));
+    h.serve();
+    let (_, op) = h.ops.pop().unwrap();
+    assert!(matches!(op, Op::TermOpen { cwd: Some(ref c), .. } if c == "/w/t3"), "{op:?}");
+    // unknown threads and machines are errors
+    let eff = h.req_json(1, "term.open", json!({"key": "X:t1"}));
+    assert!(matches!(&replies_to(&eff, 1)[..], [Err(e)] if e.message.contains("no machine")), "{:?}", replies_to(&eff, 1));
+    h.req_json(1, "term.open", json!({"key": "L:nope"}));
+    let eff = h.serve();
+    assert!(matches!(&replies_to(&eff, 1)[..], [Err(_)]), "{:?}", replies_to(&eff, 1));
+    // a failed open is the client's error
+    h.req_json(1, "term.open", json!({"key": "L:t1"}));
+    let (corr, _) = h.ops.pop().unwrap();
+    let eff = h.input(InputKind::OpsResult { corr, result: Err(ErrorInfo::new(ErrorKind::Transport, "zellij is not installed")), files: vec![] });
+    assert!(matches!(&replies_to(&eff, 1)[..], [Err(e)] if e.message.contains("zellij")));
+}
+
+#[test]
+fn an_opened_session_is_killed_by_our_settle() {
+    let mut h = H::new();
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    h.req_json(1, "term.open", json!({"key": "L:t1"}));
+    let (corr, _) = h.ops.pop().unwrap();
+    h.input(InputKind::OpsResult { corr, result: Ok(json!({"session": "t3@here-abc"}).to_string()), files: vec![] });
+    h.req_json(1, "settle", json!({"key": "L:t1"}));
+    let call = h.take("t3_thread_organize");
+    {
+        let r = &mut h.t3.threads.get_mut("L").unwrap()[0];
+        r.insert("settled".into(), true.into());
+        r.insert("settledAt".into(), h.now.to_rfc3339().into());
+    }
+    let mut eff = h.reply(call.corr, Ok(obj(json!({}))));
+    eff.extend(h.serve());
+    let life: Vec<_> = eff.iter().filter_map(|e| if let Effect::Lifecycle { actions, .. } = e { Some(actions.clone()) } else { None }).collect();
+    assert_eq!(life, vec![vec![Action { resource: Resource::TermSession, verb: Verb::Kill }]]);
 }

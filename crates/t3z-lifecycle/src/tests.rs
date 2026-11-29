@@ -142,7 +142,7 @@ fn default_policy() {
     use Resource::*;
     use Verb::*;
     let all = view(&[TermSession, NotifierPane, Follower]);
-    let p = DefaultPolicy;
+    let p = DefaultPolicy::default();
     let a = |resource, verb| Action { resource, verb };
     let settled = |cause| LifecycleEvent::Settled { cause, at: None };
     assert_eq!(p.on(&settled(SettleCause::ByUs), &all), vec![a(TermSession, Kill), a(NotifierPane, Close)]);
@@ -151,6 +151,23 @@ fn default_policy() {
     assert_eq!(p.on(&LifecycleEvent::Archived, &all), vec![a(TermSession, Kill), a(NotifierPane, Kill)]);
     assert_eq!(p.on(&LifecycleEvent::Gone, &view(&[NotifierPane])), vec![a(NotifierPane, Kill)]);
     assert_eq!(p.on(&LifecycleEvent::TurnStarted, &all), vec![]);
+}
+
+#[test]
+fn tuned_default_policy() {
+    use Resource::*;
+    use Verb::*;
+    let all = view(&[TermSession, NotifierPane]);
+    let a = |resource, verb| Action { resource, verb };
+    let settled = |cause| LifecycleEvent::Settled { cause, at: None };
+    // `[lifecycle]` in t3z.toml deserializes straight into the policy
+    let p: DefaultPolicy = serde_json::from_value(json!({"on_manual_settle": "keep", "on_auto_settle": "kill"})).unwrap();
+    assert_eq!(p, DefaultPolicy { on_manual_settle: Keep, on_auto_settle: Kill, on_other_settle: Keep });
+    assert_eq!(p.on(&settled(SettleCause::ByUs), &all), vec![a(TermSession, Keep), a(NotifierPane, Close)]);
+    assert_eq!(p.on(&settled(SettleCause::AutoMerge), &all), vec![a(TermSession, Kill), a(NotifierPane, Close)]);
+    assert_eq!(serde_json::from_value::<DefaultPolicy>(json!({})).unwrap(), DefaultPolicy::default());
+    assert!(serde_json::from_value::<DefaultPolicy>(json!({"on_manual_settle": "explode"})).is_err());
+    assert!(serde_json::from_value::<DefaultPolicy>(json!({"on_typo": "kill"})).is_err(), "unknown keys are refused");
 }
 
 #[test]
@@ -194,7 +211,7 @@ proptest! {
     #[test]
     fn policy_acts_only_on_present_resources_once(ev in arb_event(), rs in prop::sample::subsequence(vec![Resource::TermSession, Resource::NotifierPane, Resource::Follower], 0..=3)) {
         let v = view(&rs);
-        let out = DefaultPolicy.on(&ev, &v);
+        let out = DefaultPolicy::default().on(&ev, &v);
         let mut seen = std::collections::HashSet::new();
         for a in out {
             prop_assert!(v.has(a.resource));

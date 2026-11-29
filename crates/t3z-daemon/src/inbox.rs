@@ -3,8 +3,9 @@
 //! The inbox is a `t3z_inbox::Inbox`, picked by `inbox = [...]` in `~/.config/t3z/t3z.toml`
 //! (default `["zellij"]`: the Zellij inbox, which stays idle until a `main` or `inbox` client
 //! in a Zellij session is connected; `[]` for none). Every effect is also logged ([`Logged`]),
-//! which the end-to-end tests read. Terminal sessions arrive in chunk 08; until then
-//! [`NullInbox`] logs lifecycle decisions.
+//! which the end-to-end tests read. Lifecycle decisions go to a [`LifecycleSink`]: the
+//! terminal host's (`crate::term::TermSink`) in a real daemon, [`NullInbox`] (logging only)
+//! in tests.
 use crate::DaemonConfig;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -14,8 +15,8 @@ use t3z_inbox_zellij::{ZellijInbox, ZellijOpts};
 use t3z_lifecycle::Action;
 use t3z_model::ThreadKey;
 
-/// Carries out lifecycle decisions for resources the hub doesn't own (terminal sessions).
-// TODO(08): the `TermHost` acts on these.
+/// Carries out lifecycle decisions for resources the hub doesn't own (terminal sessions:
+/// `crate::term::TermSink`).
 pub trait LifecycleSink: Send {
     /// Apply the decisions for a thread.
     fn apply(&mut self, key: &ThreadKey, actions: &[Action]);

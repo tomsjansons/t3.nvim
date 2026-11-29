@@ -15,6 +15,7 @@ t3z-signals.workspace = true
 t3z-lifecycle.workspace = true
 t3z-inbox.workspace = true
 t3z-inbox-zellij.workspace = true
+t3z-term.workspace = true
 base64 = "0.22"
 chrono = { workspace = true, features = ["clock"] }
 libc = "0.2"

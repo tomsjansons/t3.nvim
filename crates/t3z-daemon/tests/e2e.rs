@@ -74,7 +74,7 @@ fn start_with(fx: &Fixture, tweak: impl FnOnce(&mut DaemonConfig)) -> (Handle, R
     tweak(&mut c);
     let rec = Rec::default();
     let b = bind(c).expect("bind").expect("the lock is free");
-    (b.spawn(Sinks { inbox: Box::new(rec.clone()), lifecycle: Box::new(NullInbox) }), rec)
+    (b.spawn(Sinks::with(Box::new(rec.clone()), Box::new(NullInbox))), rec)
 }
 
 fn start(fx: &Fixture) -> (Handle, Rec) {
@@ -507,6 +507,88 @@ fn an_inbox_jump_focuses_main() {
     rec.report(InboxEvent::Activated("L:t1".parse().unwrap()));
     let f = main.wait_event(T, |m, _| m == "focus").expect("focus");
     assert_eq!(note(&f).unwrap().1.st("key"), "L:t1");
+    d.stop(true);
+    d.join();
+}
+
+/// `zellij` as far as the terminal host can tell: records calls, keeps a session list.
+#[derive(Clone, Default)]
+struct FakeZellij(Arc<Mutex<(Vec<String>, Vec<String>)>>);
+
+impl FakeZellij {
+    fn calls(&self) -> Vec<String> {
+        self.0.lock().unwrap().0.clone()
+    }
+}
+
+impl t3z_term::ZellijCli for FakeZellij {
+    fn run(&self, args: &[String], _scrub: bool) -> std::io::Result<(bool, String, String)> {
+        let mut g = self.0.lock().unwrap();
+        g.0.push(args.join(" "));
+        let ok = |s: String| Ok((true, s, String::new()));
+        match args[0].as_str() {
+            "list-sessions" => ok(g.1.iter().map(|s| format!("{s} [Created 1s ago]\n")).collect()),
+            "-c" => {
+                let s = args.last().unwrap().clone();
+                g.1.push(s);
+                ok(String::new())
+            }
+            "delete-session" => {
+                let s = args[2].clone();
+                g.1.retain(|x| *x != s);
+                ok(String::new())
+            }
+            "setup" => ok(String::new()),
+            _ => ok(String::new()),
+        }
+    }
+}
+
+#[test]
+fn term_open_creates_the_session_and_our_settle_kills_it() {
+    let mut r = row("t1", "completed", "r1");
+    r.insert("worktreePath".into(), "/w/t1".into());
+    let fx = Fixture::new(vec![r]);
+    // settles land in the world, so the next listing shows them
+    let w = fx.world.clone();
+    fx.fake.on("t3_thread_organize", move |args| {
+        let mut w = w.lock().unwrap();
+        let tid = args.st("threadId").to_string();
+        if let Some(r) = w.threads.iter_mut().find(|r| r.st("threadId") == tid) {
+            r.insert("settled".into(), true.into());
+            r.insert("settledAt".into(), chrono::Utc::now().to_rfc3339().into());
+            r.insert("updatedAt".into(), chrono::Utc::now().to_rfc3339().into());
+        }
+        t3z_mcp::fake::ToolReply::Ok(json!({"ok": true}))
+    });
+    let mut c = config(&fx);
+    c.term_prefix = Some("t3zt-".into());
+    let zj = FakeZellij::default();
+    let host: Arc<dyn t3z_daemon::term::Terminals> = Arc::new(t3z_daemon::term::host_with(&c, zj.clone(), "/bin/t3z".into()));
+    let rec = Rec::default();
+    let b = bind(c).unwrap().unwrap();
+    let d = b.spawn(Sinks { inbox: Box::new(rec.clone()), lifecycle: Box::new(t3z_daemon::term::TermSink(host.clone())), terminals: host });
+    let mut cl = client(&fx, Role::Main);
+    cl.call("list.sub", json!({}), T).unwrap();
+    wait_row(&mut cl, "t1");
+    let res = cl.call("term.open", json!({"key": "L:t1"}), T).expect("term.open");
+    let tag = ThreadKey::new("L", "t1").unwrap().tag();
+    let session = res.st("session").to_string();
+    assert!(session.starts_with("t3zt-") && session.ends_with(&tag), "{res}");
+    assert_eq!(res.st("attach"), format!("zellij attach {session}"));
+    assert!(res.b("created"));
+    let sh = read(&fx.cache().join("shell").join(format!("{session}.sh")));
+    assert!(sh.contains("/bin/t3z term --key L:t1") && sh.contains("--local --cwd /w/t1"), "{sh}");
+    let kdl = read(&fx.cache().join("zellij").join(format!("{session}.kdl")));
+    assert!(kdl.contains("default_shell"), "{kdl}");
+    assert!(zj.calls().iter().any(|c| c.ends_with(&format!("attach --create-background {session}"))), "{:?}", zj.calls());
+    // a second open reuses it
+    let res = cl.call("term.open", json!({"key": "L:t1"}), T).unwrap();
+    assert!(!res.b("created"));
+    // settled from t3z: the policy kills the session
+    cl.call("settle", json!({"key": "L:t1"}), T).expect("settle");
+    wait_for(15.0, "the session to be killed", || zj.calls().iter().any(|c| c == &format!("kill-session {session}")));
+    wait_for(5.0, "its files to go", || !fx.cache().join("zellij").join(format!("{session}.json")).exists());
     d.stop(true);
     d.join();
 }

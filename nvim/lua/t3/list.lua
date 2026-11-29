@@ -460,7 +460,8 @@ L.actions.answer = with_row(function(_, key) client():request("questions", { key
 
 L.actions.stop = with_row(function(_, key) client():request("stop", { key = key }, report("stop")) end)
 
-L.actions.term = function() vim.notify("t3: terminals arrive in chunk 08", vim.log.levels.INFO) end -- TODO(08): t / :T3Term
+--- The thread's terminal session (t3.term): every pane a shell on its machine, in its worktree.
+L.actions.term = with_row(function(_, key) require("t3.term").open(client(), key) end)
 
 --- New thread: pick the machine (skipped when only one can be reached; unreachable ones are
 --- listed with why, and can't be picked), then the project, then write the first message in
@@ -524,7 +525,7 @@ L.HELP = {
   " o                open in the browser",
   " A                answer its questions",
   " S                stop the running turn",
-  " t                terminal (chunk 08)",
+  " t                terminal session (shells on its machine)",
   " R                refetch",
   " g?               this help (q to close)",
 }

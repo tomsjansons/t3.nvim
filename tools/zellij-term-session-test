@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# Opt-in end-to-end test of terminal sessions against a real Zellij (plan §6, fact 10, rev 3 I2),
+# all through t3z itself with the local backend:
+#
+#   - `t3z term-session` outside Zellij creates `<prefix><machine>-<tag>` with a pty client
+#     (`script -qfc`); its first pane, a `new-pane` and a `new-tab` all run the session's
+#     wrapper, i.e. `t3z term`, i.e. "$SHELL" -l in the thread's worktree (a marker shell);
+#   - `t3z term-session` from a pane inside Zellij creates the next thread's session in the
+#     background (`--create-background`, default_shell applied) and switches the client there;
+#   - the daemon's `term.open` finds the running session;
+#   - `--prune --dry-run` / `--prune` judge sessions by the lifecycle policy (a thread gone from
+#     the fake T3 is killed, an active one kept);
+#   - a settle sent through the daemon kills that thread's session (DefaultPolicy: by us → kill),
+#     and no pane process outlives its session (fact 9).
+#
+#   T3Z_ZELLIJ_TESTS=1 tools/zellij-term-session-test
+#
+# Sessions are named `t3zt-<pid>-…` (T3Z_TERM_PREFIX), the T3 server is the t3z-mcp
+# `fake_server` example: no real session, no real T3 is touched. Needs zellij >= 0.46.1,
+# script(1), jq, cargo.
+if [ "${T3Z_ZELLIJ_TESTS:-}" != 1 ]; then
+  echo "skip zellij-term-session-test: set T3Z_ZELLIJ_TESTS=1"
+  exit 0
+fi
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+(cd "$root" && cargo build -q -p t3z && cargo build -q -p t3z-mcp --example fake_server --features fake)
+BIN=$root/target/debug/t3z
+FAKE=$root/target/debug/examples/fake_server
+
+tmp=$(mktemp -d /tmp/t3zt-term.XXXXXX)
+PREFIX=t3zt-$$-
+export T3Z_SOCKET=$tmp/sock T3Z_CACHE_DIR=$tmp/cache T3Z_TOKEN_FILE=$tmp/token T3Z_CONFIG=$tmp/t3z.toml \
+  T3Z_T3_SETTINGS=$tmp/settings.json T3Z_HOSTS_FILE=$tmp/hosts.json T3Z_SPOOL_DIR=$tmp/spool T3Z_TEST=1 \
+  T3Z_TERM_PREFIX=$PREFIX ZELLIJ_CONFIG_FILE=$tmp/zellij.kdl
+# the "login shell" t3z term runs (set only for t3z: script(1) runs its command with $SHELL)
+MARK=$tmp/marker-shell
+unset ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID
+echo tok > "$T3Z_TOKEN_FILE"
+# "your" Zellij config: its default_shell must be replaced, the rest kept
+printf 'default_shell "/bin/false"\nshow_startup_tips false\nshow_release_notes false\n' > "$tmp/zellij.kdl"
+# the login shell: say where it started, then stay (dies with the pane on SIGHUP)
+cat > "$MARK" <<EOF
+#!/bin/sh
+echo "\$\$|\$(pwd)|\$ZELLIJ_SESSION_NAME|\$*" >> '$tmp/markers'
+exec sleep 100000
+EOF
+chmod 755 "$MARK"
+touch "$tmp/markers"
+WT="$tmp/work tree's"
+mkdir -p "$WT"
+
+FAKE_PID= D_PID= SCRIPT_PID= SUB_PID=
+fails=0
+ok() { echo "ok   $*"; }
+bad() { echo "FAIL $*"; fails=$((fails + 1)); }
+
+ours_sessions() { zellij list-sessions --short --no-formatting 2>/dev/null | grep "^$PREFIX" || true; }
+markers_in() { grep -c "|$1|" "$tmp/markers" || true; }
+marker_pids() { cut -d'|' -f1 "$tmp/markers"; }
+
+cleanup() {
+  set +e
+  for s in $(ours_sessions); do
+    zellij kill-session "$s" >/dev/null 2>&1
+    zellij delete-session "$s" --force >/dev/null 2>&1
+  done
+  [ -n "$SCRIPT_PID" ] && kill "$SCRIPT_PID" 2>/dev/null
+  [ -n "$SUB_PID" ] && kill "$SUB_PID" 2>/dev/null
+  [ -n "$D_PID" ] && kill "$D_PID" 2>/dev/null
+  exec 3>&- 2>/dev/null
+  [ -n "$FAKE_PID" ] && kill "$FAKE_PID" 2>/dev/null
+  # marker shells (sleep) still alive after a failed run: by PID
+  for p in $(marker_pids); do
+    [ -d "/proc/$p" ] && kill "$p" 2>/dev/null
+  done
+  [ "${KEEP:-}" = 1 ] && echo "kept $tmp" || rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+wait_for() { # seconds, what, command...
+  local secs=$1 what=$2
+  shift 2
+  local until=$((SECONDS + secs))
+  while [ $SECONDS -lt $until ]; do
+    if "$@"; then return 0; fi
+    sleep 0.2
+  done
+  echo "timed out waiting for $what"
+  return 1
+}
+
+now() { date -u +%Y-%m-%dT%H:%M:%S.%3NZ; }
+# world [t1-settled] [with-t2]
+world() {
+  jq -n --arg at "$(now)" --arg wt "$WT" --argjson s1 "${1:-false}" --argjson with2 "${2:-true}" '{
+    env: "L",
+    threads: ([
+      {threadId: "t1", title: "t3zt one", status: "completed", latestRunId: "r1", updatedAt: $at, projectId: "p1",
+       itemCount: 0, worktreePath: $wt, settled: $s1, settledAt: (if $s1 then $at else null end), pendingBackgroundTasks: false}
+    ] + (if $with2 then [
+      {threadId: "t2", title: "t3zt two", status: "completed", latestRunId: "r1", updatedAt: $at, projectId: "p1",
+       itemCount: 0, pendingBackgroundTasks: false}
+    ] else [] end)),
+    items: {}
+  }' > "$tmp/world.json.new"
+  mv "$tmp/world.json.new" "$tmp/world.json"
+}
+
+world
+mkfifo "$tmp/fake.in"
+"$FAKE" --token tok --world "$tmp/world.json" --log "$tmp/calls.jsonl" < "$tmp/fake.in" > "$tmp/fake.out" 2>&1 &
+FAKE_PID=$!
+exec 3> "$tmp/fake.in"
+wait_for 10 "the fake's origin" grep -q http "$tmp/fake.out"
+export T3Z_SERVER_URL; T3Z_SERVER_URL=$(grep -o 'http://[^ ]*' "$tmp/fake.out" | head -1)
+
+# 1. outside Zellij: create and attach
+SHELL=/bin/sh script -qfc "env SHELL='$MARK' '$BIN' term-session L:t1" /dev/null > "$tmp/client.out" 2>&1 < /dev/null &
+SCRIPT_PID=$!
+created() { [ -n "$(ours_sessions)" ]; }
+wait_for 15 "a session" created || { bad "no session"; cat "$tmp/client.out"; }
+S1=$(ours_sessions | head -1)
+case "$S1" in "$PREFIX"*-"$(printf 'L/t1' | sha1sum | cut -c1-8)") ok "the session is named <prefix><machine>-<tag>: $S1" ;; *) bad "session name $S1" ;; esac
+first() { [ "$(markers_in "$S1")" -ge 1 ]; }
+if wait_for 15 "the first pane" first; then ok "term-session (outside Zellij) creates $S1; its first pane runs the wrapper"; else bad "no first pane"; cat "$tmp/client.out"; fi
+grep -q "|$WT|$S1|-l" "$tmp/markers" && ok "… as \"\$SHELL\" -l in the thread's worktree (quotes and spaces in the path)" || { bad "first pane cwd"; cat "$tmp/markers"; }
+kdl="$T3Z_CACHE_DIR/zellij/$S1.kdl"
+if grep -q 'show_startup_tips false' "$kdl" && ! grep -q '/bin/false' "$kdl" && grep -q "^default_shell \"$T3Z_CACHE_DIR/shell/$S1.sh\"" "$kdl"; then
+  ok "the session config is your config with default_shell replaced"
+else
+  bad "session config"; cat "$kdl"
+fi
+[ "$(stat -c %a "$T3Z_CACHE_DIR/shell/$S1.sh")" = 700 ] && ok "the wrapper is mode 700" || bad "wrapper mode"
+zellij --session "$S1" action new-pane > /dev/null
+two() { [ "$(markers_in "$S1")" -ge 2 ]; }
+wait_for 10 "new-pane" two && ok "new-pane runs the wrapper" || bad "new-pane didn't"
+zellij --session "$S1" action new-tab > /dev/null
+three() { [ "$(markers_in "$S1")" -ge 3 ]; }
+wait_for 10 "new-tab" three && ok "new-tab runs the wrapper" || bad "new-tab didn't"
+[ "$(grep -c "|$WT|$S1|" "$tmp/markers")" = 3 ] && ok "every pane starts in the worktree" || { bad "pane cwds"; cat "$tmp/markers"; }
+
+# 2. inside Zellij: background create + switch-session
+zellij --session "$S1" run --name switcher -- sh -c "exec '$BIN' term-session L:t2" > /dev/null
+second() { [ "$(ours_sessions | wc -l)" -ge 2 ]; }
+wait_for 15 "a second session" second || bad "no second session"
+S2=$(ours_sessions | grep -vx "$S1" | head -1)
+s2_first() { [ "$(markers_in "$S2")" -ge 1 ]; }
+if wait_for 15 "$S2's first pane" s2_first; then ok "term-session (inside Zellij) creates $S2 in the background, default_shell applied"; else bad "no $S2 pane"; fi
+grep -q "|$HOME|$S2|" "$tmp/markers" && ok "… in the home directory (the project root doesn't exist here)" || { bad "S2 cwd"; cat "$tmp/markers"; }
+moved() { zellij --session "$S2" action list-clients 2>/dev/null | grep -q '^[0-9]'; }
+wait_for 10 "the client to switch" moved && ok "and switches this client to it" || bad "the client stayed"
+nobody() { ! zellij --session "$S1" action list-clients 2>/dev/null | grep -q '^[0-9]'; }
+nobody && ok "$S1 keeps running without a client" || bad "$S1 still has a client"
+
+# 3. the daemon finds the running session
+SHELL=$MARK "$BIN" serve --foreground --socket "$T3Z_SOCKET" 2> "$tmp/daemon.log" &
+D_PID=$!
+wait_for 10 "the daemon" test -S "$T3Z_SOCKET"
+# a list subscriber keeps the daemon listing (and judging) threads
+"$BIN" ctl list.sub --role aux --follow --no-spawn > "$tmp/sub.log" 2>&1 &
+SUB_PID=$!
+res=$("$BIN" ctl term.open '{"key": "L:t1"}' --no-spawn --timeout 30)
+[ "$(echo "$res" | jq -r .session)" = "$S1" ] && [ "$(echo "$res" | jq -r .created)" = false ] \
+  && ok "term.open names the running session ($S1, created: false)" || bad "term.open: $res"
+
+# 4. prune: t2 is gone from T3, t1 is active
+world false false
+out=$("$BIN" term-session --prune --dry-run)
+echo "$out" | sed 's/^/     /'
+echo "$out" | grep -q "^would kill $S2" && echo "$out" | grep -q "^keep  $S1" \
+  && ok "prune --dry-run: the gone thread's session would go, the active one stays" || bad "dry run"
+[ -n "$(ours_sessions | grep -x "$S2")" ] && ok "a dry run kills nothing" || bad "dry run killed $S2"
+s2pids=$(grep "|$S2|" "$tmp/markers" | cut -d'|' -f1)
+"$BIN" term-session --prune > /dev/null
+gone2() { [ -z "$(ours_sessions | grep -x "$S2")" ]; }
+wait_for 10 "$S2 to go" gone2 && ok "prune kills $S2" || bad "$S2 still listed"
+dead() { for p in $1; do [ -d "/proc/$p" ] && return 1; done; return 0; }
+wait_for 10 "$S2's shells to exit" dead "$s2pids" && ok "and its pane processes are gone" || bad "orphans: $s2pids"
+[ ! -e "$T3Z_CACHE_DIR/zellij/$S2.json" ] && ok "and its files" || bad "files left"
+
+# 5. a settle sent through the daemon kills the thread's session
+s1pids=$(grep "|$S1|" "$tmp/markers" | cut -d'|' -f1)
+"$BIN" ctl settle '{"key": "L:t1"}' --no-spawn > /dev/null
+world true false
+gone1() { [ -z "$(ours_sessions | grep -x "$S1")" ]; }
+if wait_for 20 "$S1 to go" gone1; then ok "settled from t3z: the policy kills $S1"; else bad "$S1 survived our settle"; tail -5 "$tmp/daemon.log"; fi
+wait_for 10 "$S1's shells to exit" dead "$s1pids" && ok "no pane process outlives its session (fact 9)" || bad "orphans: $s1pids"
+grep -q "killed terminal session $S1" "$tmp/daemon.log" && ok "the daemon logged it" || bad "no log line"
+
+echo
+if [ $fails -eq 0 ]; then echo "zellij-term-session-test: all passed"; else echo "zellij-term-session-test: $fails failed (KEEP=1 keeps $tmp)"; fi
+exit $fails

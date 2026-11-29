@@ -15,8 +15,25 @@
 //!    any other settle keeps the session and retires the notifier; archived or gone kills both.
 //!
 //! The owners of the resources (inbox, terminal host, followers) only carry out actions; they
-//! never decide on their own. `t3z-hub` runs [`diff`] on list updates and turns the
-//! actions into effects; TODO(08): terminal sessions are wired in.
+//! never decide on their own. `t3z-hub` runs [`diff`] on list updates, retires notifier panes
+//! itself, and sends the terminal-session actions to the daemon, whose lifecycle sink kills
+//! the thread's `t3@…` Zellij session (`t3z-term`). `t3z term-session --prune` asks the same
+//! policy about sessions left over from while no daemon was watching.
+//!
+//! # Tuning (the quick way)
+//!
+//! The terminal-session verbs of [`DefaultPolicy`] come from `[lifecycle]` in
+//! `~/.config/t3z/t3z.toml` (`"keep"`, `"close"` or `"kill"`):
+//!
+//! ```toml
+//! [lifecycle]
+//! on_manual_settle = "kill"   # settled from t3z: kill the thread's terminal session (default)
+//! on_auto_settle = "keep"     # settled by T3 on a linked PR's merge (default: keep)
+//! on_other_settle = "keep"    # settled from the phone / web app / anything else (default: keep)
+//! ```
+//!
+//! The daemon reads it at start (`t3z_daemon::config::lifecycle_policy`); restart it
+//! (`t3z ctl shutdown`) after a change. Anything beyond those verbs is code: below.
 //!
 //! # Extending
 //!
