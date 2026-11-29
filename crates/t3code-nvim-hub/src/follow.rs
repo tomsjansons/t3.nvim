@@ -29,6 +29,9 @@ use t3code_nvim_proto::{Event, ProtoError};
 /// How many consecutive failed polls between two `error` events (the first always goes out).
 const ERROR_EVERY: u32 = 20;
 
+/// How many `not_found` reads in a row make a followed thread gone (one could be a hiccup).
+const GONE_AFTER: u32 = 2;
+
 /// A backlog entry.
 #[derive(Clone, Debug)]
 pub(crate) enum Stored {
@@ -70,6 +73,10 @@ pub(crate) struct Follow {
     first: bool,
     /// The position of the first item the follower read (where `thread.more` starts).
     start: Option<i64>,
+    /// `not_found` reads in a row.
+    not_found: u32,
+    /// T3 no longer has the thread (deleted): the chat was told once, and it isn't read again.
+    pub gone: bool,
 }
 
 impl<Tz: TimeZone> Hub<Tz> {
@@ -100,6 +107,8 @@ impl<Tz: TimeZone> Hub<Tz> {
                     poll_settled: false,
                     first: true,
                     start: None,
+                    not_found: 0,
+                    gone: false,
                 },
             );
         }
@@ -246,7 +255,7 @@ impl<Tz: TimeZone> Hub<Tz> {
     /// Start a poll of a followed thread (one at a time).
     pub(crate) fn start_poll(&mut self, key: &ThreadKey) {
         let Some(fl) = self.follows.get_mut(key) else { return };
-        if fl.outstanding.is_some() {
+        if fl.outstanding.is_some() || fl.gone {
             return;
         }
         fl.poll_settled = false;
@@ -276,6 +285,8 @@ impl<Tz: TimeZone> Hub<Tz> {
             return; // an older follower's read
         }
         fl.outstanding = None;
+        let not_found = matches!(&result, Err(e) if e.kind == t3code_nvim_proto::ErrorKind::NotFound);
+        fl.not_found = if not_found { fl.not_found + 1 } else { 0 };
         // what the old watcher fell back from: any failure of a read from -1
         let kind = if req.after_position < 0 { ReadError::Rejected } else { ReadError::Transient };
         let step = fl.f.on_read(req, result.as_ref().map_err(|_| kind), now);
@@ -293,6 +304,13 @@ impl<Tz: TimeZone> Hub<Tz> {
                 if unsettled {
                     fl.settled = false;
                 }
+            }
+            Next::Failed if self.follows.get(&key).is_some_and(|f| f.not_found >= GONE_AFTER) => self.follow_gone(&key),
+            // the first `not_found`: say nothing until the next read confirms it
+            Next::Failed if not_found => {
+                let Some(fl) = self.follows.get_mut(&key) else { return };
+                fl.first = false;
+                fl.next_poll = now + dur(fl.f.interval(now));
             }
             Next::Failed => {
                 let Some(fl) = self.follows.get_mut(&key) else { return };
@@ -312,6 +330,20 @@ impl<Tz: TimeZone> Hub<Tz> {
             }
         }
         self.flush_fetches();
+    }
+
+    /// T3 no longer has a followed thread: tell its chats once (kept in the backlog, so a
+    /// reopen hears it too) and stop reading it. A fresh `thread.open` after the follower
+    /// lingered out tries again.
+    fn follow_gone(&mut self, key: &ThreadKey) {
+        let Some(fl) = self.follows.get_mut(key) else { return };
+        fl.first = false;
+        fl.gone = true;
+        let machine = if fl.env.local { String::new() } else { format!(" on {}", fl.env.label) };
+        let msg = format!("this thread is gone: T3{machine} no longer has it (deleted?). The chat stopped following it.");
+        let seq = self.seq(key);
+        let e = ProtoError::new(t3code_nvim_proto::ErrorKind::NotFound, msg);
+        self.push(key, Stored::Ev(Event::error(Some((key.clone(), seq)), &e)));
     }
 
     fn follow_event(&mut self, key: &ThreadKey, ev: ThreadEvent) {
@@ -401,7 +433,7 @@ impl<Tz: TimeZone> Hub<Tz> {
         let due: Vec<ThreadKey> = self
             .follows
             .iter()
-            .filter(|(_, f)| f.outstanding.is_none() && !f.subs.is_empty() && f.next_poll <= now)
+            .filter(|(_, f)| f.outstanding.is_none() && !f.gone && !f.subs.is_empty() && f.next_poll <= now)
             .map(|(k, _)| k.clone())
             .collect();
         for k in due {
@@ -417,7 +449,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             .filter_map(|f| {
                 if f.subs.is_empty() {
                     f.idle_since.map(|t| t + linger)
-                } else if f.outstanding.is_none() {
+                } else if f.outstanding.is_none() && !f.gone {
                     Some(f.next_poll)
                 } else {
                     None

@@ -298,7 +298,9 @@ function M.command(name, chat)
   local c, key = chat.client, chat.key
   if name == "answer" then
     c:request("questions", { key = key }, report("questions"))
-  elseif name == "settle" or name == "stop" then
+  elseif name == "settle" then
+    require("t3.settle").settle(c, key, chat.meta and chat.meta.title)
+  elseif name == "stop" then
     c:request(name, { key = key }, report(name))
   elseif name == "v" or name == "verbose" then
     c:toggle_verbose(key, report("verbose"))
