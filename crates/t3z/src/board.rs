@@ -360,9 +360,10 @@ impl Board {
         if self.args.view == "nvim" {
             let q = |s: &str| serde_json::to_string(s).unwrap();
             let call = format!(
-                "require('t3').open({{ thread = {}, env = {}, keep = {keep}, dedicated = true }})",
+                "require('t3').open({{ thread = {}, env = {}, keep = {keep}, dedicated = true, tag = {} }})",
                 q(tid),
-                q(env)
+                q(env),
+                q(t.st("tag"))
             );
             cmd.extend(["--".into(), "nvim".into(), "--cmd".into(), format!("set rtp^={}", nvim_rtp()), "-c".into(), format!("lua {call}")]);
         } else {

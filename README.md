@@ -78,6 +78,8 @@ Neovim with your config, split in two:
 | `:T3Open` | open in the browser (permission approvals, diffs, attachments) |
 | `:T3Verbose` | also show reasoning |
 | `:T3 <thread> [env]` | open a thread in any Neovim (`set rtp^=~/dev/t3-zellij/nvim`) |
+| `:T3More` | load older history above the transcript |
+| `:T3Login` | sign t3z in to T3 (opens the approval page; pick Full access) |
 
 `/answer`, `/settle`, `/stop`, `/open`, `/v` typed alone in the reply buffer and `:w` work too.
 
@@ -109,9 +111,15 @@ Settings: `vim.g.t3_images = false` turns it off; `vim.g.t3_cell = { 9, 19 }` is
 pixels used to keep the aspect ratio (adjust if images look squashed). `tools/kitty-test` checks
 what a terminal supports.
 
-How it's split: `nvim/lua/t3` only draws. It runs `t3z bridge <thread>`, which keeps all the T3
-logic (sign-in, linked machines, polling, state) and talks JSON lines over stdin/stdout. Inbox
-signals go to the terminal through `nvim_ui_send` (Neovim 0.12+).
+How it's split: `nvim/lua/t3` only draws. Every Neovim talks to one t3z daemon (`t3z serve`,
+started on demand, on `$XDG_RUNTIME_DIR/t3z/sock`), which keeps all the T3 logic (sign-in,
+linked machines, polling, state) and speaks JSON-RPC 2.0 in JSON lines over the socket
+(`crates/t3z-proto/schema/protocol.json`). A newer t3z build replaces an older daemon by itself;
+an older Neovim plugin is told to restart. Inbox signals for a board-opened chat come from the
+daemon as `osc` events and go to the terminal through `nvim_ui_send` (Neovim 0.12+).
+
+Tests: `tests/nvim/run.sh` (headless Neovim against a fake daemon, plus one end-to-end run with
+the real daemon and a fake T3).
 
 ## Inbox mapping
 
