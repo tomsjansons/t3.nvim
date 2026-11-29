@@ -25,11 +25,11 @@ pub const CAPABILITY_DENIED: &str = "capability_denied";
 /// its server bundle answers `failure("thread_not_found", "Thread '<id>' was not found.")`.
 pub const THREAD_NOT_FOUND: &str = "thread_not_found";
 
-/// Whether a failure's text is T3's wording for a missing thread
-/// (`Thread '<id>' was not found.`), for answers that come without the code.
+/// Whether a failure's text is T3's wording for a missing thread (`Thread '<id>' was not
+/// found.`, or `Thread <id> is no longer available.` …), for answers that come without the code.
 pub fn is_thread_not_found_text(message: &str) -> bool {
     let m = message.trim();
-    m.starts_with("Thread '") && m.ends_with("' was not found.")
+    m.starts_with("Thread ") && (m.ends_with("' was not found.") || m.contains(" is no longer available."))
 }
 
 /// A failed T3 call (or a local step around one).

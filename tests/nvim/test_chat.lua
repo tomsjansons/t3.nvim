@@ -263,6 +263,70 @@ T.test("settled is announced unless the chat was opened to keep", function()
   T.ok(vim.api.nvim_buf_is_valid(a.tbuf), "the chat stays open")
 end)
 
+T.test("a not_found error marks the chat gone; a reset clears it", function()
+  local fake = setup()
+  script(fake, {
+    { "meta", { seq = 1, title = "Old one", machine = "here", ["local"] = true } },
+    { "error", { seq = 2, msg = "this thread is gone: T3 no longer has it (deleted?). The chat stopped following it.", code = "not_found" } },
+  })
+  local chat = t3.open({ thread = "t1", env = "L" })
+  T.wait(function() return chat.gone end, "gone")
+  local bar = vim.wo[vim.fn.bufwinid(chat.tbuf)].winbar
+  T.match(bar, "GONE")
+  T.match(bar, "Old one")
+  T.ok(T.notified(notes, "this thread is gone"), "said once")
+  chat_mod.handle(chat, "reset", { key = "L:t1", seq = 3 })
+  T.eq(chat.gone, nil)
+end)
+
+T.test(":T3Settle on a thread with background work offers Stop and settle", function()
+  local fake = setup()
+  script(fake, { { "meta", { seq = 1, title = "Monitor deploy", machine = "here", ["local"] = true } } })
+  local refusals = 2 -- the first settle, then once more while the stop lands
+  fake:on("settle", function()
+    if refusals > 0 then
+      refusals = refusals - 1
+      return nil, { code = -32006, data = { kind = "t3", tool = "t3_thread_organize" },
+        message = "Thread x is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle." }
+    end
+  end)
+  local settle = require("t3.settle")
+  settle.retry_ms = 20
+  local asked
+  local orig = vim.ui.select
+  vim.ui.select = function(items, o, cb) asked = { items = items, prompt = o.prompt }; cb(items[1]) end
+  local chat = t3.open({ thread = "t1", env = "L" })
+  T.wait(function() return chat.meta end, "meta")
+  vim.api.nvim_set_current_buf(chat.ibuf)
+  t3.command("settle")
+  T.wait(function() return #fake:got("settle") == 3 end, "settled after the stop")
+  vim.ui.select = orig
+  T.eq(asked.items, { "Stop and settle", "Leave it running" })
+  T.match(asked.prompt, "Can't settle “Monitor deploy”: it still has background agents or commands running")
+  T.eq(#fake:got("stop"), 1)
+  T.ok(fake.frames[#fake.frames].method == "settle", "the stop came before the settles that worked")
+  T.ok(not T.notified(notes, "settle:"), "no raw error")
+end)
+
+T.test("a settle refusal a stop can't clear just says why", function()
+  local fake = setup()
+  script(fake, {})
+  fake:on("settle", function()
+    return nil, { code = -32006, data = { kind = "t3", tool = "t3_thread_organize" },
+      message = "Thread x is waiting on an approval or question. Answer it before settling." }
+  end)
+  local picked = false
+  local orig = vim.ui.select
+  vim.ui.select = function() picked = true end
+  local chat = t3.open({ thread = "t1", env = "L" })
+  vim.api.nvim_set_current_buf(chat.ibuf)
+  t3.command("settle")
+  T.wait(function() return T.notified(notes, "can't settle this thread: it is waiting on an approval") end, "why")
+  vim.ui.select = orig
+  T.ok(not picked, "nothing to offer")
+  T.eq(#fake:got("stop"), 0)
+end)
+
 T.test("wiping the chat closes the thread", function()
   local fake = setup()
   script(fake, {})

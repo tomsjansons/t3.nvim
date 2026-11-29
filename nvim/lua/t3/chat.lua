@@ -22,6 +22,9 @@ local function esc(s) return (tostring(s or ""):gsub("%%", "%%%%")) end
 
 function C.winbar(chat)
   local st, meta = chat.status or {}, chat.meta or {}
+  if chat.gone then
+    st = { state = "failed", glyph = "✗", label = "GONE", detail = "T3 no longer has this thread" }
+  end
   local where = meta.machine and (meta.local_ and "" or ("  " .. meta.machine)) or ""
   local detail = (st.detail and st.detail ~= "") and ("  %#Comment#" .. esc(st.detail)) or ""
   local conn = chat.client and chat.client:status_text() or ""
@@ -113,6 +116,7 @@ end
 
 function C.handle(chat, method, ev)
   if method == "reset" then
+    chat.gone = nil -- a replay follows: the daemon says again if it still is
     C.clear(chat)
   elseif method == "append" then
     C.append(chat, ev.lines)
@@ -138,6 +142,11 @@ function C.handle(chat, method, ev)
   elseif method == "info" then
     vim.notify("t3: " .. ev.msg, vim.log.levels.INFO)
   elseif method == "error" then
+    -- the daemon stopped following it: T3 no longer has the thread
+    if ev.code == "not_found" then
+      chat.gone = true
+      C.redraw_bars(chat)
+    end
     vim.notify("t3: " .. proto.message_for({ kind = ev.code, message = ev.msg, tool = ev.tool }), vim.log.levels.ERROR)
   elseif method == "settled" then
     -- with `keep` (opened on purpose while settled) it isn't announced

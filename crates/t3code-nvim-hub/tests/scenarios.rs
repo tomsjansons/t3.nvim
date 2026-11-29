@@ -1371,6 +1371,52 @@ fn poll_errors_are_reported_first_and_every_twentieth() {
 }
 
 #[test]
+fn a_deleted_thread_tells_its_chat_once_and_stops_reading() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    open(&mut h, 1, None);
+    h.t3.threads.get_mut("L").unwrap().clear(); // deleted in T3
+    let mut gone = vec![];
+    for _ in 0..20 {
+        h.advance(3);
+        let eff = h.serve();
+        gone.extend(events_to(&eff, 1).into_iter().filter(|e| matches!(e, Event::Error(_))));
+    }
+    assert_eq!(gone.len(), 1, "{gone:?}");
+    assert!(matches!(&gone[0], Event::Error(m) if m.code == Some(ErrorKind::NotFound) && m.key == Some(key("L", "t1"))), "{gone:?}");
+    let base = reads_of(&h, "t1");
+    for _ in 0..10 {
+        h.advance(3);
+        h.serve();
+    }
+    assert_eq!(reads_of(&h, "t1"), base, "not read again");
+    // a second chat on it hears it from the backlog
+    h.connect(2, Role::Main);
+    let eff = open(&mut h, 2, None);
+    assert!(events_to(&eff, 2).iter().any(|e| matches!(e, Event::Error(m) if m.code == Some(ErrorKind::NotFound))));
+}
+
+#[test]
+fn one_not_found_read_is_not_gone() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    open(&mut h, 1, None);
+    let rows = h.t3.threads.get("L").unwrap().clone();
+    h.t3.threads.get_mut("L").unwrap().clear();
+    h.advance(3);
+    let eff = h.serve();
+    assert!(!events_to(&eff, 1).iter().any(|e| matches!(e, Event::Error(_))), "silent the first time");
+    h.t3.threads.insert("L".into(), rows);
+    let base = reads_of(&h, "t1");
+    for _ in 0..4 {
+        h.advance(3);
+        let eff = h.serve();
+        assert!(!events_to(&eff, 1).iter().any(|e| matches!(e, Event::Error(_))));
+    }
+    assert!(reads_of(&h, "t1") > base, "still followed");
+}
+
+#[test]
 fn thread_more_on_an_older_server_goes_on_from_zero() {
     let mut h = H::new();
     h.t3.reject_minus_one = true;
