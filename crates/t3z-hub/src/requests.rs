@@ -99,7 +99,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             Request::Projects(p) => self.projects(reply, p.env),
             Request::Launch(p) => self.launch(reply, p),
             Request::Viewing(p) => self.viewing(reply, p),
-            Request::TermOpen(p) => self.term_open(reply, p.key),
+            Request::TermOpen(p) => self.term_open(reply, p.key, p.ssh_auth_sock),
             Request::Login(_) => {
                 self.op(Op::Login, crate::calls::Call::Login { reply });
             }
@@ -370,7 +370,7 @@ impl<Tz: TimeZone> Hub<Tz> {
                 let tid = d.st("threadId").to_string();
                 self.launched(reply, env, tid, None);
             }
-            Then::TermRow { key } => self.term_read(reply, key, d),
+            Then::TermRow { key, ssh_auth_sock } => self.term_read(reply, key, ssh_auth_sock, d),
         }
     }
 

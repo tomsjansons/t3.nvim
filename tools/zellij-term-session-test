@@ -168,7 +168,7 @@ res=$("$BIN" ctl term.open '{"key": "L:t1"}' --no-spawn --timeout 30)
 world false false
 out=$("$BIN" term-session --prune --dry-run)
 echo "$out" | sed 's/^/     /'
-echo "$out" | grep -q "^would kill $S2" && echo "$out" | grep -q "^keep  $S1" \
+echo "$out" | grep -q "^would kill $S2" && echo "$out" | grep -Eq "^keep +$S1" \
   && ok "prune --dry-run: the gone thread's session would go, the active one stays" || bad "dry run"
 [ -n "$(ours_sessions | grep -x "$S2")" ] && ok "a dry run kills nothing" || bad "dry run killed $S2"
 s2pids=$(grep "|$S2|" "$tmp/markers" | cut -d'|' -f1)

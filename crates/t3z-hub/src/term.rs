@@ -32,34 +32,34 @@ impl<Tz: TimeZone> Hub<Tz> {
         e.projects.iter().find(|p| p.s("id") == Some(project)).and_then(|p| p.s("workspaceRoot")).map(String::from)
     }
 
-    pub(crate) fn term_open(&mut self, reply: Reply, key: ThreadKey) {
+    pub(crate) fn term_open(&mut self, reply: Reply, key: ThreadKey, ssh_auth_sock: Option<String>) {
         if !self.envs.iter().any(|e| e.env.id == key.env()) {
             return self.reply_err(&reply, ProtoError::new(ErrorKind::NotFound, format!("no machine {}", key.env())));
         }
         if let Some(row) = self.listed_row(&key).cloned() {
-            return self.term_open_row(reply, key, &row);
+            return self.term_open_row(reply, key, ssh_auth_sock, &row);
         }
         let args = json!({"environmentId": key.env(), "threadId": key.thread(), "view": "activity",
                           "afterPosition": 0, "limit": 1, "maxCharsPerItem": 400});
         let env = key.env().to_string();
-        self.request_call(reply, &env, "t3_thread_read", args, TIMEOUT, Then::TermRow { key });
+        self.request_call(reply, &env, "t3_thread_read", args, TIMEOUT, Then::TermRow { key, ssh_auth_sock });
     }
 
     /// `t3_thread_read`'s answer for a thread the list didn't show.
-    pub(crate) fn term_read(&mut self, reply: Reply, key: ThreadKey, d: Obj) {
+    pub(crate) fn term_read(&mut self, reply: Reply, key: ThreadKey, ssh_auth_sock: Option<String>, d: Obj) {
         let row = obj(d.get("thread").cloned().unwrap_or(Value::Null));
         if row.s("threadId").is_none() {
             return self.reply_err(&reply, ProtoError::new(ErrorKind::NotFound, format!("no thread {key}")));
         }
-        self.term_open_row(reply, key, &row);
+        self.term_open_row(reply, key, ssh_auth_sock, &row);
     }
 
-    fn term_open_row(&mut self, reply: Reply, key: ThreadKey, row: &Obj) {
+    fn term_open_row(&mut self, reply: Reply, key: ThreadKey, ssh_auth_sock: Option<String>, row: &Obj) {
         let env = self.env_of(key.env());
         let root = row.s("project_root").map(String::from).or_else(|| self.project_root(key.env(), row.s("projectId")));
         let cwd = [row.s("worktreePath"), root.as_deref()].into_iter().flatten().map(str::trim).find(|s| !s.is_empty()).map(String::from);
         let title = row.s("title").unwrap_or("").to_string();
-        self.op(Op::TermOpen { key: key.clone(), env, cwd, title }, Call::Term { reply, key });
+        self.op(Op::TermOpen { key: key.clone(), env, cwd, title, ssh_auth_sock: ssh_auth_sock.filter(|s| !s.is_empty()) }, Call::Term { reply, key });
     }
 
     pub(crate) fn term_opened(&mut self, reply: Reply, key: ThreadKey, result: Result<String, ErrorInfo>) {

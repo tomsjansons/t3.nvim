@@ -67,7 +67,7 @@ pub(crate) enum Then {
     /// `launch`: answer with the new key.
     Launch { env: String },
     /// `term.open` for a thread the list doesn't show: its row came back.
-    TermRow { key: ThreadKey },
+    TermRow { key: ThreadKey, ssh_auth_sock: Option<String> },
     /// settle / unsettle / snooze / unsnooze: answer `{}`, show the row changed at once, fetch
     /// the list again. A settle's journal entry (`journaled`) is taken back if it fails.
     Organized { key: ThreadKey, action: String, until: Option<String>, info: String, journaled: Option<chrono::DateTime<chrono::Utc>> },

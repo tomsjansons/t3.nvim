@@ -8,7 +8,8 @@
 //! What a single reading can tell: archived → `Archived`; settled → `Settled` with cause
 //! `ByUs` when t3z's action journal holds that settle (the journal keeps a day), else
 //! `Other` (a linked PR's merge can't be seen after the fact, so `AutoMerge` never comes
-//! from here); not found → `Gone`. A thread that couldn't be read is left alone.
+//! from here); not found → `Gone` (the caller reads twice, a moment apart, before it says
+//! [`Seen::NotFound`]). A thread that couldn't be read is left alone.
 use t3z_lifecycle::{Action, ActionJournal, Issued, LifecycleEvent, LifecyclePolicy, Resource, SettleCause, ThreadView, Verb, BY_US_WINDOW};
 use t3z_model::{Get, Obj, ThreadKey};
 
@@ -17,7 +18,7 @@ use t3z_model::{Get, Obj, ThreadKey};
 pub enum Seen {
     /// Its row.
     Row(Obj),
-    /// T3 says it doesn't exist.
+    /// T3 says it doesn't exist (twice in a row).
     NotFound,
     /// It couldn't be read (why).
     Unknown(String),

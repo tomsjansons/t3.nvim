@@ -34,13 +34,10 @@ fn collapse(s: &str, max: usize) -> String {
 }
 
 /// The session for a thread: `<prefix><machine>-<tag>`, e.g. `t3@devinator-1a2b3c4d`.
-/// `prefix` is `t3@` for real sessions (tests use `t3zt-`); it is sanitized too, and a prefix
-/// that sanitizes to nothing becomes `t3@`.
+/// `prefix` is `t3@` for real sessions (tests use `t3zt-`); it goes through
+/// [`normalize_prefix`], so every name starts with exactly `normalize_prefix(prefix)`.
 pub fn session_name(prefix: &str, machine: &str, tag: &str) -> String {
-    let mut prefix = sanitize_prefix(prefix);
-    if prefix.is_empty() {
-        prefix = crate::config::DEFAULT_PREFIX.into();
-    }
+    let prefix = normalize_prefix(prefix);
     let tag = {
         let t = sanitize(tag);
         if t.is_empty() { "x".to_string() } else { t }
@@ -57,9 +54,19 @@ pub fn session_name(prefix: &str, machine: &str, tag: &str) -> String {
     name
 }
 
-/// A prefix keeps its trailing separator (`t3@`, `t3zt-`) but is otherwise sanitized.
-fn sanitize_prefix(p: &str) -> String {
-    collapse(p, 16).trim_start_matches(['-', '.']).to_string()
+/// The longest prefix kept.
+pub const MAX_PREFIX: usize = 16;
+
+/// A session name prefix as t3z uses it, for naming and for every filter: sanitized like
+/// [`sanitize`] but keeping its trailing separator (`t3@`, `t3zt-`), at most [`MAX_PREFIX`]
+/// characters, and `t3@` when nothing is left. Idempotent.
+pub fn normalize_prefix(p: &str) -> String {
+    let n = collapse(p, MAX_PREFIX).trim_start_matches(['-', '.']).to_string();
+    if n.is_empty() {
+        crate::config::DEFAULT_PREFIX.into()
+    } else {
+        n
+    }
 }
 
 #[cfg(test)]
@@ -89,7 +96,26 @@ mod tests {
         assert_eq!(sanitize("ok_name.1@x"), "ok_name.1@x");
     }
 
+    #[test]
+    fn prefixes() {
+        assert_eq!(normalize_prefix("t3@"), "t3@");
+        assert_eq!(normalize_prefix("t3zt-123-"), "t3zt-123-");
+        assert_eq!(normalize_prefix("my prefix/with stuff"), "my-prefix-with-s");
+        assert_eq!(normalize_prefix("--"), "t3@");
+        let odd = "  ünïcode  very long prefix!! ";
+        let p = normalize_prefix(odd);
+        assert!(session_name(odd, "box", "deadbeef").starts_with(&p), "{p}");
+    }
+
     proptest! {
+        #[test]
+        fn names_start_with_the_normalized_prefix(prefix in ".{0,30}", machine in ".{0,40}") {
+            let p = normalize_prefix(&prefix);
+            prop_assert_eq!(normalize_prefix(&p), p.clone(), "idempotent");
+            prop_assert!(session_name(&prefix, &machine, "deadbeef").starts_with(&p));
+            prop_assert!(session_name(&p, &machine, "deadbeef") == session_name(&prefix, &machine, "deadbeef"));
+        }
+
         #[test]
         fn names_are_safe_and_keep_the_tag(prefix in ".{0,20}", machine in ".{0,80}", tag in "[0-9a-f]{8}") {
             let n = session_name(&prefix, &machine, &tag);

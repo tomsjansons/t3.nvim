@@ -455,7 +455,7 @@ pub(crate) fn request() -> impl Strategy<Value = Request> {
             Request::Launch(Launch { env, project, message, files, client_request_id })
         }),
         (prop::option::of(k()), any::<bool>()).prop_map(|(key, focused)| Request::Viewing(Viewing { key, focused })),
-        kp().prop_map(Request::TermOpen),
+        (kp(), prop::option::of(s())).prop_map(|(k, ssh_auth_sock)| Request::TermOpen(crate::request::TermOpen { key: k.key, ssh_auth_sock })),
         Just(Request::Login(NoParams {})),
         Just(Request::Status(NoParams {})),
         any::<bool>().prop_map(|graceful| Request::Shutdown(Shutdown { graceful })),

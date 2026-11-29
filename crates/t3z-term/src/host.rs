@@ -76,6 +76,8 @@ pub struct Opened {
     pub created: bool,
     /// What the caller should `exec` now (attach or switch), if anything.
     pub exec: Option<CommandSpec>,
+    /// Things to tell the user (a config that couldn't be rewritten cleanly).
+    pub warnings: Vec<String>,
 }
 
 /// Where a thread's terminals are shown.
@@ -139,16 +141,22 @@ fn io_err(what: &str, p: &Path) -> impl FnOnce(std::io::Error) -> TermError {
     move |e| TermError(format!("{what} {p}: {e}"))
 }
 
-/// Create `dir` (and parents), mode 700.
+/// Create `dir` (and parents) mode 700, and make an existing one 700 too.
 fn private_dir(dir: &Path) -> std::io::Result<()> {
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
 }
 
-/// Write `path` atomically with `mode`.
+/// Write `path` atomically with `mode`: a fresh temp file next to it (a stale one is removed
+/// first; never through a symlink), then renamed over it.
 fn write_file(path: &Path, text: &str, mode: u32) -> std::io::Result<()> {
     let tmp = path.with_extension(format!("{}.part", path.extension().and_then(|e| e.to_str()).unwrap_or("")));
+    match std::fs::remove_file(&tmp) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     {
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(mode).open(&tmp)?;
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).custom_flags(libc_o_nofollow()).open(&tmp)?;
         f.write_all(text.as_bytes())?;
         f.sync_all()?;
     }
@@ -156,10 +164,25 @@ fn write_file(path: &Path, text: &str, mode: u32) -> std::io::Result<()> {
     std::fs::rename(&tmp, path)
 }
 
+/// `O_NOFOLLOW` (Linux; 0 elsewhere, where `create_new` still refuses an existing link).
+fn libc_o_nofollow() -> i32 {
+    if cfg!(target_os = "linux") {
+        0o400000
+    } else {
+        0
+    }
+}
+
 impl<Z: ZellijCli> ZellijSessionHost<Z> {
+    /// The prefix as names and filters use it ([`crate::name::normalize_prefix`] of
+    /// [`ZellijSessionHost::prefix`]).
+    pub fn prefix(&self) -> String {
+        crate::name::normalize_prefix(&self.prefix)
+    }
+
     /// The session for a target.
     pub fn session_for(&self, target: &TermTarget) -> String {
-        crate::name::session_name(&self.prefix, &target.env.label, &target.tag())
+        crate::name::session_name(&self.prefix(), &target.env.label, &target.tag())
     }
 
     /// `zellij/<session>.kdl`.
@@ -177,10 +200,18 @@ impl<Z: ZellijCli> ZellijSessionHost<Z> {
         self.cache_dir.join("zellij").join(format!("{session}.json"))
     }
 
-    /// Write the session's config, wrapper and meta for `target`; the session's name.
-    pub fn prepare(&self, target: &TermTarget) -> Result<String, TermError> {
+    /// Write the session's config, wrapper and meta for `target`: the session's name, and
+    /// warnings to show. A session file of another thread under the same name (a tag
+    /// collision) is an error.
+    pub fn prepare(&self, target: &TermTarget) -> Result<(String, Vec<String>), TermError> {
         let session = self.session_for(target);
         let (kdl, sh, meta) = (self.kdl_path(&session), self.script_path(&session), self.meta_path(&session));
+        if let Some(m) = self.meta(&session) {
+            if m.key != target.key {
+                return Err(TermError(format!("session {session} already belongs to {} (not {})", m.key, target.key)));
+            }
+        }
+        let mut warnings = vec![];
         for d in [kdl.parent(), sh.parent()].into_iter().flatten() {
             private_dir(d).map_err(io_err("creating", d))?;
         }
@@ -192,29 +223,49 @@ impl<Z: ZellijCli> ZellijSessionHost<Z> {
         write_file(&sh, &script, 0o700).map_err(io_err("writing", &sh))?;
         let shell = sh.to_string_lossy();
         let config = crate::kdl::session_config(user.as_deref(), &shell, &session, &target.key.to_string());
+        if crate::kdl::count_top_level(&config, "default_shell") != 1 {
+            warnings.push(format!("{}: your config's default_shell could not be replaced cleanly; check {}", session, kdl.display()));
+        }
         write_file(&kdl, &config, 0o600).map_err(io_err("writing", &kdl))?;
         let m = SessionMeta { session: session.clone(), key: target.key.clone(), machine: target.env.label.clone(), cwd: target.cwd.clone(), label: target.label.clone() };
         let text = serde_json::to_string_pretty(&m).unwrap_or_default() + "\n";
         write_file(&meta, &text, 0o600).map_err(io_err("writing", &meta))?;
-        Ok(session)
+        Ok((session, warnings))
     }
 
     /// Every session t3z has files for.
     pub fn metas(&self) -> Vec<SessionMeta> {
         let Ok(rd) = std::fs::read_dir(self.cache_dir.join("zellij")) else { return vec![] };
+        let prefix = self.prefix();
         let mut out: Vec<SessionMeta> = rd
             .flatten()
-            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-            .filter_map(|e| serde_json::from_str::<SessionMeta>(&std::fs::read_to_string(e.path()).ok()?).ok())
-            .filter(|m| m.session.starts_with(&self.prefix))
+            .filter_map(|e| {
+                let p = e.path();
+                let stem = p.file_name()?.to_str()?.strip_suffix(".json")?.to_string();
+                let m: SessionMeta = serde_json::from_str(&std::fs::read_to_string(&p).ok()?).ok()?;
+                // the file is the session's own: its name and its `session` agree
+                (m.session == stem).then_some(m)
+            })
+            .filter(|m| m.session.starts_with(&prefix))
             .collect();
         out.sort_by(|a, b| a.session.cmp(&b.session));
         out
     }
 
-    /// The meta of one session.
+    /// The meta of one session (only when the file says it is that session's).
     pub fn meta(&self, session: &str) -> Option<SessionMeta> {
-        serde_json::from_str(&std::fs::read_to_string(self.meta_path(session)).ok()?).ok()
+        let m: SessionMeta = serde_json::from_str(&std::fs::read_to_string(self.meta_path(session)).ok()?).ok()?;
+        (m.session == session).then_some(m)
+    }
+
+    /// Forget the files of t3z sessions that no longer exist (`live`: every session there
+    /// is); the sessions forgotten.
+    pub fn forget_stale(&self, live: &[SessionInfo]) -> Vec<String> {
+        let stale: Vec<String> = self.metas().into_iter().map(|m| m.session).filter(|s| !live.iter().any(|l| &l.name == s)).collect();
+        for s in &stale {
+            self.forget(s);
+        }
+        stale
     }
 
     /// The sessions t3z made for `key`.
@@ -272,16 +323,16 @@ impl<Z: ZellijCli> ZellijSessionHost<Z> {
 
 impl<Z: ZellijCli> TermHost for ZellijSessionHost<Z> {
     fn open_session(&self, target: &TermTarget, mode: OpenMode) -> Result<Opened, TermError> {
-        let session = self.prepare(target)?;
+        let (session, warnings) = self.prepare(target)?;
         match mode {
             OpenMode::Background => {
                 let created = self.ensure_background(&session)?;
-                Ok(Opened { session, created, exec: None })
+                Ok(Opened { session, created, exec: None, warnings })
             }
             OpenMode::Switch => {
                 let created = self.ensure_background(&session)?;
                 let exec = self.zellij.command(&["action".into(), "switch-session".into(), session.clone()]);
-                Ok(Opened { session, created, exec: Some(exec) })
+                Ok(Opened { session, created, exec: Some(exec), warnings })
             }
             OpenMode::Attach => {
                 let created = match self.session(&session)? {
@@ -294,7 +345,7 @@ impl<Z: ZellijCli> TermHost for ZellijSessionHost<Z> {
                 };
                 let kdl = self.kdl_path(&session).to_string_lossy().into_owned();
                 let exec = self.zellij.command(&["-c".into(), kdl, "attach".into(), "--create".into(), session.clone()]);
-                Ok(Opened { session, created, exec: Some(exec) })
+                Ok(Opened { session, created, exec: Some(exec), warnings })
             }
         }
     }
@@ -304,10 +355,19 @@ impl<Z: ZellijCli> TermHost for ZellijSessionHost<Z> {
     }
 
     fn kill_session(&self, name: &str) -> Result<(), TermError> {
-        if !name.starts_with(&self.prefix) {
+        // only sessions t3z made: its prefix, and its own session file
+        if !name.starts_with(&self.prefix()) {
             return Err(TermError(format!("{name} is not a t3z terminal session")));
         }
-        if let Some(s) = self.session(name)? {
+        let live = self.session(name)?;
+        if self.meta(name).is_none() {
+            // killed meanwhile (the daemon's lifecycle and a prune can race): nothing to do
+            return match live {
+                None => Ok(()),
+                Some(_) => Err(TermError(format!("{name} is not a t3z terminal session"))),
+            };
+        }
+        if let Some(s) = live {
             if !s.exited {
                 let _ = self.z(&["kill-session", name], true)?;
             }
@@ -318,7 +378,8 @@ impl<Z: ZellijCli> TermHost for ZellijSessionHost<Z> {
     }
 
     fn list_sessions(&self) -> Result<Vec<SessionInfo>, TermError> {
-        Ok(self.all_sessions()?.into_iter().filter(|s| s.name.starts_with(&self.prefix)).collect())
+        let prefix = self.prefix();
+        Ok(self.all_sessions()?.into_iter().filter(|s| s.name.starts_with(&prefix)).collect())
     }
 }
 
@@ -422,7 +483,7 @@ mod tests {
     }
 
     fn target() -> TermTarget {
-        TermTarget { key: ThreadKey::new("E1", "t1").unwrap(), env: Env { id: "E1".into(), label: "box".into(), local: true }, cwd: Some("/w".into()), label: "a thread".into() }
+        TermTarget { key: ThreadKey::new("E1", "t1").unwrap(), env: Env { id: "E1".into(), label: "box".into(), local: true }, cwd: Some("/w".into()), label: "a thread".into(), vars: vec![] }
     }
 
     fn calls(h: &ZellijSessionHost<Fake>) -> Vec<String> {
@@ -437,14 +498,14 @@ mod tests {
         let h = host(dir.path(), Some(user));
         let o = h.open_session(&target(), OpenMode::Background).unwrap();
         let s = format!("t3zt-box-{}", target().tag());
-        assert_eq!(o, Opened { session: s.clone(), created: true, exec: None });
+        assert_eq!(o, Opened { session: s.clone(), created: true, exec: None, warnings: vec![] });
         let kdl = std::fs::read_to_string(h.kdl_path(&s)).unwrap();
         assert!(kdl.contains("theme \"t\"\n") && !kdl.contains("\"zsh\""), "{kdl}");
         assert!(kdl.ends_with(&format!("default_shell \"{}\"\n", h.script_path(&s).display())), "{kdl}");
         let sh = h.script_path(&s);
         assert_eq!(std::fs::metadata(&sh).unwrap().permissions().mode() & 0o777, 0o700);
         assert_eq!(std::fs::metadata(sh.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
-        assert!(std::fs::read_to_string(&sh).unwrap().contains("/bin/t3z term --key E1:t1 --machine box --local --cwd /w"));
+        assert!(std::fs::read_to_string(&sh).unwrap().contains("/bin/t3z term --key=E1:t1 --machine=box --local --cwd=/w"));
         assert_eq!(h.meta(&s).unwrap().key, target().key);
         assert_eq!(calls(&h), vec!["list-sessions --no-formatting".to_string(), format!("-c {} attach --create-background {s}", h.kdl_path(&s).display())]);
         // again: the files are regenerated, nothing is created
@@ -500,6 +561,84 @@ mod tests {
         assert!(!h.kdl_path(&o.session).exists() && !h.script_path(&o.session).exists() && h.meta(&o.session).is_none());
         let c = calls(&h);
         assert!(c.contains(&format!("kill-session {}", o.session)) && c.contains(&format!("delete-session --force {}", o.session)));
+    }
+
+    #[test]
+    fn kill_needs_the_sessions_own_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = host(dir.path(), None);
+        // a session with t3z's prefix that t3z didn't make
+        h.zellij.sessions.lock().unwrap().push(SessionInfo { name: "t3zt-other".into(), exited: false });
+        assert!(h.kill_session("t3zt-other").is_err());
+        // a meta file whose name and session disagree is not that session's
+        let o = h.open_session(&target(), OpenMode::Background).unwrap();
+        std::fs::copy(h.meta_path(&o.session), h.meta_path("t3zt-other")).unwrap();
+        assert!(h.meta("t3zt-other").is_none());
+        assert!(h.kill_session("t3zt-other").is_err());
+        assert!(h.kill_session("t3zt-never-was").is_ok(), "already gone: nothing to do");
+        assert_eq!(h.metas().iter().map(|m| m.session.clone()).collect::<Vec<_>>(), vec![o.session.clone()]);
+        assert!(h.has_session("t3zt-other").unwrap(), "untouched");
+        assert!(!calls(&h).iter().any(|c| c.contains("kill-session t3zt-other") || c.contains("delete-session --force t3zt-other")));
+    }
+
+    #[test]
+    fn an_odd_prefix_names_and_filters_alike() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = host(dir.path(), None);
+        h.prefix = " my very long/odd prefix ".into();
+        let o = h.open_session(&target(), OpenMode::Background).unwrap();
+        assert!(o.session.starts_with(&h.prefix()), "{} / {}", o.session, h.prefix());
+        assert_eq!(h.list_sessions().unwrap().len(), 1);
+        assert_eq!(h.metas().len(), 1);
+        h.kill_session(&o.session).unwrap();
+        assert!(h.list_sessions().unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_tag_collision_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = host(dir.path(), None);
+        let o = h.open_session(&target(), OpenMode::Background).unwrap();
+        let mut m = h.meta(&o.session).unwrap();
+        m.key = ThreadKey::new("E1", "someone-else").unwrap();
+        std::fs::write(h.meta_path(&o.session), serde_json::to_string(&m).unwrap()).unwrap();
+        let e = h.open_session(&target(), OpenMode::Background).unwrap_err();
+        assert!(e.0.contains("already belongs to E1:someone-else"), "{e}");
+    }
+
+    #[test]
+    fn stale_files_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = host(dir.path(), None);
+        let o = h.open_session(&target(), OpenMode::Background).unwrap();
+        assert!(h.forget_stale(&h.all_sessions().unwrap()).is_empty());
+        assert_eq!(h.forget_stale(&[]), vec![o.session.clone()]);
+        assert!(h.meta(&o.session).is_none() && !h.script_path(&o.session).exists());
+    }
+
+    #[test]
+    fn writes_never_follow_a_planted_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let h = host(dir.path(), None);
+        let s = h.session_for(&target());
+        std::fs::create_dir_all(dir.path().join("shell")).unwrap();
+        std::fs::set_permissions(dir.path().join("shell"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "keep me").unwrap();
+        std::os::unix::fs::symlink(&victim, h.script_path(&s).with_extension("sh.part")).unwrap();
+        h.open_session(&target(), OpenMode::Background).unwrap();
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me");
+        assert!(std::fs::read_to_string(h.script_path(&s)).unwrap().starts_with("#!/bin/sh"));
+        assert_eq!(std::fs::metadata(dir.path().join("shell")).unwrap().permissions().mode() & 0o777, 0o700, "tightened");
+    }
+
+    #[test]
+    fn a_clean_config_gives_no_warning() {
+        let dir = tempfile::tempdir().unwrap();
+        let user = dir.path().join("config.kdl");
+        std::fs::write(&user, "theme \"t\"\n").unwrap();
+        let h = host(dir.path(), Some(user.clone()));
+        assert!(h.open_session(&target(), OpenMode::Background).unwrap().warnings.is_empty());
     }
 
     #[test]

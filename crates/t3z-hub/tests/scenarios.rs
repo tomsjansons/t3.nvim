@@ -1558,9 +1558,9 @@ fn term_open_runs_the_host_and_names_the_session() {
     h.serve();
     h.connect(1, Role::Main);
     // a listed thread: no T3 call, its worktree
-    h.req_json(1, "term.open", json!({"key": "L:t1"}));
+    h.req_json(1, "term.open", json!({"key": "L:t1", "ssh_auth_sock": "/run/agent"}));
     let (corr, op) = h.ops.pop().expect("an op");
-    assert_eq!(op, Op::TermOpen { key: key("L", "t1"), env: local(), cwd: Some("/w/t1".into()), title: "title t1".into() });
+    assert_eq!(op, Op::TermOpen { key: key("L", "t1"), env: local(), cwd: Some("/w/t1".into()), title: "title t1".into(), ssh_auth_sock: Some("/run/agent".into()) });
     assert!(!h.pending.iter().any(|c| c.tool == "t3_thread_read"));
     let eff = h.input(InputKind::OpsResult { corr, result: Ok(json!({"session": "t3@here-abc", "created": true}).to_string()), files: vec![] });
     assert_eq!(replies_to(&eff, 1), vec![Ok(json!({"session": "t3@here-abc", "created": true, "attach": "zellij attach t3@here-abc"}))]);

@@ -32,7 +32,7 @@
 //! on_other_settle = "keep"    # settled from the phone / web app / anything else (default: keep)
 //! ```
 //!
-//! The daemon reads it at start (`t3z_daemon::config::lifecycle_policy`); restart it
+//! The daemon reads it at start (`t3z_daemon::term::lifecycle_policy`); restart it
 //! (`t3z ctl shutdown`) after a change. Anything beyond those verbs is code: below.
 //!
 //! # Extending

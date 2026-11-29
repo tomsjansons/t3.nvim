@@ -232,6 +232,8 @@ pub enum Op {
         cwd: Option<String>,
         /// Its title.
         title: String,
+        /// The requesting client's `SSH_AUTH_SOCK`, for the session's shells.
+        ssh_auth_sock: Option<String>,
     },
 }
 

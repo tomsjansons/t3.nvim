@@ -44,7 +44,12 @@ impl TermConfig {
         };
         for (k, v) in term {
             match (k.as_str(), v) {
-                ("prefix", toml::Value::String(s)) => cfg.prefix = s.clone(),
+                ("prefix", toml::Value::String(s)) => {
+                    cfg.prefix = crate::name::normalize_prefix(s);
+                    if &cfg.prefix != s {
+                        problems.push(format!("t3z.toml: term.prefix {s:?} is used as {:?} (letters, digits, . _ @ -; at most {})", cfg.prefix, crate::name::MAX_PREFIX));
+                    }
+                }
                 ("prefix", _) => problems.push("t3z.toml: term.prefix should be a string".into()),
                 (_, toml::Value::String(s)) => {
                     cfg.routes.routes.insert(k.clone(), vec![s.clone()]);
@@ -62,10 +67,11 @@ impl TermConfig {
         (cfg, problems)
     }
 
-    /// The prefix, overridden by `T3Z_TERM_PREFIX` when the caller read one (tests).
+    /// The prefix, overridden by `T3Z_TERM_PREFIX` when the caller read one (tests);
+    /// normalized like the configured one.
     pub fn with_prefix_override(mut self, prefix: Option<String>) -> TermConfig {
         if let Some(p) = prefix.filter(|p| !p.is_empty()) {
-            self.prefix = p;
+            self.prefix = crate::name::normalize_prefix(&p);
         }
         self
     }
@@ -99,5 +105,9 @@ mod tests {
         assert_eq!(p.len(), 1);
         assert_eq!(TermConfig::default().with_prefix_override(Some("t3zt-".into())).prefix, "t3zt-");
         assert_eq!(TermConfig::default().with_prefix_override(Some(String::new())).prefix, "t3@");
+        assert_eq!(TermConfig::default().with_prefix_override(Some("a b/c".into())).prefix, "a-b-c");
+        let (c, p) = TermConfig::parse("[term]\nprefix = \"my sessions/\"\n");
+        assert_eq!(c.prefix, "my-sessions-");
+        assert!(p[0].contains("is used as"), "{p:?}");
     }
 }

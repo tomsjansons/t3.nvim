@@ -1253,7 +1253,7 @@
               "type": "string"
             },
             "params": {
-              "$ref": "#/$defs/KeyParams"
+              "$ref": "#/$defs/TermOpen"
             }
           },
           "required": [
@@ -1741,6 +1741,26 @@
         "followed",
         "uptime_secs",
         "envs"
+      ],
+      "type": "object"
+    },
+    "TermOpen": {
+      "description": "`term.open`.",
+      "properties": {
+        "key": {
+          "description": "The thread.",
+          "type": "string"
+        },
+        "ssh_auth_sock": {
+          "description": "The client's `SSH_AUTH_SOCK`, for the session's shells (ssh to linked machines).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key"
       ],
       "type": "object"
     },

@@ -75,7 +75,8 @@ fn resolve(api: &t3z_mcp::T3, envs: &[Env], key: &ThreadKey) -> R<TermTarget> {
         None => None,
     };
     let cwd = TermTarget::cwd_of(thread.s("worktreePath"), root.as_deref());
-    Ok(TermTarget { key: key.clone(), env, cwd, label: thread.s("title").unwrap_or("").to_string() })
+    let vars = TermTarget::passed_vars(|k| std::env::var(k).ok());
+    Ok(TermTarget { key: key.clone(), env, cwd, label: thread.s("title").unwrap_or("").to_string(), vars })
 }
 
 /// The key a command line names: `<env>:<thread>` when the part before the first `:` is a
@@ -133,7 +134,7 @@ fn term(a: TermArgs) -> R<()> {
     let target = match a.machine {
         Some(label) => {
             let env = Env { id: key.env().to_string(), label, local: a.local };
-            TermTarget { key, env, cwd: a.cwd.filter(|c| !c.is_empty()), label: String::new() }
+            TermTarget { key, env, cwd: a.cwd.filter(|c| !c.is_empty()), label: String::new(), vars: vec![] }
         }
         None => {
             let api = client(&cfg)?;
@@ -177,6 +178,9 @@ pub fn cmd_term_session(a: TermSessionArgs) -> R<()> {
         OpenMode::Attach
     };
     let opened = host.open_session(&target, mode).map_err(local)?;
+    for w in &opened.warnings {
+        eprintln!("t3z: {w}");
+    }
     match opened.exec {
         None => {
             println!("{}", opened.session);
@@ -189,12 +193,27 @@ pub fn cmd_term_session(a: TermSessionArgs) -> R<()> {
     }
 }
 
+/// One reading of a thread for prune.
+fn read_thread(api: &t3z_mcp::T3, key: &ThreadKey) -> Seen {
+    let args = json!({"environmentId": key.env(), "threadId": key.thread(), "view": "activity", "afterPosition": 0, "limit": 1, "maxCharsPerItem": 400});
+    match api.tool("t3_thread_read", args) {
+        Ok(d) => Seen::Row(obj(d.get("thread").cloned().unwrap_or_default())),
+        Err(e) if e.kind() == t3z_proto::ErrorKind::NotFound => Seen::NotFound,
+        Err(e) => Seen::Unknown(e.to_string()),
+    }
+}
+
 /// `t3z term-session --prune`: each `t3@…` session's thread, read once, judged by the
 /// lifecycle policy (`[lifecycle]` in t3z.toml) as the daemon would have.
 fn prune<Z: t3z_term::ZellijCli>(cfg: &DaemonConfig, host: &t3z_term::ZellijSessionHost<Z>, dry_run: bool) -> R<()> {
+    let all = host.all_sessions().map_err(local)?;
+    // files of sessions that are gone (exited by hand, killed elsewhere)
+    for s in host.forget_stale(&all) {
+        println!("{:<10} {s}  (session gone: its files removed)", "forget");
+    }
     let sessions = host.list_sessions().map_err(local)?;
     if sessions.is_empty() {
-        println!("no {}… sessions", host.prefix);
+        println!("no {}… sessions", host.prefix());
         return Ok(());
     }
     let policy = t3z_daemon::term::lifecycle_policy(cfg);
@@ -204,17 +223,22 @@ fn prune<Z: t3z_term::ZellijCli>(cfg: &DaemonConfig, host: &t3z_term::ZellijSess
     let mut failed = 0;
     for s in sessions {
         let Some(meta) = host.meta(&s.name) else {
-            println!("keep  {}  (no t3z session file: not judged)", s.name);
+            println!("{:<10} {}  (no t3z session file: not judged)", "keep", s.name);
             continue;
         };
         let key = meta.key;
         let seen = if envs.iter().any(|e| e.id == key.env()) {
-            let args = json!({"environmentId": key.env(), "threadId": key.thread(), "view": "activity", "afterPosition": 0, "limit": 1, "maxCharsPerItem": 400});
-            match api.tool("t3_thread_read", args) {
-                Ok(d) => Seen::Row(obj(d.get("thread").cloned().unwrap_or_default())),
-                Err(e) if e.kind() == t3z_proto::ErrorKind::NotFound => Seen::NotFound,
-                Err(e) => Seen::Unknown(e.to_string()),
+            // "not found" twice, 2 s apart, before it counts as gone (one could be a hiccup)
+            let mut seen = read_thread(&api, &key);
+            if seen == Seen::NotFound {
+                std::thread::sleep(std::time::Duration::from_secs(2));
+                seen = match read_thread(&api, &key) {
+                    Seen::NotFound => Seen::NotFound,
+                    Seen::Row(_) => Seen::Unknown("found on the second reading".into()),
+                    u => u,
+                };
             }
+            seen
         } else {
             Seen::Unknown(format!("machine {} is not linked", key.env()))
         };
@@ -226,11 +250,11 @@ fn prune<Z: t3z_term::ZellijCli>(cfg: &DaemonConfig, host: &t3z_term::ZellijSess
         };
         let kill = matches!(verb, t3z_lifecycle::Verb::Kill | t3z_lifecycle::Verb::Close);
         let what = match (kill, dry_run) {
-            (false, _) => "keep ",
+            (false, _) => "keep",
             (true, true) => "would kill",
-            (true, false) => "kill ",
+            (true, false) => "kill",
         };
-        println!("{what} {}  {key}  ({why})", s.name);
+        println!("{what:<10} {}  {key}  ({why})", s.name);
         if kill && !dry_run {
             if let Err(e) = host.kill_session(&s.name) {
                 eprintln!("t3z: {}: {e}", s.name);

@@ -38,7 +38,9 @@ end
 --- Open the thread's terminal session through client `c`.
 function M.open(c, key)
   if not key then return vim.notify("t3: no thread here", vim.log.levels.WARN) end
-  c:request("term.open", { key = key }, function(err, res)
+  local sock = vim.env.SSH_AUTH_SOCK
+  local params = { key = key, ssh_auth_sock = (sock and sock ~= "") and sock or nil }
+  c:request("term.open", params, function(err, res)
     if err then return vim.notify("t3: terminal: " .. proto.message_for(err), vim.log.levels.ERROR) end
     M.show(res)
   end, { timeout_ms = 45000 })

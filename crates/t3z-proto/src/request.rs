@@ -68,6 +68,17 @@ pub struct EnvParams {
     pub env: String,
 }
 
+/// `term.open`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TermOpen {
+    /// The thread.
+    #[schemars(with = "String")]
+    pub key: ThreadKey,
+    /// The client's `SSH_AUTH_SOCK`, for the session's shells (ssh to linked machines).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_auth_sock: Option<String>,
+}
+
 /// No params.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct NoParams {}
@@ -300,7 +311,7 @@ pub enum Request {
     /// The thread's terminal session (a Zellij session whose every pane is a shell on the
     /// thread's machine, in its worktree). Terminals always belong to a thread (plan §9.5).
     #[serde(rename = "term.open")]
-    TermOpen(KeyParams),
+    TermOpen(TermOpen),
     /// Run T3's OAuth; the URL comes back as an `info` event.
     #[serde(rename = "login")]
     Login(NoParams),
@@ -385,8 +396,8 @@ impl Request {
             | Request::Unsettle(p)
             | Request::SnoozePresets(p)
             | Request::Unsnooze(p)
-            | Request::Questions(p)
-            | Request::TermOpen(p) => Some(&p.key),
+            | Request::Questions(p) => Some(&p.key),
+            Request::TermOpen(p) => Some(&p.key),
             Request::Viewing(p) => p.key.as_ref(),
             Request::Hello(h) => h.key.as_ref(),
             _ => None,

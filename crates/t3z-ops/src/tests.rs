@@ -188,9 +188,16 @@ fn ssh_copy_args_and_stdin() {
         args,
         [
             "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ControlMaster=auto", "-o", &ctl, "-o",
-            "ControlPersist=120", "dev.tail", "mkdir -p /tmp/t3z && cat > '/tmp/t3z/x y.txt'",
+            "ControlPersist=120", "--", "dev.tail", "mkdir -p /tmp/t3z && cat > '/tmp/t3z/x y.txt'",
         ]
     );
+    // a host that would be an option is refused before ssh runs
+    let n = ssh.calls();
+    for bad in ["-oProxyCommand=touch /tmp/pwned", "", "a b"] {
+        assert!(matches!(ssh.remote().copy_to(bad, &f, "/tmp/t3z/q"), Err(T3Error::Local(_))), "{bad:?}");
+        assert!(ssh.remote().fetch(bad, "/x", &d.path().join("o"), 10).is_err());
+    }
+    assert_eq!(ssh.calls(), n, "ssh never ran");
     assert_eq!(stdin.as_deref(), Some(b"hello".as_slice()));
     // failure: stderr comes back as the error
     ssh.set("exit", b"255");

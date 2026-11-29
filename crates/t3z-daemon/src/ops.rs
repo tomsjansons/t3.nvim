@@ -97,9 +97,15 @@ impl OpsCtx {
                 (r.map(|()| local).map_err(|e| error_info(&e)), vec![])
             }
             Op::Login => (self.login(corr).map_err(|e| error_info(&e)), vec![]),
-            Op::TermOpen { key, env, cwd, title } => {
-                let target = t3z_term::TermTarget { key, env, cwd, label: title };
-                let r = self.terminals.open(&target).map(|o| serde_json::json!({"session": o.session, "created": o.created}).to_string());
+            Op::TermOpen { key, env, cwd, title, ssh_auth_sock } => {
+                let vars = t3z_term::TermTarget::passed_vars(|k| if k == "SSH_AUTH_SOCK" { ssh_auth_sock.clone() } else { None });
+                let target = t3z_term::TermTarget { key, env, cwd, label: title, vars };
+                let r = self.terminals.open(&target).map(|o| {
+                    for w in &o.warnings {
+                        crate::log!("term.open {}: {w}", target.key);
+                    }
+                    serde_json::json!({"session": o.session, "created": o.created}).to_string()
+                });
                 if let Ok(s) = &r {
                     crate::log!("term.open {}: {s}", target.key);
                 }

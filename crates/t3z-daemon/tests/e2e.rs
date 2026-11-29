@@ -578,7 +578,7 @@ fn term_open_creates_the_session_and_our_settle_kills_it() {
     assert_eq!(res.st("attach"), format!("zellij attach {session}"));
     assert!(res.b("created"));
     let sh = read(&fx.cache().join("shell").join(format!("{session}.sh")));
-    assert!(sh.contains("/bin/t3z term --key L:t1") && sh.contains("--local --cwd /w/t1"), "{sh}");
+    assert!(sh.contains("/bin/t3z term --key=L:t1") && sh.contains("--local --cwd=/w/t1"), "{sh}");
     let kdl = read(&fx.cache().join("zellij").join(format!("{session}.kdl")));
     assert!(kdl.contains("default_shell"), "{kdl}");
     assert!(zj.calls().iter().any(|c| c.ends_with(&format!("attach --create-background {session}"))), "{:?}", zj.calls());

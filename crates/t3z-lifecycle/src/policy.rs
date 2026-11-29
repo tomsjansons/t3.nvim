@@ -80,7 +80,7 @@ pub trait LifecyclePolicy {
 /// as `"kill"` for a terminal session.)
 ///
 /// To change more than these three verbs, edit [`DefaultPolicy::on`] or wrap/replace the
-/// policy (see the crate docs); the daemon builds it in `t3z_daemon::config::lifecycle_policy`.
+/// policy (see the crate docs); the daemon builds it in `t3z_daemon::term::lifecycle_policy`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DefaultPolicy {

@@ -137,6 +137,7 @@ impl SshBackend {
                 format!("ControlPath={}", ctl.display()),
                 "-o".into(),
                 "ControlPersist=120".into(),
+                "--".into(),
                 host.to_string(),
                 remote_shell_cmd(cwd),
             ],
@@ -158,6 +159,7 @@ impl TerminalBackend for SshBackend {
 
     fn open(&self, target: &TermTarget) -> Result<Open, TermError> {
         let host = t3z_ops::ssh_host(&target.env, &self.hosts_file);
+        t3z_ops::check_host(&host).map_err(|e| TermError(e.to_string()))?;
         let _ = std::fs::create_dir_all(&self.control_dir);
         Ok(Open::Exec(self.argv(&host, target.cwd.as_deref())))
     }
@@ -256,6 +258,7 @@ mod tests {
             env: Env { id: "E1".into(), label: "devinator".into(), local },
             cwd: cwd.map(String::from),
             label: String::new(),
+            vars: vec![],
         }
     }
 
@@ -274,11 +277,15 @@ mod tests {
             c.args,
             [
                 "-tt", "-o", "ConnectTimeout=8", "-o", "ControlMaster=auto", "-o", "ControlPath=/c/ssh-%C", "-o", "ControlPersist=120",
-                "toms@devinator.ts.net", "cd '/w/it'\"'\"'s' 2>/dev/null || cd; exec \"$SHELL\" -l",
+                "--", "toms@devinator.ts.net", "cd '/w/it'\"'\"'s' 2>/dev/null || cd; exec \"$SHELL\" -l",
             ]
         );
         let Open::Exec(c) = ssh(&dir.path().join("none.json")).open(&target(false, None)).unwrap() else { panic!() };
-        assert_eq!(c.args[c.args.len() - 2..], ["devinator", "exec \"$SHELL\" -l"], "no hosts.json: the label");
+        assert_eq!(c.args[c.args.len() - 3..], ["--", "devinator", "exec \"$SHELL\" -l"], "no hosts.json: the label");
+        // a host that would be an ssh option is refused
+        std::fs::write(&hosts, r#"{"devinator": "-oProxyCommand=sh -c x"}"#).unwrap();
+        let e = ssh(&hosts).open(&target(false, None)).unwrap_err();
+        assert!(e.0.contains("not a usable ssh host"), "{e}");
     }
 
     /// The remote command, run by a local `sh -c` as the remote shell would: it lands in the

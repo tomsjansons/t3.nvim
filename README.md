@@ -174,6 +174,10 @@ that session's own inbox.
   # prefix = "t3@"             # session name prefix
   ```
   `t3rpc` (T3's own terminals, what the phone uses) is reserved for later and is skipped.
+- **SSH agent:** the session's shells get the `SSH_AUTH_SOCK` of whoever opened it (the
+  Neovim that pressed `t`, or the shell that ran `t3z term-session`), written into the wrapper
+  each time, so `ssh` to a linked machine can use your agent. Nothing else of that
+  environment is passed on; the rest comes from the daemon's (or the creating shell's).
 - **When sessions go** is the lifecycle policy (`crates/t3z-lifecycle`): a thread you settle
   from t3z kills its session; one T3 settles on a PR merge, or that is settled elsewhere, keeps
   it; an archived or deleted thread's session is killed. Tune it in `t3z.toml` (restart the

@@ -264,6 +264,7 @@ T.test("keys map to requests: s settles or unsettles, a lists all, S stops, A as
   -- t: the thread's terminal session (term.open); outside Zellij it says what to run
   fake:on("term.open", function(p) return { session = "t3@here-" .. p.key:sub(3), created = true, attach = "zellij attach t3@here-a" } end)
   goto_key("L:a")
+  vim.env.SSH_AUTH_SOCK = nil
   press("t")
   T.wait(function() return last(fake, "term.open") end, "term.open")
   T.eq(last(fake, "term.open"), { key = "L:a" })
@@ -621,6 +622,7 @@ T.test("t inside Zellij switches this client to the thread's session; :T3Term fi
   local fake = start_app({ row("a", "idle"), row("b", "idle") })
   fake:on("term.open", function(p) return { session = "t3@here-" .. p.key:sub(3), created = false, attach = "x" } end)
   local ran = {}
+  vim.env.SSH_AUTH_SOCK = nil
   local real_system, real_in = term.system, term.in_zellij
   term.system = function(cmd, cb) table.insert(ran, cmd); cb({ code = 0 }) end
   term.in_zellij = function() return true end
@@ -633,9 +635,11 @@ T.test("t inside Zellij switches this client to the thread's session; :T3Term fi
     vim.cmd("T3Term a")
     T.wait(function() return #ran == 2 end, ":T3Term a")
     T.eq(last(fake, "term.open"), { key = "L:a" })
+    vim.env.SSH_AUTH_SOCK = "/run/agent.sock"
     vim.cmd("T3Term L:b")
     T.wait(function() return #ran == 3 end, ":T3Term L:b")
-    T.eq(last(fake, "term.open"), { key = "L:b" })
+    T.eq(last(fake, "term.open"), { key = "L:b", ssh_auth_sock = "/run/agent.sock" }, "the agent goes along")
+    vim.env.SSH_AUTH_SOCK = nil
     -- in the list without an argument: the row under the cursor
     vim.api.nvim_set_current_win(app.list_win)
     goto_key("L:a")
