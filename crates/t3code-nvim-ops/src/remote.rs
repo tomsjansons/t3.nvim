@@ -20,6 +20,34 @@ pub trait RemoteFiles: Send + Sync {
     /// Fetch `remote` from `host` into `local` (written atomically), if it is a file of at
     /// most `max_bytes`.
     fn fetch(&self, host: &str, remote: &str, local: &Path, max_bytes: u64) -> R<()>;
+
+    /// Run `sh -c script _ args…` on `host` and return its stdout. The error's text is its
+    /// stderr (or "timed out").
+    fn run(&self, host: &str, script: &str, args: &[&str], timeout: Duration) -> R<Vec<u8>> {
+        let _ = (host, script, args, timeout);
+        Err(T3Error::Transport("running commands there isn't supported".into()))
+    }
+}
+
+/// `sh -c script t3 args…` as one shell command line.
+pub fn sh_command(script: &str, args: &[&str]) -> String {
+    let mut c = format!("sh -c {} t3", shell_quote(script));
+    for a in args {
+        c.push(' ');
+        c.push_str(&if a.is_empty() { "''".to_string() } else { shell_quote(a) });
+    }
+    c
+}
+
+/// Run `cmd` to completion within `timeout`: its stdout, or its stderr as a transport error.
+pub fn output_of(mut cmd: Command, timeout: Duration, what: &str) -> R<Vec<u8>> {
+    let child = spawn(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))?;
+    let Some(out) = wait_with_timeout(child, timeout) else { return Err(T3Error::Transport(format!("{what}: timed out"))) };
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(T3Error::Transport(if why.is_empty() { format!("{what} failed ({})", out.status) } else { format!("{what}: {why}") }));
+    }
+    Ok(out.stdout)
 }
 
 /// [`RemoteFiles`] over `ssh`, with a shared connection (ControlMaster) so repeated copies and
@@ -86,6 +114,11 @@ pub fn check_host(host: &str) -> R<()> {
 }
 
 impl RemoteFiles for SshRemoteFiles {
+    fn run(&self, host: &str, script: &str, args: &[&str], timeout: Duration) -> R<Vec<u8>> {
+        check_host(host)?;
+        output_of(self.command(host, &sh_command(script, args)), timeout, host)
+    }
+
     fn copy_to(&self, host: &str, local: &Path, remote: &str) -> R<()> {
         check_host(host)?;
         let fh = std::fs::File::open(local).map_err(|e| T3Error::Local(e.to_string()))?;

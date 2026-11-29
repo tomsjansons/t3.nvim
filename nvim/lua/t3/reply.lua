@@ -2,7 +2,10 @@
 --
 -- Attachments live in the reply as markdown image lines: ![name](path). Visible, deletable,
 -- movable like any text; on :w they're taken out of the message and sent as files
--- (`send{files = {{path, name}}}`). A message that is just `/word` is a slash command.
+-- (`send{files = {{path, name}}}`). A message that is just one of t3code-nvim's own commands
+-- (`/answer`, `/stop`, … t3.complete.LOCAL) runs it; any other `/name` (a skill or the
+-- provider's slash command) is sent to the agent like any message. Completion (`/`, `@path`,
+-- `$skill`) is t3.complete.
 local proto = require("t3.proto")
 local IMG_LINE = require("t3.chat").IMG_LINE
 
@@ -131,6 +134,7 @@ function R.on_write(chat, command)
   if text == "" and #files == 0 then return end
   if chat.closed then return vim.notify("t3: this chat was closed; :T3 to open it again", vim.log.levels.WARN) end
   local slash = #files == 0 and text:match("^/(%w+)%s*$")
+  if slash and not require("t3.complete").is_local[slash] then slash = nil end
   if slash then
     command(slash, chat)
   elseif not chat.key then
@@ -187,6 +191,7 @@ end
 function R.create(chat, command, in_window)
   if in_window ~= false then vim.cmd("botright 8split") end
   R.make_buffer(chat, "t3-reply://" .. (chat.key or chat.thread), function() R.on_write(chat, command) end)
+  require("t3.complete").attach(chat.ibuf, chat)
   if in_window ~= false then
     vim.api.nvim_win_set_buf(0, chat.ibuf)
     R.setup_win(vim.api.nvim_get_current_win())

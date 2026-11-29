@@ -20,13 +20,13 @@ use t3code_nvim_proto::{ErrorKind, ProtoError};
 
 impl<Tz: TimeZone> Hub<Tz> {
     /// The thread's current row, from its environment's last listing.
-    fn listed_row(&self, key: &ThreadKey) -> Option<&Obj> {
+    pub(crate) fn listed_row(&self, key: &ThreadKey) -> Option<&Obj> {
         let e = self.envs.iter().find(|e| e.env.id == key.env())?;
         e.rows.iter().find(|r| r.st("threadId") == key.thread())
     }
 
     /// A project's root on an environment (from the projects cache).
-    fn project_root(&self, env: &str, project: Option<&str>) -> Option<String> {
+    pub(crate) fn project_root(&self, env: &str, project: Option<&str>) -> Option<String> {
         let project = project?;
         let e = self.envs.iter().find(|e| e.env.id == env)?;
         e.projects.iter().find(|p| p.s("id") == Some(project)).and_then(|p| p.s("workspaceRoot")).map(String::from)
@@ -56,10 +56,16 @@ impl<Tz: TimeZone> Hub<Tz> {
 
     fn term_open_row(&mut self, reply: Reply, key: ThreadKey, ssh_auth_sock: Option<String>, row: &Obj) {
         let env = self.env_of(key.env());
-        let root = row.s("project_root").map(String::from).or_else(|| self.project_root(key.env(), row.s("projectId")));
-        let cwd = [row.s("worktreePath"), root.as_deref()].into_iter().flatten().map(str::trim).find(|s| !s.is_empty()).map(String::from);
+        let cwd = self.thread_cwd(&key, row);
         let title = row.s("title").unwrap_or("").to_string();
         self.op(Op::TermOpen { key: key.clone(), env, cwd, title, ssh_auth_sock: ssh_auth_sock.filter(|s| !s.is_empty()) }, Call::Term { reply, key });
+    }
+
+    /// Where the thread works: its worktree, else its project's root (§9.5).
+    pub(crate) fn thread_cwd(&self, key: &ThreadKey, row: &Obj) -> Option<String> {
+        let root = row.s("project_root").map(String::from).or_else(|| self.project_root(key.env(), row.s("projectId")));
+        let cwd = [row.s("worktreePath"), root.as_deref()].into_iter().flatten().map(str::trim).find(|s| !s.is_empty()).map(String::from);
+        cwd
     }
 
     pub(crate) fn term_opened(&mut self, reply: Reply, key: ThreadKey, result: Result<String, ErrorInfo>) {

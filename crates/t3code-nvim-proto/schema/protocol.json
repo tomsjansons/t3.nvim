@@ -56,6 +56,99 @@
       ],
       "type": "object"
     },
+    "Complete": {
+      "description": "`complete`.",
+      "properties": {
+        "key": {
+          "description": "The thread.",
+          "type": "string"
+        },
+        "what": {
+          "$ref": "#/$defs/CompleteWhat",
+          "description": "What to list."
+        }
+      },
+      "required": [
+        "key",
+        "what"
+      ],
+      "type": "object"
+    },
+    "CompleteWhat": {
+      "description": "What `complete` lists.",
+      "oneOf": [
+        {
+          "const": "files",
+          "description": "Files in the thread's worktree (else its project root), relative to it.",
+          "type": "string"
+        },
+        {
+          "const": "commands",
+          "description": "The skills and slash commands the thread's provider offers there.",
+          "type": "string"
+        }
+      ]
+    },
+    "CompletionItem": {
+      "description": "One thing `complete` offers.",
+      "properties": {
+        "info": {
+          "description": "A one-line description (skills and commands).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "description": "`file`, `dir`, `skill` or `command`.",
+          "type": "string"
+        },
+        "source": {
+          "description": "Where it comes from (`project`, `user`, a plugin's name).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "word": {
+          "description": "What goes into the message: a path relative to `cwd` (directories end in `/`), or the\ncommand as typed (`/name`; a Codex skill is `$name`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "word",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "Completions": {
+      "description": "`complete`'s result.",
+      "properties": {
+        "cwd": {
+          "description": "The directory the files are relative to (the thread's worktree, else its project root).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "items": {
+          "description": "The items.",
+          "items": {
+            "$ref": "#/$defs/CompletionItem"
+          },
+          "type": "array"
+        },
+        "truncated": {
+          "default": false,
+          "description": "The listing was cut short.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items"
+      ],
+      "type": "object"
+    },
     "Conn": {
       "description": "`conn`.",
       "properties": {
@@ -1280,6 +1373,23 @@
           "type": "object"
         },
         {
+          "description": "What the reply can complete for the thread: files in its worktree, or its provider's\nskills and slash commands (read on the thread's machine).",
+          "properties": {
+            "method": {
+              "const": "complete",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/Complete"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Run T3's OAuth; the URL comes back as an `info` event.",
           "properties": {
             "method": {
@@ -1410,6 +1520,9 @@
     "Results": {
       "description": "Schema-only: results by method (the others answer `Ack`, `{}`).",
       "properties": {
+        "complete": {
+          "$ref": "#/$defs/Completions"
+        },
         "hello": {
           "$ref": "#/$defs/Welcome"
         },
@@ -1443,6 +1556,7 @@
         "thread.more",
         "status",
         "term.open",
+        "complete",
         "other"
       ],
       "type": "object"

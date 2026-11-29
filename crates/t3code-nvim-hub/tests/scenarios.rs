@@ -1712,3 +1712,36 @@ fn retitle_asks_t3_to_regenerate_the_title_and_refetches() {
     assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
     assert!(h.pending.iter().any(|c| c.tool == "t3_thread_list"), "the list is fetched again");
 }
+
+#[test]
+fn complete_lists_on_the_threads_machine_in_its_worktree() {
+    let mut h = H::new();
+    let mut r = row("t1", "completed", "r1", t0());
+    r.insert("worktreePath".into(), "/w/t1".into());
+    r.insert("providerInstanceId".into(), "claudeAgent".into());
+    h.t3.threads.insert("L".into(), vec![r]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    h.req_json(1, "complete", json!({"key": "L:t1", "what": "files"}));
+    let (corr, op) = h.ops.pop().expect("an op");
+    assert_eq!(
+        op,
+        Op::Complete {
+            env: local(),
+            cwd: Some("/w/t1".into()),
+            provider: Some("claudeAgent".into()),
+            what: t3code_nvim_proto::request::CompleteWhat::Files
+        }
+    );
+    let out = json!({"cwd": "/w/t1", "items": [{"word": "src/", "kind": "dir"}], "truncated": false});
+    let eff = h.input(InputKind::OpsResult { corr, result: Ok(out.to_string()), files: vec![] });
+    assert_eq!(replies_to(&eff, 1), vec![Ok(out)]);
+    // a failed listing is the client's error
+    h.req_json(1, "complete", json!({"key": "L:t1", "what": "commands"}));
+    let (corr, _) = h.ops.pop().unwrap();
+    let eff = h.input(InputKind::OpsResult { corr, result: Err(ErrorInfo::new(ErrorKind::Transport, "ssh: no route")), files: vec![] });
+    assert!(matches!(&replies_to(&eff, 1)[..], [Err(e)] if e.message.contains("no route")));
+    let eff = h.req_json(1, "complete", json!({"key": "X:t1", "what": "files"}));
+    assert!(matches!(&replies_to(&eff, 1)[..], [Err(e)] if e.message.contains("no machine")));
+}

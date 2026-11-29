@@ -87,7 +87,17 @@ States: ◆ needs you · ! limited · ✗ failed · ✓ done · ● working · �
   the thread live. The winbar shows state, title, machine and what the agent is doing, and
   `GONE` once T3 no longer has the thread (deleted): the chat then stops reading it.
 - **Reply** (bottom): an ordinary buffer; **`:w` sends it**. Drafts survive switching threads.
-  `/answer`, `/settle`, `/stop`, `/open`, `/v`, `/more` typed alone and `:w` work too.
+  `/answer`, `/settle`, `/stop`, `/open`, `/v`, `/more` typed alone and `:w` work too; any other
+  `/name` (a skill, a provider command: `/simplify`, `/code-review high`) is sent to the agent.
+- **Completion** in the reply, read on the thread's own machine (SSH for linked ones) by the
+  daemon's `complete`: `/` at the start of the message offers those commands plus the thread's
+  provider's skills and slash commands (Claude: `.claude/skills` and `.claude/commands` in the
+  worktree and repo root, `~/.claude`, enabled plugins as `plugin:name`, a few built-ins;
+  Codex: `.codex/skills`, `.agents/skills` as `$name`, `~/.codex/prompts` as `/prompts:name`);
+  `@` offers files and folders of the thread's worktree (else its project root), relative to it
+  (`git ls-files`, else `rg --files`, else `find`; 20 000 at most). The menu opens as you type
+  and narrows fuzzily; `<Tab>`/`<S-Tab>` move, `<C-y>` takes one; `<C-x><C-o>` works too.
+  Listings are cached (files 20 s, commands 60 s). `vim.g.t3_complete = false`: no automatic menu.
 - Questions are asked as soon as the focused thread needs you (unless you're typing), in a
   float holding one markdown buffer for the whole request: a `## N.` section per question
   (wrapped in full), its options as `- [ ]` lines with their descriptions, and an `Other:` line
