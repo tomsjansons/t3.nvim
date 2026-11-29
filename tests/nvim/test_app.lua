@@ -261,8 +261,14 @@ T.test("keys map to requests: s settles or unsettles, a lists all, S stops, A as
   T.eq(last(fake, "list.sub"), { all = false })
   press("R")
   T.wait(function() return #fake:got("list.sub") == 4 end, "R refetches")
+  -- t: the thread's terminal session (term.open); outside Zellij it says what to run
+  fake:on("term.open", function(p) return { session = "t3@here-" .. p.key:sub(3), created = true, attach = "zellij attach t3@here-a" } end)
+  goto_key("L:a")
+  vim.env.SSH_AUTH_SOCK = nil
   press("t")
-  T.ok(T.notified(notes, "chunk 08"), "t is a placeholder")
+  T.wait(function() return last(fake, "term.open") end, "term.open")
+  T.eq(last(fake, "term.open"), { key = "L:a" })
+  T.wait(function() return T.notified(notes, "zellij attach t3@here%-a") end, "the command to run")
   -- the help float
   press("g?")
   T.ok(list.help_win and vim.api.nvim_win_is_valid(list.help_win), "help")
@@ -608,6 +614,58 @@ T.test("closed windows come back when a thread is opened", function()
   T.eq(vim.api.nvim_win_get_buf(app.chat_win), chat.tbuf)
   T.eq(vim.api.nvim_win_get_buf(app.reply_win), chat.ibuf)
   T.eq(vim.api.nvim_win_get_height(app.reply_win), 8)
+end)
+
+
+T.test("t inside Zellij switches this client to the thread's session; :T3Term finds the thread", function()
+  local term = require("t3.term")
+  local fake = start_app({ row("a", "idle"), row("b", "idle") })
+  fake:on("term.open", function(p) return { session = "t3@here-" .. p.key:sub(3), created = false, attach = "x" } end)
+  local ran = {}
+  vim.env.SSH_AUTH_SOCK = nil
+  local real_system, real_in = term.system, term.in_zellij
+  term.system = function(cmd, cb) table.insert(ran, cmd); cb({ code = 0 }) end
+  term.in_zellij = function() return true end
+  local ok, err = pcall(function()
+    goto_key("L:b")
+    press("t")
+    T.wait(function() return #ran == 1 end, "switch-session")
+    T.eq(ran[1], { "zellij", "action", "switch-session", "t3@here-b" })
+    -- :T3Term <thread id> on this machine, and <env>:<thread>
+    vim.cmd("T3Term a")
+    T.wait(function() return #ran == 2 end, ":T3Term a")
+    T.eq(last(fake, "term.open"), { key = "L:a" })
+    vim.env.SSH_AUTH_SOCK = "/run/agent.sock"
+    vim.cmd("T3Term L:b")
+    T.wait(function() return #ran == 3 end, ":T3Term L:b")
+    T.eq(last(fake, "term.open"), { key = "L:b", ssh_auth_sock = "/run/agent.sock" }, "the agent goes along")
+    vim.env.SSH_AUTH_SOCK = nil
+    -- in the list without an argument: the row under the cursor
+    vim.api.nvim_set_current_win(app.list_win)
+    goto_key("L:a")
+    vim.cmd("T3Term")
+    T.wait(function() return #ran == 4 end, ":T3Term in the list")
+    T.eq(ran[4], { "zellij", "action", "switch-session", "t3@here-a" })
+    -- a failed switch says so
+    term.system = function(cmd, cb) table.insert(ran, cmd); cb({ code = 1, stderr = "no such session" }) end
+    press("t")
+    T.wait(function() return T.notified(notes, "no such session") end, "the failure")
+    -- the daemon's errors are shown
+    fake:on("term.open", function() return nil, { code = -32000, message = "zellij could not create it", data = { kind = "transport" } } end)
+    press("t")
+    T.wait(function() return T.notified(notes, "zellij could not create it") end, "the error")
+  end)
+  term.system, term.in_zellij = real_system, real_in
+  if not ok then error(err, 0) end
+end)
+
+T.test("term.key_of: keys, thread ids on the chat's or this machine", function()
+  local term = require("t3.term")
+  local envs = { { id = "L", ["local"] = true }, { id = "R" } }
+  T.eq(term.key_of("R:th:1", envs, nil), "R:th:1")
+  T.eq(term.key_of("th:1", envs, nil), "L:th:1")
+  T.eq(term.key_of("th", envs, "R"), "R:th")
+  T.eq(term.key_of("th", {}, nil), "th")
 end)
 
 T.run()

@@ -9,6 +9,7 @@ mod api;
 mod daemon_cmd;
 mod list;
 mod panes;
+mod term;
 mod up;
 mod util;
 mod zellij;
@@ -33,6 +34,11 @@ enum Cmd {
         #[arg(long)]
         all: bool,
     },
+    /// open (or switch to) a thread's terminal session: a Zellij session `t3@<machine>-<tag>`
+    /// whose every pane and tab is a shell on the thread's machine, in its worktree
+    TermSession(term::TermSessionArgs),
+    /// a thread's shell on its machine (what a terminal session's panes run)
+    Term(term::TermArgs),
     /// sign t3z in to T3 (approve it in the browser; pick Full access)
     Login {
         /// just print the URL
@@ -58,6 +64,8 @@ fn run(cli: Cli) -> R<()> {
         None => up::cmd_up(up::UpArgs::default()),
         Some(Cmd::Up(a)) => up::cmd_up(a),
         Some(Cmd::List { all }) => list::cmd_list(all),
+        Some(Cmd::TermSession(a)) => term::cmd_term_session(a),
+        Some(Cmd::Term(a)) => term::cmd_term(a),
         Some(Cmd::Serve(a)) => daemon_cmd::serve(a),
         Some(Cmd::Ctl(a)) => daemon_cmd::ctl(a),
         Some(Cmd::NotifyPane(a)) => panes::notify_pane(a),

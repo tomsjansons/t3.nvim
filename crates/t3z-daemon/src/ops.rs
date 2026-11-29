@@ -22,6 +22,8 @@ pub(crate) struct OpsCtx {
     /// Re-read the environments now (after a sign-in).
     pub envs_nudge: Sender<()>,
     pub remote: Arc<dyn RemoteFiles>,
+    /// `TermOpen`.
+    pub terminals: Arc<dyn crate::term::Terminals>,
     /// Image fetches go to a small pool ([`FETCHERS`] threads): a chat full of remote images
     /// must not start a thread (and an SSH transfer) per image.
     /// (`None` in the fetchers' own copies, so the pool ends with the daemon's.)
@@ -32,11 +34,11 @@ pub(crate) struct OpsCtx {
 pub const FETCHERS: usize = 4;
 
 impl OpsCtx {
-    pub fn new(cfg: Arc<DaemonConfig>, factory: Arc<Factory>, results: Sender<Msg>, envs_nudge: Sender<()>) -> OpsCtx {
+    pub fn new(cfg: Arc<DaemonConfig>, factory: Arc<Factory>, results: Sender<Msg>, envs_nudge: Sender<()>, terminals: Arc<dyn crate::term::Terminals>) -> OpsCtx {
         let remote: Arc<dyn RemoteFiles> = Arc::new(SshRemoteFiles::new(cfg.cache_dir.clone()));
         let (fetches, rx) = std::sync::mpsc::channel::<(Corr, Op)>();
         let rx = Arc::new(std::sync::Mutex::new(rx));
-        let ctx = OpsCtx { cfg, factory, results, envs_nudge, remote, fetches: None };
+        let ctx = OpsCtx { cfg, factory, results, envs_nudge, remote, terminals, fetches: None };
         for i in 0..FETCHERS {
             let (rx, ctx) = (rx.clone(), ctx.clone());
             let spawned = std::thread::Builder::new().name(format!("t3z-fetch-{i}")).spawn(move || loop {
@@ -95,6 +97,20 @@ impl OpsCtx {
                 (r.map(|()| local).map_err(|e| error_info(&e)), vec![])
             }
             Op::Login => (self.login(corr).map_err(|e| error_info(&e)), vec![]),
+            Op::TermOpen { key, env, cwd, title, ssh_auth_sock } => {
+                let vars = t3z_term::TermTarget::passed_vars(|k| if k == "SSH_AUTH_SOCK" { ssh_auth_sock.clone() } else { None });
+                let target = t3z_term::TermTarget { key, env, cwd, label: title, vars };
+                let r = self.terminals.open(&target).map(|o| {
+                    for w in &o.warnings {
+                        crate::log!("term.open {}: {w}", target.key);
+                    }
+                    serde_json::json!({"session": o.session, "created": o.created}).to_string()
+                });
+                if let Ok(s) = &r {
+                    crate::log!("term.open {}: {s}", target.key);
+                }
+                (r.map_err(|e| ErrorInfo::new(ErrorKind::Transport, e.0)), vec![])
+            }
         }
     }
 

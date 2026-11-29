@@ -11,6 +11,7 @@ and web clients (T3 Connect) keep working unchanged. `t3z` is one more client:
 | logic | one daemon, `t3z serve`, started on demand: polling, state, sends, SSH, signals |
 | UI | Neovim (`nvim/lua/t3`): a thread list, a chat and a reply buffer per thread |
 | inbox | a notifier pane per thread in a "T3 inbox" tab, which Zellij's attention tracker lists |
+| terminals | a Zellij session per thread, `t3@<machine>-<tag>`, whose every pane is a shell on the thread's machine in its worktree (SSH for linked machines) |
 
 ## Build
 
@@ -32,6 +33,8 @@ t3z up --app          # in the Zellij desktop terminal (tray, desktop notificati
 t3z up --write-layout # just write ~/.config/zellij/layouts/t3.kdl ($T3Z_LAYOUT)
 t3z list [--all]      # status of every thread on every machine (no daemon needed)
 t3z login             # sign t3z in to T3
+t3z term-session <thread>   # the thread's terminal session (see Terminals)
+t3z term-session --prune    # kill terminal sessions of threads that are done (--dry-run)
 ```
 
 Run from inside Zellij, `t3z up` goes to the T3 tab if the session you're in has one, else
@@ -65,6 +68,7 @@ listed at the bottom with the reason.
 | `o` | open in the browser |
 | `A` | answer its questions |
 | `S` | stop the running turn |
+| `t` | its terminal session: switch to `t3@<machine>-<tag>` (see Terminals) |
 | `R` | refetch |
 | `g?` | help |
 
@@ -86,6 +90,7 @@ States: ◆ needs you · ! limited · ✗ failed · ✓ done · ● working · �
 | `:T3Answer` `:T3Settle` `:T3Stop` `:T3Open` `:T3Verbose` `:T3More` | act on the chat you're in |
 | `:T3Attach <file>` / `:T3Paste` | attach a file / the clipboard image to the reply |
 | `:T3Login` | sign t3z in (opens the approval page) |
+| `:T3Term [thread]` | the terminal session of the chat you're in, the list's thread, or `[thread]` (`<env>:<id>`, or an id on the chat's machine) |
 
 **Images and files**: in the reply, **Ctrl+V** pastes a clipboard image (`wl-paste`, or `xclip`
 on X11; with no image it does what it normally does). Each attachment is a line `![name](/path)`
@@ -136,6 +141,57 @@ client that writes the thread's signals to its own terminal, where Zellij reads 
   connected, addressed by name (`zellij --session <name> …`), whatever the daemon's own
   environment says.
 
+## Terminals
+
+`t` on a thread in the list (or `:T3Term`, or `t3z term-session <thread>` in a shell) takes you
+to that thread's own Zellij session, `t3@<machine>-<tag>` (one per thread, created the first
+time). Every pane in it, the first one, each new pane and each new tab, is a fresh login shell
+on the thread's machine, starting in the thread's worktree (else its project's root, else
+home): a local shell for this machine, `ssh -tt <host>` for a linked one (`hosts.json` as for
+attachments, sharing t3z's SSH connection). Commands you run there raise their attention in
+that session's own inbox.
+
+- **How:** the session's Zellij config is yours (`$ZELLIJ_CONFIG_FILE`,
+  `$ZELLIJ_CONFIG_DIR/config.kdl` or `~/.config/zellij/config.kdl`) with `default_shell`
+  replaced by a wrapper, `~/.cache/t3z/shell/<session>.sh`, which runs `t3z term --key <thread>
+  …`. Both, and `~/.cache/t3z/zellij/<session>.{kdl,json}`, are rewritten every time the
+  session is opened, so config changes and moved worktrees are picked up.
+- **From Neovim in Zellij** the daemon creates the session in the background and Neovim
+  switches its client there (`zellij action switch-session`). Outside Zellij it tells you what
+  to run (`zellij attach t3@…`). `t3z term-session` attaches from a shell, or switches when run
+  inside Zellij.
+- **Back to T3:** the session manager (`Ctrl o` `w` in Zellij's default keys, or your binding),
+  which lists `t3` and every `t3@…`; or detach (`Ctrl o` `d`) and run `t3z` / `zellij attach t3`.
+  From a shell in Zellij: `zellij action switch-session t3`.
+- **Which transport, per machine** (`~/.config/t3z/t3z.toml`), tried in order, the first that
+  works opens:
+  ```toml
+  [term]
+  devinator = ["ssh"]          # a machine by T3 label or environment id
+  my-laptop = ["local"]        # e.g. a machine whose files you mount here
+  default = ["ssh"]            # every other linked machine (this is the default)
+  local = ["local"]            # this machine (default)
+  # prefix = "t3@"             # session name prefix
+  ```
+  `t3rpc` (T3's own terminals, what the phone uses) is reserved for later and is skipped.
+- **SSH agent:** the session's shells get the `SSH_AUTH_SOCK` of whoever opened it (the
+  Neovim that pressed `t`, or the shell that ran `t3z term-session`), written into the wrapper
+  each time, so `ssh` to a linked machine can use your agent. Nothing else of that
+  environment is passed on; the rest comes from the daemon's (or the creating shell's).
+- **When sessions go** is the lifecycle policy (`crates/t3z-lifecycle`): a thread you settle
+  from t3z kills its session; one T3 settles on a PR merge, or that is settled elsewhere, keeps
+  it; an archived or deleted thread's session is killed. Tune it in `t3z.toml` (restart the
+  daemon after: `t3z ctl shutdown`):
+  ```toml
+  [lifecycle]
+  on_manual_settle = "kill"    # settled from t3z (s in the list, :T3Settle); or "keep"
+  on_auto_settle = "keep"      # settled by T3 when a linked PR merged
+  on_other_settle = "keep"     # settled from the phone, the web app, an idle rule …
+  ```
+  Anything beyond these verbs is code: `DefaultPolicy::on` in `crates/t3z-lifecycle/src/policy.rs`
+  (the crate docs show how to wrap or replace it). `t3z term-session --prune [--dry-run]`
+  applies the same policy to sessions left over from while no daemon was running.
+
 ## The daemon
 
 Every Neovim and every inbox pane talks to one `t3z serve` on `$XDG_RUNTIME_DIR/t3z/sock`
@@ -163,13 +219,17 @@ rebuild is told to restart (the message names both versions). After an upgrade, 
 
 Crates under `crates/`: pure ones (`t3z-model`, `t3z-render`, `t3z-follow`, `t3z-signals`,
 `t3z-lifecycle`, `t3z-proto`, `t3z-hub`, the daemon's sans-IO core) and IO ones (`t3z-mcp`,
-`t3z-ops`, `t3z-inbox` (the inbox seam), `t3z-inbox-zellij`, `t3z-daemon`, `t3z` the binary).
+`t3z-ops`, `t3z-inbox` (the inbox seam), `t3z-inbox-zellij`, `t3z-term` (terminal targets,
+routes, the ssh/local backends and the Zellij session host), `t3z-daemon`, `t3z` the binary).
 See `docs/rebuild-plan.md`.
 
 Tests: `cargo test --workspace`; `tests/nvim/run.sh` (headless Neovim against a fake daemon,
 plus end-to-end runs with the real daemon and a fake T3); `T3Z_ZELLIJ_TESTS=1
 tools/zellij-inbox-test` (a throwaway Zellij session with real notifier panes, checking the
-inbox's attention fields, jumps, the bounce and that nothing outlives the session).
+inbox's attention fields, jumps, the bounce and that nothing outlives the session);
+`T3Z_ZELLIJ_TESTS=1 tools/zellij-term-session-test` (throwaway `t3zt-*` terminal sessions:
+first pane, new pane and new tab run the wrapper in the worktree, the switch from inside Zellij,
+`term.open`, prune, and the kill on settle).
 
 ## Limits
 
@@ -183,3 +243,7 @@ inbox's attention fields, jumps, the bounce and that nothing outlives the sessio
 - Opening the "T3 inbox" tab by hand while the pane it last focused is an entry that asks
   counts as a jump to it (and bounces you back).
 - Polling: `/mcp` has no push.
+- Terminals on linked machines go over SSH only (T3's own terminal RPC isn't reachable through
+  the link yet), so they need an SSH login there (`hosts.json` for the host name).
+- `--prune` can tell a settle t3z made only for a day (the action journal's span); older ones
+  count as settled elsewhere, which the default policy keeps.

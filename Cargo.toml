@@ -21,6 +21,7 @@ t3z-hub = { path = "crates/t3z-hub" }
 t3z-daemon = { path = "crates/t3z-daemon" }
 t3z-inbox = { path = "crates/t3z-inbox" }
 t3z-inbox-zellij = { path = "crates/t3z-inbox-zellij" }
+t3z-term = { path = "crates/t3z-term" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }

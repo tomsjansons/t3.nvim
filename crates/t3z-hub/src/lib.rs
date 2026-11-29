@@ -25,6 +25,7 @@
 //!   the single OSC recipient (the key's notifier pane), the inbox context;
 //! - `life`: `t3z_lifecycle::diff` on list refreshes, the action journal, the policy;
 //! - `requests`: every client request;
+//! - `term`: `term.open` (the thread's terminal session) and which threads have one;
 //! - `timers`: ticks, idle shutdown, persistence.
 //!
 //! The hub depends only on pure crates. It emits `InboxSignal` effects and never sees the
@@ -47,6 +48,7 @@ mod list;
 pub mod park;
 mod requests;
 mod signals;
+mod term;
 mod timers;
 
 pub use calls::{op_timeout, GRACE};
@@ -144,7 +146,7 @@ impl<Tz: TimeZone> HubConfig<Tz> {
             remote_cache_dir: String::new(),
             osc: None,
             classifier: Box::new(DefaultClassifier::default()),
-            policy: Box::new(DefaultPolicy),
+            policy: Box::new(DefaultPolicy::default()),
         }
     }
 }
@@ -237,6 +239,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             InputKind::ImageMap { map } => self.set_image_map(map),
             InputKind::Settings { settings } => self.presets = t3z_model::snooze::presets_from_settings(&settings),
             InputKind::EnvsFailed { error } => self.envs_failed(error),
+            InputKind::TermSessions { keys } => self.term_sessions(keys),
             InputKind::Stop { graceful } => self.shutdown(graceful),
         }
         self.schedule();

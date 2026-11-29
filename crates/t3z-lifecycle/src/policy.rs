@@ -63,26 +63,62 @@ pub trait LifecyclePolicy {
     fn on(&self, ev: &LifecycleEvent, thread: &ThreadView) -> Vec<Action>;
 }
 
-/// The v1 policy (rev 3, I3):
-/// - settled by us: kill the terminal session, retire the notifier pane;
-/// - settled otherwise (auto-merge, elsewhere, unknown): keep the session, retire the notifier;
+/// The v1 policy (rev 3, I3), with its terminal-session verbs tunable from `t3z.toml`:
+///
+/// ```toml
+/// [lifecycle]
+/// on_manual_settle = "kill"   # settled from t3z (`s` in the list, :T3Settle)
+/// on_auto_settle = "keep"     # settled by T3 when a linked PR merged
+/// on_other_settle = "keep"    # settled anywhere else (the phone, the web app, an idle rule)
+/// ```
+///
+/// - settled: the terminal session gets the verb for the settle's cause (defaults above), the
+///   notifier pane is retired;
 /// - archived or gone: kill both.
 ///
-/// Everything else leaves the resources alone.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct DefaultPolicy;
+/// Everything else leaves the resources alone. (`"close"` is accepted too and means the same
+/// as `"kill"` for a terminal session.)
+///
+/// To change more than these three verbs, edit [`DefaultPolicy::on`] or wrap/replace the
+/// policy (see the crate docs); the daemon builds it in `t3z_daemon::term::lifecycle_policy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct DefaultPolicy {
+    /// A settle t3z sent ([`SettleCause::ByUs`]): what happens to the terminal session.
+    pub on_manual_settle: Verb,
+    /// A settle on a linked PR's merge ([`SettleCause::AutoMerge`]).
+    pub on_auto_settle: Verb,
+    /// Any other settle ([`SettleCause::Other`], and causes added later).
+    pub on_other_settle: Verb,
+}
+
+impl Default for DefaultPolicy {
+    fn default() -> Self {
+        DefaultPolicy { on_manual_settle: Verb::Kill, on_auto_settle: Verb::Keep, on_other_settle: Verb::Keep }
+    }
+}
+
+impl DefaultPolicy {
+    /// The terminal session's verb for a settle of this cause.
+    pub fn settle_verb(&self, cause: SettleCause) -> Verb {
+        match cause {
+            SettleCause::ByUs => self.on_manual_settle,
+            SettleCause::AutoMerge => self.on_auto_settle,
+            _ => self.on_other_settle,
+        }
+    }
+}
 
 impl LifecyclePolicy for DefaultPolicy {
     fn on(&self, ev: &LifecycleEvent, thread: &ThreadView) -> Vec<Action> {
         use Resource::*;
         use Verb::*;
-        let want: &[(Resource, Verb)] = match ev {
-            LifecycleEvent::Settled { cause: SettleCause::ByUs, .. } => &[(TermSession, Kill), (NotifierPane, Close)],
-            LifecycleEvent::Settled { .. } => &[(TermSession, Keep), (NotifierPane, Close)],
-            LifecycleEvent::Archived | LifecycleEvent::Gone => &[(TermSession, Kill), (NotifierPane, Kill)],
-            _ => &[],
+        let want: Vec<(Resource, Verb)> = match ev {
+            LifecycleEvent::Settled { cause, .. } => vec![(TermSession, self.settle_verb(*cause)), (NotifierPane, Close)],
+            LifecycleEvent::Archived | LifecycleEvent::Gone => vec![(TermSession, Kill), (NotifierPane, Kill)],
+            _ => vec![],
         };
-        want.iter().filter(|(r, _)| thread.has(*r)).map(|&(resource, verb)| Action { resource, verb }).collect()
+        want.into_iter().filter(|(r, _)| thread.has(*r)).map(|(resource, verb)| Action { resource, verb }).collect()
     }
 }
 

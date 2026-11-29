@@ -7,8 +7,9 @@
 //! - frames to clients through a writer thread per connection ([`conn`]);
 //! - persistence of the signal baseline and journal ([`store`]);
 //! - the inbox effects through a `t3z_inbox::Inbox` ([`inbox`]: the Zellij one unless
-//!   `t3z.toml` says otherwise), and lifecycle ones through [`LifecycleSink`] ([`NullInbox`]
-//!   until chunk 08).
+//!   `t3z.toml` says otherwise), and lifecycle ones through [`LifecycleSink`] ([`term`]'s
+//!   `TermSink`, which kills a thread's terminal session when the policy says so);
+//! - terminal sessions (`term.open`) through [`term::Terminals`] (t3z-term's Zellij host).
 //!
 //! The Unix socket ([`socket`]) lives in `$XDG_RUNTIME_DIR/t3z/`, with a `flock`ed lock for a
 //! single instance. [`process`] detaches `t3z serve` and handles SIGTERM. [`client`] connects to
@@ -30,6 +31,7 @@ pub mod runtime;
 pub mod socket;
 pub mod store;
 pub mod t3;
+pub mod term;
 
 pub use client::{connect_or_spawn, ClientError, Conn, ConnectOpts, SpawnCmd};
 pub use config::{build_version, DaemonConfig};

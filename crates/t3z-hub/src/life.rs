@@ -11,7 +11,8 @@
 //!   nothing.
 //! - Settles t3z sent are in the [`ActionJournal`], so they classify as `ByUs`.
 //! - The hub carries out actions on resources it owns (the notifier pane becomes
-//!   `InboxRetire`); the rest go out as [`crate::Effect::Lifecycle`].
+//!   `InboxRetire`); the rest go out as [`crate::Effect::Lifecycle`] (the terminal session,
+//!   for threads the daemon says have one: [`crate::InputKind::TermSessions`]).
 use crate::calls::Call;
 use crate::io::{Effect, ErrorInfo, Lane, Persist};
 use crate::Hub;
@@ -32,6 +33,8 @@ pub(crate) struct Life {
     pub confirming: HashSet<ThreadKey>,
     /// How many confirms in a row said "not found" (two make it gone).
     pub not_found: HashMap<ThreadKey, u32>,
+    /// The threads that have a terminal session (the daemon's list, plus sessions opened since).
+    pub term_keys: HashSet<ThreadKey>,
 }
 
 /// Consecutive "not found" answers before a missing thread counts as gone (one could be a
@@ -140,9 +143,10 @@ impl<Tz: TimeZone> Hub<Tz> {
         if evs.is_empty() {
             return;
         }
-        // TODO(08): the terminal host reports which threads have a session; until then every
-        // thread may have one and the daemon ignores actions on sessions that don't exist
-        let mut resources = vec![Resource::TermSession];
+        let mut resources = vec![];
+        if self.life.term_keys.contains(key) {
+            resources.push(Resource::TermSession);
+        }
         if self.signals.tracked.contains(key) {
             resources.push(Resource::NotifierPane);
         }
@@ -161,6 +165,10 @@ impl<Tz: TimeZone> Hub<Tz> {
                 (Resource::NotifierPane, Verb::Keep) => {}
                 // a follower ends when the last client showing it closes it (plus the linger)
                 (Resource::Follower, _) => {}
+                (Resource::TermSession, Verb::Close | Verb::Kill) => {
+                    self.life.term_keys.remove(key);
+                    theirs.push(a);
+                }
                 _ => theirs.push(a),
             }
         }

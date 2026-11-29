@@ -40,14 +40,15 @@ impl SshRemoteFiles {
         SshRemoteFiles { program: "ssh".into(), control_dir: control_dir.into(), timeout: Duration::from_secs(120) }
     }
 
-    /// The `ssh` command that runs `remote_cmd` on `host`.
+    /// The `ssh` command that runs `remote_cmd` on `host` (after `--`, so a host can never be
+    /// read as an option; [`check_host`] refuses ones that look like options anyway).
     pub fn command(&self, host: &str, remote_cmd: &str) -> Command {
         let ctl = self.control_dir.join("ssh-%C");
         let _ = std::fs::create_dir_all(&self.control_dir);
         let mut c = Command::new(&self.program);
         c.args(["-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ControlMaster=auto", "-o"])
             .arg(format!("ControlPath={}", ctl.display()))
-            .args(["-o", "ControlPersist=120", host, remote_cmd]);
+            .args(["-o", "ControlPersist=120", "--", host, remote_cmd]);
         c
     }
 }
@@ -75,8 +76,18 @@ fn spawn(c: &mut Command) -> R<std::process::Child> {
     }
 }
 
+/// A host name ssh can take: not empty, no leading `-` (it would be an option), no
+/// whitespace or control characters.
+pub fn check_host(host: &str) -> R<()> {
+    if host.is_empty() || host.starts_with('-') || host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(T3Error::Local(format!("not a usable ssh host: {host:?} (see hosts.json)")));
+    }
+    Ok(())
+}
+
 impl RemoteFiles for SshRemoteFiles {
     fn copy_to(&self, host: &str, local: &Path, remote: &str) -> R<()> {
+        check_host(host)?;
         let fh = std::fs::File::open(local).map_err(|e| T3Error::Local(e.to_string()))?;
         let child = spawn(
             self.command(host, &format!("mkdir -p /tmp/t3z && cat > {}", shell_quote(remote)))
@@ -93,6 +104,7 @@ impl RemoteFiles for SshRemoteFiles {
     }
 
     fn fetch(&self, host: &str, remote: &str, local: &Path, max_bytes: u64) -> R<()> {
+        check_host(host)?;
         let q = shell_quote(remote);
         let cmd = format!("test -f {q} && test $(stat -c %s {q}) -le {max_bytes} && cat {q}");
         let child = spawn(self.command(host, &cmd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))?;

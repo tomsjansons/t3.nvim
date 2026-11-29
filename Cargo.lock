@@ -1072,10 +1072,12 @@ dependencies = [
  "regex",
  "serde_json",
  "t3z-daemon",
+ "t3z-lifecycle",
  "t3z-mcp",
  "t3z-model",
  "t3z-proto",
  "t3z-signals",
+ "t3z-term",
  "tempfile",
 ]
 
@@ -1097,6 +1099,7 @@ dependencies = [
  "t3z-ops",
  "t3z-proto",
  "t3z-signals",
+ "t3z-term",
  "tempfile",
  "toml",
 ]
@@ -1235,6 +1238,21 @@ dependencies = [
  "serde",
  "serde_json",
  "t3z-model",
+]
+
+[[package]]
+name = "t3z-term"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "proptest",
+ "serde",
+ "serde_json",
+ "t3z-lifecycle",
+ "t3z-model",
+ "t3z-ops",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]

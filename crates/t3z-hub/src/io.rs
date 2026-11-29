@@ -125,6 +125,13 @@ pub enum InputKind {
         /// Why.
         error: ErrorInfo,
     },
+    /// The threads that have a terminal session (t3z-term's session files), sent at startup
+    /// and whenever that changes. Lifecycle decisions about terminal sessions are only made
+    /// for these threads.
+    TermSessions {
+        /// The threads.
+        keys: Vec<ThreadKey>,
+    },
     /// The daemon was told to stop from outside the protocol (SIGTERM): persist and answer
     /// with [`Effect::Shutdown`], as a `shutdown` request would.
     Stop {
@@ -213,6 +220,21 @@ pub enum Op {
     /// Run T3's OAuth sign-in. The URL comes back as an [`InputKind::OpsNote`], the outcome
     /// as the result.
     Login,
+    /// Make sure the thread's terminal session (`t3@<machine>-<tag>`, `t3z-term`'s
+    /// `ZellijSessionHost`) is running: regenerate its config and wrapper, create it in the
+    /// background if needed. Answers with `{"session": …, "created": bool}` as JSON text.
+    TermOpen {
+        /// The thread.
+        key: ThreadKey,
+        /// Its machine.
+        env: Env,
+        /// Where its shells start (worktree, else project root).
+        cwd: Option<String>,
+        /// Its title.
+        title: String,
+        /// The requesting client's `SSH_AUTH_SOCK`, for the session's shells.
+        ssh_auth_sock: Option<String>,
+    },
 }
 
 /// What the daemon should persist (to `~/.cache/t3z/`).
@@ -299,8 +321,9 @@ pub enum Effect {
         /// The thread.
         key: ThreadKey,
     },
-    /// Lifecycle decisions for resources the hub doesn't own (today: the terminal session).
-    /// The hub carries out its own (the notifier pane becomes [`Effect::InboxRetire`]).
+    /// Lifecycle decisions for resources the hub doesn't own (today: the terminal session,
+    /// which the daemon's lifecycle sink kills on `Kill` or `Close`). The hub carries out its
+    /// own (the notifier pane becomes [`Effect::InboxRetire`]).
     Lifecycle {
         /// The thread.
         key: ThreadKey,

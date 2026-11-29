@@ -1246,14 +1246,14 @@
           "type": "object"
         },
         {
-          "description": "A terminal for the thread's environment.",
+          "description": "The thread's terminal session (a Zellij session whose every pane is a shell on the\nthread's machine, in its worktree). Terminals always belong to a thread (plan §9.5).",
           "properties": {
             "method": {
               "const": "term.open",
               "type": "string"
             },
             "params": {
-              "$ref": "#/$defs/KeyParams"
+              "$ref": "#/$defs/TermOpen"
             }
           },
           "required": [
@@ -1411,6 +1411,9 @@
         "status": {
           "$ref": "#/$defs/Status"
         },
+        "term.open": {
+          "$ref": "#/$defs/TermOpened"
+        },
         "thread.more": {
           "$ref": "#/$defs/More"
         }
@@ -1422,6 +1425,7 @@
         "launch",
         "thread.more",
         "status",
+        "term.open",
         "other"
       ],
       "type": "object"
@@ -1737,6 +1741,49 @@
         "followed",
         "uptime_secs",
         "envs"
+      ],
+      "type": "object"
+    },
+    "TermOpen": {
+      "description": "`term.open`.",
+      "properties": {
+        "key": {
+          "description": "The thread.",
+          "type": "string"
+        },
+        "ssh_auth_sock": {
+          "description": "The client's `SSH_AUTH_SOCK`, for the session's shells (ssh to linked machines).",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "TermOpened": {
+      "description": "`term.open`'s result: the thread's terminal session (`t3@<machine>-<tag>`), running (the\ndaemon created it in the background if it wasn't). A client in Zellij switches to it with\n`zellij action switch-session <session>`; elsewhere, `attach` is the command to run.",
+      "properties": {
+        "attach": {
+          "description": "The shell command that attaches to it from outside Zellij (`zellij attach <session>`).",
+          "type": "string"
+        },
+        "created": {
+          "default": false,
+          "description": "It was just created.",
+          "type": "boolean"
+        },
+        "session": {
+          "description": "The Zellij session.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "attach"
       ],
       "type": "object"
     },

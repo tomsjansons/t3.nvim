@@ -5,7 +5,7 @@
 use crate::error::{ErrorKind, RpcError};
 use crate::event::Event;
 use crate::request::Request;
-use crate::response::{Ack, Launched, More, Projects, SnoozeChoices, Status, Welcome};
+use crate::response::{Ack, Launched, More, Projects, SnoozeChoices, Status, TermOpened, Welcome};
 use crate::PROTOCOL_VERSION;
 use schemars::JsonSchema;
 use serde_json::Value;
@@ -66,6 +66,8 @@ struct Results {
     #[serde(rename = "thread.more")]
     thread_more: More,
     status: Status,
+    #[serde(rename = "term.open")]
+    term_open: TermOpened,
     other: Ack,
 }
 

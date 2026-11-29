@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 pub const ACTIVE: &[&str] = &["preparing", "queued", "starting", "running"];
 
 /// A machine t3z reads threads from: this one or a linked one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Env {
     /// T3's environment id.
     pub id: String,

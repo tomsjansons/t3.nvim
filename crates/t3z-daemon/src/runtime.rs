@@ -19,6 +19,7 @@
 //! replies still go out; finally writers get a moment to flush and every connection is closed.
 use crate::conn::{self, LiveWriters, Writer};
 use crate::inbox::LifecycleSink;
+use crate::term::{NoTerminals, TermSink, Terminals};
 use crate::ops::OpsCtx;
 use t3z_hub::op_timeout;
 use crate::pool::{timed_out, Job, Pools};
@@ -69,28 +70,38 @@ pub(crate) enum Msg {
     SocketLost,
     /// From the inbox.
     Inbox(InboxEvent),
+    /// The threads with a terminal session changed.
+    TermSessions(Vec<t3z_model::ThreadKey>),
 }
 
-/// Where the inbox and lifecycle effects go.
+/// Where the inbox, lifecycle and terminal effects go.
 pub struct Sinks {
     /// `InboxTrack` / `InboxUpdate` / `InboxContext` / `InboxSignal` / `InboxSeen` /
     /// `InboxRetire`; its events go back to the hub.
     pub inbox: Box<dyn Inbox>,
     /// `Lifecycle`.
     pub lifecycle: Box<dyn LifecycleSink>,
+    /// `Op::TermOpen`, and which threads have a session.
+    pub terminals: Arc<dyn Terminals>,
 }
 
 impl Default for Sinks {
-    /// Logging only (tests).
+    /// Logging only, no terminals (tests).
     fn default() -> Self {
-        Sinks { inbox: crate::inbox::logged_null(), lifecycle: Box::new(crate::NullInbox) }
+        Sinks { inbox: crate::inbox::logged_null(), lifecycle: Box::new(crate::NullInbox), terminals: Arc::new(NoTerminals) }
     }
 }
 
 impl Sinks {
     /// What `cfg` (its `t3z.toml`) asks for.
     pub fn configured(cfg: &DaemonConfig) -> Sinks {
-        Sinks { inbox: crate::inbox::build(cfg), lifecycle: Box::new(crate::NullInbox) }
+        let terminals: Arc<dyn Terminals> = Arc::new(crate::term::host(cfg));
+        Sinks { inbox: crate::inbox::build(cfg), lifecycle: Box::new(TermSink(terminals.clone())), terminals }
+    }
+
+    /// This inbox and lifecycle sink, no terminals (tests).
+    pub fn with(inbox: Box<dyn Inbox>, lifecycle: Box<dyn LifecycleSink>) -> Sinks {
+        Sinks { inbox, lifecycle, terminals: Arc::new(NoTerminals) }
     }
 }
 
@@ -223,6 +234,8 @@ fn hub_config(cfg: &DaemonConfig) -> HubConfig<chrono::Local> {
     h.remote_cache_dir = cfg.remote_cache().to_string_lossy().into_owned();
     // each thread's notifier pane gets the escapes to write to its terminal
     h.osc = Some(Box::new(t3z_inbox_zellij::osc::encode));
+    // `[lifecycle]` in t3z.toml tunes the default policy
+    h.policy = Box::new(crate::term::lifecycle_policy(cfg));
     h
 }
 
@@ -237,7 +250,7 @@ impl Daemon {
         let mut d = Daemon {
             hub: Hub::new(hub_config(&cfg), Utc::now()),
             pools: Pools::new(factory.clone(), tx.clone(), cfg.poll_workers, cfg.interactive_workers),
-            ops: OpsCtx::new(cfg.clone(), factory.clone(), tx.clone(), nudge_tx.clone()),
+            ops: OpsCtx::new(cfg.clone(), factory.clone(), tx.clone(), nudge_tx.clone(), sinks.terminals.clone()),
             rx,
             writers: HashMap::new(),
             live: Default::default(),
@@ -266,7 +279,8 @@ impl Daemon {
         let (t1, t2, t3) = (tx.clone(), tx.clone(), tx);
         let (c1, every) = (cfg.clone(), cfg.envs_every);
         spawn("t3z-envs", move || background::env_loader(factory, t1, nudge_rx, every));
-        spawn("t3z-files", move || background::file_watcher(c1, t2, stop_rx, ino));
+        let terms = d.sinks.terminals.clone();
+        spawn("t3z-files", move || background::file_watcher(c1, t2, stop_rx, ino, terms));
         let (stop, live, sndbuf) = (d.stop_accept.clone(), d.live.clone(), cfg.sndbuf);
         d.acceptor = std::thread::Builder::new()
             .name("t3z-accept".into())
@@ -378,6 +392,7 @@ impl Daemon {
                 }
             }
             Msg::Inbox(ev) => self.feed(InputKind::Inbox(ev)),
+            Msg::TermSessions(keys) => self.feed(InputKind::TermSessions { keys }),
             Msg::Crash => unreachable!("handled by run"),
         }
     }
@@ -421,6 +436,7 @@ impl Daemon {
                     Op::LaunchWithFiles { .. } => ("launch", true),
                     Op::FetchImage { .. } => ("image fetch", false),
                     Op::Login => ("sign-in", false),
+                    Op::TermOpen { .. } => ("terminal session", false),
                 };
                 let what = what.to_string();
                 let deadline = Instant::now() + op_timeout(&op) + SLACK;
