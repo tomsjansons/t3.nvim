@@ -1,29 +1,25 @@
-[package]
-name = "t3z"
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+exclude = ["fuzz"]
+
+[workspace.package]
 version = "0.2.0"
 edition = "2021"
-description = "T3 Code threads in Zellij, wired into the Zellij inbox"
 license = "MIT"
 
-[[bin]]
-name = "t3z"
-path = "src/main.rs"
-
-[dependencies]
-base64 = "0.22"
-chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
-clap = { version = "4", features = ["derive"] }
-libc = "0.2"
-mime_guess = "2"
+[workspace.dependencies]
+t3z-model = { path = "crates/t3z-model" }
+t3z-render = { path = "crates/t3z-render" }
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 regex = "1"
-rustyline = { version = "14", default-features = false }
+serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha1_smol = "1"
-sha2 = "0.10"
 textwrap = { version = "0.16", default-features = false }
-unicode-width = "0.2"
-ureq = { version = "2.12", default-features = false, features = ["json"] }
-url = "2"
+proptest = "1"
+insta = "1"
+chrono-tz = "0.10"
 
 [profile.release]
 opt-level = 3

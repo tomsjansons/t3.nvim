@@ -6,7 +6,6 @@
 //! Zellij's attention tracker understands (OSC 777 notify = Needs You, OSC 133 D;1 = Failed).
 mod api;
 mod board;
-mod render;
 mod tui;
 mod util;
 mod watch;
