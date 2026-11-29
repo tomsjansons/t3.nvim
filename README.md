@@ -69,7 +69,7 @@ listed at the bottom with the reason.
 | `s` | settle / unsettle |
 | `z` | snooze: T3's own presets (your `snoozePresets`), Unsnooze, or Custom hours |
 | `a` | show all (settled, snoozed, subagents) |
-| `n` | new thread: machine, project, then a reply buffer; `:w` starts it (until then it's under DRAFTS) |
+| `n` | new thread: machine (or one of the last 3 machine + project pairs started), project, then a reply buffer; `:w` starts it (until then it's under DRAFTS) |
 | `d` | discard the draft under the cursor |
 | `o` | open in the browser |
 | `A` | answer its questions |

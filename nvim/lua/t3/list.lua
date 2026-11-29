@@ -503,9 +503,11 @@ L.actions.stop = with_row(function(_, key) client():request("stop", { key = key 
 --- The thread's terminal session (t3.term): every pane a shell on its machine, in its worktree.
 L.actions.term = with_row(function(_, key) require("t3.term").open(client(), key) end)
 
---- New thread: pick the machine (skipped when only one can be reached; unreachable ones are
---- listed with why, and can't be picked), then the project, then write the first message in
---- a `t3-new://` buffer.
+--- New thread: pick the machine (unreachable ones are listed with why, and can't be picked),
+--- then the project, then write the first message in a `t3-new://` buffer. The first list also
+--- offers the last machine + project pairs threads were started on (t3.recent) whose machine
+--- can be reached; picking one goes straight to the draft. With one reachable machine and no
+--- such pair, the first list is skipped.
 L.actions.new = function()
   local reachable, items = {}, {}
   for _, e in ipairs(L.envs) do
@@ -534,15 +536,29 @@ L.actions.new = function()
       end)
     end)
   end
-  if #reachable == 1 then return pick_project(reachable[1]) end
+  local by_id, recents = {}, {}
+  for _, e in ipairs(reachable) do by_id[e.id] = e end
+  for _, r in ipairs(require("t3.recent").load()) do
+    local env = by_id[r.env]
+    if env then
+      table.insert(recents, { env = env, project = { id = r.project, title = r.title, workspaceRoot = r.root } })
+    end
+  end
+  if #reachable == 1 and #recents == 0 then return pick_project(reachable[1]) end
+  local first = vim.list_extend(vim.list_slice(recents, 1), items)
   local function pick_machine()
-    vim.ui.select(items, {
-      prompt = "Machine",
+    vim.ui.select(first, {
+      prompt = #recents > 0 and "New thread" or "Machine",
       format_item = function(it)
+        if it.project then
+          return "↺ " .. (it.project.title or it.project.id) .. " · " .. it.env.label
+            .. (it.project.workspaceRoot and ("  " .. it.project.workspaceRoot) or "")
+        end
         return it.env.label .. (it.env["local"] and " (this machine)" or "") .. (it.bad and ("  — " .. it.bad) or "")
       end,
     }, function(it)
       if not it then return end
+      if it.project then return L.ctx.draft(it.env, it.project) end
       if it.bad then
         vim.notify("t3: " .. it.env.label .. " can't be used now: " .. it.bad, vim.log.levels.WARN)
         return vim.schedule(pick_machine)
