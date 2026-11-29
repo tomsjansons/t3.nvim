@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 90cec5d371ac0b8ca091d2a38e052322480d245f5950278652f5075dbc523e13 # shrinks to prev = Snapshot { state: Running, run_id: None, title: None }, next = [Snapshot { state: Done, run_id: None, title: None }]
+cc c7321b83542c480300bdc78fc7772a66a866299b6538ceb53d90ff791de10df6 # shrinks to seq = [(Snapshot { state: NeedsYou, run_id: None, title: None }, false, false), (Snapshot { state: Failed, run_id: Some("r1"), title: None }, false, false), (Snapshot { state: Failed, run_id: None, title: None }, false, false), (Snapshot { state: Failed, run_id: Some("r1"), title: None }, false, false)], restore = false
+cc 5323928d422238fe9ccdeda1519f65addb7a923693e323a82e73a7d759541c02 # shrinks to seq = [(Snapshot { state: Running, run_id: None, title: None }, false, false), (Snapshot { state: Failed, run_id: Some("r2"), title: None }, false, false), (Snapshot { state: NeedsYou, run_id: None, title: None }, false, false), (Snapshot { state: NeedsYou, run_id: None, title: None }, false, false), (Snapshot { state: NeedsYou, run_id: None, title: None }, false, false), (Snapshot { state: Failed, run_id: Some("r2"), title: None }, false, false)], restore = true

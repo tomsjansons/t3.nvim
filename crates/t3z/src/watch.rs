@@ -4,9 +4,13 @@ use crate::api::*;
 use t3z_render::*;
 use crate::util::*;
 use crate::zellij::*;
+use chrono::Utc;
 use regex::Regex;
+use t3z_follow::{Config as FollowConfig, Follower, Meta, Next, Phase, ReadError, ReadRequest, ThreadEvent};
+use t3z_model::ThreadKey;
+use t3z_signals::{Attention, Ctx as SignalCtx, DoneMode, Snapshot, Tracker};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -14,31 +18,13 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-pub const LOCAL_POLL: f64 = 1.0;
-pub const REMOTE_POLL: f64 = 3.0; // seconds between watcher polls
 const MAX_FETCH: u64 = 20 * 1024 * 1024;
 
-#[derive(Default)]
+/// The followed thread: the pure follower (transcript cursor, items, states) and the inbox
+/// signal tracker.
 struct WState {
-    printed: HashMap<String, &'static str>,
-    cursor: i64, // afterPosition for the next read
-    last_state: Option<String>,
-    last_run: Option<String>,
-    running: Vec<(String, String)>, // item id -> what it's doing, in insertion order
-    thread: Obj,
-    tail_items: Vec<Value>,
-}
-
-impl WState {
-    fn set_running(&mut self, id: &str, what: String) {
-        match self.running.iter_mut().find(|(k, _)| k == id) {
-            Some(e) => e.1 = what,
-            None => self.running.push((id.to_string(), what)),
-        }
-    }
-    fn last_running(&self) -> Option<&str> {
-        self.running.last().map(|(_, v)| v.as_str())
-    }
+    f: Follower,
+    signals: Tracker,
 }
 
 type Printer = Box<dyn rustyline::ExternalPrinter + Send>;
@@ -48,19 +34,19 @@ pub struct Watcher {
     env: String,
     envinfo: Env,
     tid: String,
+    key: ThreadKey,
     bridge: bool,
-    history: i64,
     exit_when_settled: bool,
     pane_id: Option<String>,
     st: Mutex<WState>,
+    /// Held for a whole poll, so the poll loop and `/redraw` don't interleave reads.
+    polling: Mutex<()>,
     out: Mutex<()>,
     verbose: AtomicBool,
-    fast_until: Mutex<f64>,
     stop: AtomicBool,
     ready: AtomicBool,
     printer: Mutex<Option<Printer>>,
     fetching: Mutex<HashSet<PathBuf>>,
-    last_status: Mutex<Option<(String, String)>>,
 }
 
 impl Watcher {
@@ -73,24 +59,25 @@ impl Watcher {
             .find(|e| e.id == env)
             .cloned()
             .unwrap_or_else(|| Env { id: env.clone(), label: take(&env, 8), local: false });
+        let key = ThreadKey::new(env.clone(), thread_id).map_err(|e| T3Error::Other(format!("{env}:{thread_id}: {e}")))?;
+        let f = Follower::new(FollowConfig { env: envinfo.clone(), history });
         let w = Arc::new(Watcher {
             api,
             env,
             envinfo,
             tid: thread_id.to_string(),
+            key,
             bridge,
-            history,
             exit_when_settled,
             pane_id: std::env::var("ZELLIJ_PANE_ID").ok().filter(|s| !s.is_empty()),
-            st: Mutex::new(WState { cursor: -1, ..Default::default() }),
+            st: Mutex::new(WState { f, signals: Tracker::new() }),
+            polling: Mutex::new(()),
             out: Mutex::new(()),
             verbose: AtomicBool::new(verbose),
-            fast_until: Mutex::new(0.0),
             stop: AtomicBool::new(false),
             ready: AtomicBool::new(false),
             printer: Mutex::new(None),
             fetching: Mutex::new(HashSet::new()),
-            last_status: Mutex::new(None),
         });
         if bridge {
             let w2 = Arc::downgrade(&w);
@@ -143,36 +130,35 @@ impl Watcher {
 
     fn prompt(&self) -> String {
         let st = self.st.lock().unwrap();
-        let state = st.last_state.clone().unwrap_or_else(|| "idle".into());
-        let s = style(&state);
+        let state = st.f.state().map(|s| s.as_str()).unwrap_or("idle");
+        let s = style(state);
         let mut extra = String::new();
         if state == "running" {
-            if let Some(r) = st.last_running() {
+            if let Some(r) = st.f.running_label() {
                 extra = format!(" {}", one_line(r, (width() / 2).saturating_sub(12).max(10)));
             }
         }
         format!("{}{}{}", c(s.col, &format!("{} {}", s.glyph, s.label)), c(DIM, &extra), c(BOLD, " › "))
     }
 
-    fn header(&self, t: &Obj) {
+    fn header(&self, m: &Meta) {
+        let title = m.title.as_deref().unwrap_or("untitled");
         if self.bridge {
-            let g = |k: &str| t.get(k).cloned().unwrap_or(Value::Null);
             self.event(
                 "meta",
-                json!({"title": t.s("title").unwrap_or("untitled"), "machine": self.envinfo.label,
-                       "local": self.envinfo.local, "model": g("model"), "worktree": g("worktreePath"),
-                       "link": g("link")}),
+                json!({"title": title, "machine": self.envinfo.label, "local": self.envinfo.local,
+                       "model": m.model, "worktree": m.worktree, "link": m.link}),
             );
             return;
         }
         let where_ = format!("{}{}", self.envinfo.label, if self.envinfo.local { "" } else { " (linked)" });
-        let info: Vec<&str> = [Some(where_.as_str()), t.s("model"), t.s("worktreePath")].into_iter().flatten().collect();
+        let info: Vec<&str> = [Some(where_.as_str()), m.model.as_deref(), m.worktree.as_deref()].into_iter().flatten().collect();
         let _g = self.out.lock().unwrap();
         let mut o = std::io::stdout().lock();
         let _ = write!(
             o,
             "\x1b[2J\x1b[H{}\n{}\n{}\n{}\n",
-            c(BOLD, t.s("title").unwrap_or("untitled")),
+            c(BOLD, title),
             c(DIM, &info.join(" · ")),
             c(DIM, "Type a reply, Enter to send (end a line with \\ for more). /help for commands."),
             c(DIM, &"─".repeat(width().min(100)))
@@ -192,179 +178,96 @@ impl Watcher {
     }
 
     // ── polling ────────────────────────────────────────────────────────────
-    fn read(&self, after: i64, limit: i64) -> R<Obj> {
+    fn read(&self, req: ReadRequest) -> R<Obj> {
         self.api.call(
             "t3_thread_read",
             json!({"environmentId": self.env_arg(), "threadId": self.tid, "view": "activity",
-                   "maxCharsPerItem": 20000, "afterPosition": after, "limit": limit}),
+                   "maxCharsPerItem": 20000, "afterPosition": req.after_position, "limit": req.limit}),
         )
     }
 
-    pub fn poll_once(self: &Arc<Self>, initial: bool) -> R<()> {
-        let mut st = self.st.lock().unwrap();
-        let mut initial = initial;
+    /// One poll: read pages until the follower is done. `initial` starts over (header, all
+    /// items). Returns whether the thread is settled.
+    pub fn poll_once(self: &Arc<Self>, initial: bool) -> R<bool> {
+        let _poll = self.polling.lock().unwrap();
+        let mut req = {
+            let mut st = self.st.lock().unwrap();
+            if initial {
+                st.f.reset();
+            }
+            st.f.start_poll()
+        };
+        let mut settled = false;
         loop {
-            if initial {
-                // forward reads only: older linked servers reject the "newest first" form
-                let count = self.read(0, 1)?.get("thread").map(|t| t.i("itemCount")).unwrap_or(0);
-                st.cursor = (-1i64).max(count - self.history - 1);
+            let res = self.read(req);
+            // what the old watcher fell back from: any failure of a read from -1
+            let kind = if req.after_position < 0 { ReadError::Rejected } else { ReadError::Transient };
+            let mut st = self.st.lock().unwrap();
+            let step = st.f.on_read(req, res.as_ref().map_err(|_| kind), Utc::now());
+            for ev in step.events {
+                settled |= ev == ThreadEvent::Settled;
+                self.on_event(&mut st, ev);
             }
-            // -1 = from the very first item; older servers only take >= 0 (and lose item 0)
-            let d = match self.read(st.cursor, 100) {
-                Ok(d) => d,
-                Err(e) if st.cursor >= 0 => return Err(e),
-                Err(_) => {
-                    st.cursor = 0;
-                    self.read(0, 100)?
-                }
-            };
-            let items = d.arr("items");
-            let more = d.b("hasMore");
-            let mut t = norm(&obj(d.get("thread").cloned().unwrap_or(Value::Null)), &self.envinfo);
-            st.tail_items.extend(items.iter().cloned());
-            let n = st.tail_items.len();
-            if n > 30 {
-                st.tail_items.drain(..n - 30);
+            match step.next {
+                Next::Read(r) => req = r,
+                Next::Done | Next::Stale => return Ok(settled),
+                Next::Failed => return Err(res.err().unwrap_or_else(|| T3Error::Other("read failed".into()))),
             }
-            if initial {
-                self.header(&t);
-            }
-            let verbose = self.verbose.load(Ordering::SeqCst);
-            let mut open_positions = vec![];
-            for it in &items {
-                let iid = it.st("itemId").to_string();
-                let pos = it.i("position");
-                let seen = st.printed.get(&iid).copied();
-                let ask = is_ask(it.st("type"));
-                if !is_final(it) {
-                    open_positions.push(pos);
-                    let what = it
-                        .s("title")
-                        .map(String::from)
-                        .or_else(|| it.s("text").map(|t| t.split('\n').next().unwrap_or("").to_string()).filter(|s| !s.is_empty()))
-                        .unwrap_or_else(|| it.st("type").to_string());
-                    st.set_running(&iid, what);
-                    if ask && seen != Some("ask") {
-                        st.printed.insert(iid.clone(), "ask");
-                        let out = self.render(it, verbose).unwrap_or_default();
+        }
+    }
+
+    fn on_event(self: &Arc<Self>, st: &mut WState, ev: ThreadEvent) {
+        match ev {
+            ThreadEvent::Header(m) => self.header(&m),
+            ThreadEvent::Item { item, phase } => {
+                let verbose = self.verbose.load(Ordering::SeqCst);
+                match phase {
+                    Phase::Ask => {
+                        let out = self.render(&item, verbose).unwrap_or_default();
                         self.emit(&out);
                     }
-                    continue;
-                }
-                st.running.retain(|(k, _)| k != &iid);
-                if seen == Some("final") {
-                    continue;
-                }
-                st.printed.insert(iid.clone(), "final");
-                if ask && seen == Some("ask") {
-                    self.emit(&c(DIM, "  ◆ answered"));
-                    continue;
-                }
-                if let Some(out) = self.render(it, verbose) {
-                    self.emit(&out);
+                    Phase::AnsweredAsk => self.emit(&c(DIM, "  ◆ answered")),
+                    Phase::Final => {
+                        if let Some(out) = self.render(&item, verbose) {
+                            self.emit(&out);
+                        }
+                    }
                 }
             }
-            let last = items.iter().map(|i| i.i("position")).fold(st.cursor, i64::max);
-            // re-read unfinished items next time; otherwise continue after the newest
-            st.cursor = open_positions.iter().min().map(|p| p - 1).unwrap_or(last);
-            if needs_tail(&t) {
-                let tail = tail_state(&st.tail_items, t.s("latestRunId"));
-                set_tail(&mut t, tail);
-                set_state(&mut t);
-            }
-            let state = t.st("state").to_string();
-            if state != "running" && state != "waiting" {
-                st.running.clear();
-            }
-            let run = t.s("latestRunId").map(String::from);
-            if Some(&state) != st.last_state.as_ref() || run != st.last_run {
-                let mut old = st.last_state.clone();
-                let o = old.as_deref();
-                if !matches!(o, None | Some("running") | Some("waiting")) && (state == "done" || state == "failed") && run != st.last_run {
-                    old = Some("running".into()); // a short turn ran entirely between two polls
+            ThreadEvent::Transition { new, run_id, initial, thread, .. } => {
+                let snap = Snapshot { state: new, run_id, title: thread.s("title").map(String::from) };
+                // TODO(03): the hub knows whether the chat is seen and whether it is snoozed
+                let ctx = SignalCtx { seen: false, snoozed: false, done_mode: DoneMode::parse(&done_mode()), now: Utc::now() };
+                for a in st.signals.observe(&self.key, snap, &ctx) {
+                    match a {
+                        Attention::Bell => self.bell(),
+                        a => signal(&a),
+                    }
                 }
-                self.on_transition(old.as_deref(), &state, &t);
-                st.last_state = Some(state.clone());
-                st.last_run = run;
                 if let Some(p) = &self.pane_id {
                     if in_zellij() {
-                        zj(&["action", "rename-pane", "-p", p, &pane_name(&t)]);
+                        zj(&["action", "rename-pane", "-p", p, &pane_name(&thread)]);
                     }
                 }
                 if !initial {
-                    self.emit(&c(DIM, &format!("  ── {}", style(&state).label)));
+                    self.emit(&c(DIM, &format!("  ── {}", new.style().label)));
                 }
             }
-            if self.bridge {
-                self.on_state(&t, &st);
+            ThreadEvent::State { state, detail, title } => {
+                if self.bridge {
+                    let s = state.style();
+                    self.event(
+                        "state",
+                        json!({"state": state.as_str(), "glyph": s.glyph, "label": s.label, "detail": detail, "title": title}),
+                    );
+                }
             }
-            st.thread = t;
-            if !more {
-                return Ok(());
-            }
-            initial = false;
-        }
-    }
-
-    fn on_state(&self, t: &Obj, st: &WState) {
-        let state = t.st("state");
-        let s = style(state);
-        let detail = if state == "running" { st.last_running().map(|d| one_line(d, 80)).unwrap_or_default() } else { String::new() };
-        let status = (state.to_string(), detail.clone());
-        let mut last = self.last_status.lock().unwrap();
-        if last.as_ref() != Some(&status) {
-            *last = Some(status);
-            self.event(
-                "state",
-                json!({"state": state, "glyph": s.glyph, "label": s.label, "detail": detail,
-                       "title": t.s("title").unwrap_or("untitled")}),
-            );
-        }
-    }
-
-    fn on_transition(&self, old: Option<&str>, new: &str, t: &Obj) {
-        let title = t.s("title").unwrap_or("T3 thread");
-        let ask = if new == "limited" { "usage limit reached" } else { "the agent is asking you a question" };
-        // waiting = still working, for the inbox
-        let same = |s: &str| -> String {
-            match s {
-                "waiting" => "running".into(),
-                "limited" => "needs_you".into(),
-                s => s.into(),
-            }
-        };
-        let new = same(new);
-        let Some(old) = old.map(same) else {
-            if new == "running" {
-                signal_turn_start(&format!("t3: {title}"));
-            }
-            return;
-        };
-        if new == "running" && old != "running" {
-            signal_turn_start(&format!("t3: {title}"));
-        } else if old == "running" && ["done", "failed", "settled", "idle"].contains(&new.as_str()) {
-            signal_turn_end(new != "failed");
-            if new != "failed" && done_mode() != "done" {
-                signal_needs_you(&format!("T3: {title}"), "reply ready");
-            }
-        }
-        if new == "needs_you" && old != "needs_you" {
-            signal_needs_you(&format!("T3: {title}"), ask);
-            self.bell();
-        }
-        if new == "failed" && old != "running" && old != "failed" {
-            signal_turn_end(false);
+            ThreadEvent::Settled => {}
         }
     }
 
     fn interval(&self) -> f64 {
-        let base = if self.envinfo.local { LOCAL_POLL } else { REMOTE_POLL };
-        let fast = matches!(self.st.lock().unwrap().last_state.as_deref(), Some("running" | "waiting" | "needs_you"));
-        if fast || now_f() < *self.fast_until.lock().unwrap() {
-            base
-        } else {
-            base * 3.0
-        }
+        self.st.lock().unwrap().f.interval(Utc::now()).as_secs_f64()
     }
 
     fn sleep_or_stop(&self, secs: f64) -> bool {
@@ -383,9 +286,8 @@ impl Watcher {
         // poll quickly while the agent works; idle chats (esp. over the relay) check in less often
         while self.sleep_or_stop(self.interval()) {
             match self.poll_once(false) {
-                Ok(()) => {
+                Ok(settled) => {
                     errors = 0;
-                    let settled = self.st.lock().unwrap().last_state.as_deref() == Some("settled");
                     if self.exit_when_settled && settled {
                         if self.bridge {
                             self.event("settled", json!({})); // nvim closes the pane
@@ -451,7 +353,7 @@ impl Watcher {
 
     // ── commands ───────────────────────────────────────────────────────────
     fn bump(&self) {
-        *self.fast_until.lock().unwrap() = now_f() + 60.0;
+        self.st.lock().unwrap().f.bump(Utc::now());
     }
 
     fn send_text(&self, text: &str) -> R<Obj> {
@@ -720,7 +622,7 @@ impl Watcher {
     /// A /command; false = quit.
     fn command(self: &Arc<Self>, line: &str) -> bool {
         let (cmd, _arg) = line[1..].split_once(' ').unwrap_or((&line[1..], ""));
-        let t = self.st.lock().unwrap().thread.clone();
+        let t = self.st.lock().unwrap().f.thread().clone();
         match cmd {
             "q" | "quit" | "exit" => return false,
             "help" => self.dim(
@@ -776,11 +678,6 @@ impl Watcher {
                 }
             }
             "redraw" => {
-                {
-                    let mut st = self.st.lock().unwrap();
-                    st.printed.clear();
-                    st.cursor = -1;
-                }
                 if let Err(e) = self.poll_once(true) {
                     self.red(&format!("  t3z: {e}"));
                 }

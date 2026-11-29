@@ -12,6 +12,8 @@ path = "src/main.rs"
 [dependencies]
 t3z-model.workspace = true
 t3z-render.workspace = true
+t3z-follow.workspace = true
+t3z-signals.workspace = true
 base64 = "0.22"
 chrono = { workspace = true, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }

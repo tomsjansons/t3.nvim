@@ -199,6 +199,7 @@ checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
  "num-traits",
+ "serde",
  "windows-link",
 ]
 
@@ -1055,12 +1056,36 @@ dependencies = [
  "serde_json",
  "sha1_smol",
  "sha2",
+ "t3z-follow",
  "t3z-model",
  "t3z-render",
+ "t3z-signals",
  "textwrap",
  "unicode-width 0.2.3",
  "ureq",
  "url",
+]
+
+[[package]]
+name = "t3z-follow"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "proptest",
+ "serde_json",
+ "t3z-model",
+ "t3z-render",
+]
+
+[[package]]
+name = "t3z-lifecycle"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "proptest",
+ "serde",
+ "serde_json",
+ "t3z-model",
 ]
 
 [[package]]
@@ -1086,6 +1111,17 @@ dependencies = [
  "serde_json",
  "t3z-model",
  "textwrap",
+]
+
+[[package]]
+name = "t3z-signals"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "proptest",
+ "serde",
+ "serde_json",
+ "t3z-model",
 ]
 
 [[package]]

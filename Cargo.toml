@@ -11,6 +11,9 @@ license = "MIT"
 [workspace.dependencies]
 t3z-model = { path = "crates/t3z-model" }
 t3z-render = { path = "crates/t3z-render" }
+t3z-follow = { path = "crates/t3z-follow" }
+t3z-signals = { path = "crates/t3z-signals" }
+t3z-lifecycle = { path = "crates/t3z-lifecycle" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }

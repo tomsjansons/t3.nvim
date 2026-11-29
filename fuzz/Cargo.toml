@@ -16,6 +16,7 @@ libfuzzer-sys = "0.4"
 serde_json = "1"
 t3z-model = { path = "../crates/t3z-model" }
 t3z-render = { path = "../crates/t3z-render" }
+t3z-follow = { path = "../crates/t3z-follow" }
 
 [[bin]]
 name = "tail_state"
@@ -41,6 +42,13 @@ bench = false
 [[bin]]
 name = "thread_key"
 path = "fuzz_targets/thread_key.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "follower"
+path = "fuzz_targets/follower.rs"
 test = false
 doc = false
 bench = false

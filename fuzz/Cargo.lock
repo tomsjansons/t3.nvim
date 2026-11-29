@@ -234,11 +234,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "t3z-follow"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "serde_json",
+ "t3z-model",
+ "t3z-render",
+]
+
+[[package]]
 name = "t3z-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "serde_json",
+ "t3z-follow",
  "t3z-model",
  "t3z-render",
 ]

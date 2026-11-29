@@ -4,6 +4,8 @@ use crate::util::*;
 use crate::tui::*;
 use crate::zellij::*;
 use t3z_model::snooze::parse_span;
+use t3z_model::State;
+use t3z_signals::{unopened, Ctx as SignalCtx, DoneMode, Snapshot};
 use chrono::Utc;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -215,7 +217,7 @@ pub struct Board {
     size: Option<(usize, usize)>,
     shown: Option<String>, // what the right side shows: a thread tag or "placeholder"
     quiet_until: f64,
-    prev_states: HashMap<String, String>,
+    prev_states: HashMap<String, State>,
     me: Option<String>,
 }
 
@@ -453,20 +455,18 @@ impl Board {
     /// Threads without a pane aren't in Zellij's inbox, so the board raises them itself.
     fn notify_unopened(&mut self) {
         let open_tags = thread_panes();
+        // TODO(03): the hub passes whether the thread is seen or snoozed
+        let ctx = SignalCtx { seen: false, snoozed: false, done_mode: DoneMode::parse(&done_mode()), now: Utc::now() };
         for t in self.sh.all_threads() {
-            let (tag, new) = (t.st("tag").to_string(), t.st("state").to_string());
-            let old = self.prev_states.insert(tag.clone(), new.clone());
-            let Some(old) = old else { continue };
-            if old == new || open_tags.contains_key(&tag) {
+            let tag = t.st("tag").to_string();
+            let new = State::parse(t.st("state")).unwrap_or(State::Idle);
+            let old = self.prev_states.insert(tag.clone(), new);
+            if open_tags.contains_key(&tag) {
                 continue;
             }
-            let title = format!("T3: {}", t.s("title").unwrap_or("thread"));
-            if new == "needs_you" {
-                signal_needs_you(&title, "the agent is asking you a question");
-            } else if new == "limited" {
-                signal_needs_you(&title, "usage limit reached");
-            } else if (old == "running" || old == "waiting") && (new == "done" || new == "failed") {
-                signal_needs_you(&title, if new == "done" { "reply ready" } else { "turn failed" });
+            let snap = Snapshot { state: new, run_id: t.s("latestRunId").map(String::from), title: t.s("title").map(String::from) };
+            for a in unopened(old, &snap, &ctx) {
+                signal(&a);
             }
         }
     }
