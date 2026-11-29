@@ -21,7 +21,7 @@ pub fn is_ask(typ: &str) -> bool {
 
 /// The item won't change any more (its status isn't one of the in-progress ones).
 pub fn is_final(it: &Value) -> bool {
-    !matches!(it.st("status"), "running" | "pending" | "in_progress" | "streaming")
+    !matches!(it.st("status"), "running" | "pending" | "waiting" | "in_progress" | "streaming")
 }
 
 pub(crate) fn re(cell: &'static OnceLock<Regex>, pat: &str) -> &'static Regex {
@@ -43,6 +43,7 @@ mod tests {
         assert!(is_final(&json!({})));
         assert!(is_final(&json!({"status": "completed"})));
         assert!(!is_final(&json!({"status": "streaming"})));
+        assert!(!is_final(&json!({"status": "waiting"}))); // an open question (T3 0.1.13+)
         assert!(is_ask("secret_request") && !is_ask("user_message"));
     }
 }

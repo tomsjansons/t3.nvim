@@ -172,6 +172,8 @@ pub struct Hub<Tz: TimeZone = Utc> {
     pub(crate) clients: BTreeMap<ClientId, clients::Client>,
     pub(crate) envs: Vec<list::EnvPoll>,
     pub(crate) tails: HashMap<(String, String, String), Option<t3code_nvim_model::Tail>>,
+    /// Open questions per `(env, thread, updatedAt)`, for rows the listing gives no count for.
+    pub(crate) pending: HashMap<(String, String, String), i64>,
     pub(crate) last_envs: Option<Vec<t3code_nvim_proto::event::EnvStatus>>,
     pub(crate) follows: BTreeMap<ThreadKey, follow::Follow>,
     pub(crate) seqs: HashMap<ThreadKey, u64>,
@@ -204,6 +206,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             clients: BTreeMap::new(),
             envs: vec![],
             tails: HashMap::new(),
+            pending: HashMap::new(),
             last_envs: None,
             follows: BTreeMap::new(),
             seqs: HashMap::new(),

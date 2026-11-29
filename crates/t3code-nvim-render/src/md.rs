@@ -51,7 +51,7 @@ pub fn render_md(it: &Value, verbose: bool) -> Option<String> {
         "error" => format!("> [!CAUTION]\n> **{}**: {}\n", title.unwrap_or("error"), first(text)),
         "system_notice" => format!("> [!NOTE]\n> {}\n", first(title.unwrap_or(text))),
         t if is_ask(t) => {
-            let open = st == "running" || st == "pending";
+            let open = !crate::is_final(it);
             let head = format!("the agent is asking you{}", if open { " (`:T3Answer`)" } else { " (answered)" });
             format!("> [!IMPORTANT]\n> **◆ {head}**\n> {}\n", first(title.unwrap_or(text)))
         }
@@ -79,6 +79,8 @@ mod tests {
             render_md(&json!({"type": "user_input_request", "status": "pending", "title": "Pick"}), false).unwrap(),
             "> [!IMPORTANT]\n> **◆ the agent is asking you (`:T3Answer`)**\n> Pick\n"
         );
+        // newer servers report an open question's item as "waiting"
+        assert!(render_md(&json!({"type": "user_input_request", "status": "waiting", "title": "Pick"}), false).unwrap().contains(":T3Answer"));
     }
 
     /// Representative items, one snapshot each.

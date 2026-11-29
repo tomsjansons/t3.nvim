@@ -231,6 +231,14 @@ pub fn needs_tail(t: &Obj, now: DateTime<Utc>) -> bool {
     }
 }
 
+/// A row whose turn is still going but that doesn't say whether it has open questions:
+/// `t3_thread_list` leaves `pendingRequestCount` out (only `t3_thread_read` has it), so the
+/// count comes from a read of the thread.
+pub fn needs_pending(t: &Obj) -> bool {
+    let st = t.st("status");
+    !t.contains_key("pendingRequestCount") && (ACTIVE.contains(&st) || st == "waiting")
+}
+
 /// A thread row from T3 with t3code-nvim's fields added: `env`, `env_label`, `env_local`, `state`, `tag`.
 pub fn norm(t: &Obj, env: &Env) -> Obj {
     let mut t = t.clone();
@@ -264,6 +272,14 @@ mod tests {
 
     fn t(v: Value) -> State {
         thread_state(&obj(v))
+    }
+
+    #[test]
+    fn pending_needs_a_read() {
+        assert!(needs_pending(&obj(json!({"status": "running"}))));
+        assert!(needs_pending(&obj(json!({"status": "waiting"}))));
+        assert!(!needs_pending(&obj(json!({"status": "running", "pendingRequestCount": 0}))));
+        assert!(!needs_pending(&obj(json!({"status": "completed"}))));
     }
 
     #[test]
