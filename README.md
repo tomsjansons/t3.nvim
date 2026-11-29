@@ -53,7 +53,12 @@ refuses to run inside the session it would kill.
 
 ### The list (`t3://threads`)
 
-Groups in T3's order: NEEDS YOU, LIMITED, FAILED, DONE, WORKING, IDLE (and SETTLED with `a`).
+Groups in T3's order: NEEDS YOU, LIMITED, FAILED, DONE, WORKING, IDLE (and SETTLED with `a`),
+under **DRAFTS**: new threads you started writing (`n`) but haven't sent yet, `✎ first line …
+machine/project · age`. A draft is kept on disk (`stdpath("state")/t3z/drafts`, or
+`vim.g.t3_drafts_dir`) as you type, so it survives closing Neovim; `<CR>` on it goes back to
+writing, `:w` starts the thread (and the draft goes), `d` discards it. One draft per machine and
+project: `n` on the same project opens it again.
 Rows read `◆ title … [machine/]project · 5m`, `zz` when snoozed. Machines that can't be read are
 listed at the bottom with the reason.
 
@@ -64,7 +69,8 @@ listed at the bottom with the reason.
 | `s` | settle / unsettle |
 | `z` | snooze: T3's own presets (your `snoozePresets`), Unsnooze, or Custom hours |
 | `a` | show all (settled, snoozed, subagents) |
-| `n` | new thread: machine, project, then a reply buffer; `:w` starts it |
+| `n` | new thread: machine, project, then a reply buffer; `:w` starts it (until then it's under DRAFTS) |
+| `d` | discard the draft under the cursor |
 | `o` | open in the browser |
 | `A` | answer its questions |
 | `S` | stop the running turn |
