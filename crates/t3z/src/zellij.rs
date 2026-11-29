@@ -141,3 +141,15 @@ pub fn signal_needs_you(title: &str, body: &str) {
     let clean = |s: &str| take(&s.chars().map(|ch| if ch == ';' || (ch as u32) < 0x20 { ' ' } else { ch }).collect::<String>(), 200);
     osc(&format!("777;notify;{};{}", clean(title), clean(body)));
 }
+
+/// Raise one inbox signal from this pane. [`Attention::Bell`] is the caller's (it knows where
+/// its terminal is); [`Attention::Clear`] has no escape code (TODO(07): `mark-pane-seen`).
+pub fn signal(a: &t3z_signals::Attention) {
+    use t3z_signals::Attention::*;
+    match a {
+        TurnStart { label } => signal_turn_start(label),
+        TurnEnd { ok } => signal_turn_end(*ok),
+        NeedsYou { title, body } => signal_needs_you(title, body),
+        Bell | Clear => {}
+    }
+}

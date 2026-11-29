@@ -1,0 +1,15 @@
+[package]
+name = "t3z-signals"
+description = "t3z's pure attention engine: thread state changes to inbox signals, no Zellij inside"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+t3z-model.workspace = true
+chrono = { workspace = true, features = ["serde"] }
+serde.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+serde_json.workspace = true

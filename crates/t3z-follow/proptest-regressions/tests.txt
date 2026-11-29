@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc f450833117611a8037c2c629a7ee4e0a77ea09d013d576d9b153b5210a674a43 # shrinks to reads = [Some(([], false, 0)), Some(([(4, 0, 0, true)], false, 0)), Some(([(4, 0, 1, false), (4, 0, 0, true)], false, 0))]
+cc ef52a893352ca093add2f92c0be3882e62ea3d7383061c715627d4ec97b7e377 # shrinks to sim = Sim { items: [(0, 6, 0), (0, 0, 0), (0, 0, 0), (0, 0, 0)], cap: 4, old: false, noise: [(0, false), (0, false), (0, true), (0, false)], history: 4 }
+cc 38bf987e3de78b1dcadede1b67b0ed428835452512fa52671e81b84077080d54 # shrinks to reads = [Some(([], false, 0)), Some(([(0, 0, 0, false)], true, 0)), None, Some(([(0, -1, 0, false)], true, 0)), None]
