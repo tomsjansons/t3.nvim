@@ -15,7 +15,7 @@
 //!  "items": {"t1": [{"itemId": "a", "position": 0, "type": "user_message", "status": "completed", "text": "hi"}]}}
 //! ```
 //!
-//! Only reads are answered from the world. Sends, `t3_thread_organize`, `t3_thread_interrupt`
+//! Only reads are answered from the world. Sends, `t3_thread_organize`, `t3_thread_interrupt`, `t3_thread_update`
 //! and `t3_thread_launch` (which answers `threadId: "t-new"`) are acknowledged without changing
 //! it, and with `--log` each is appended to that file as a `{"tool", "args"}` JSON line. Every
 //! other state-changing tool fails.
@@ -76,7 +76,7 @@ fn main() {
         let page: Vec<Value> = newer.iter().take(limit).map(|v| (*v).clone()).collect();
         ToolReply::Ok(json!({"thread": thread, "items": page, "hasMore": newer.len() > page.len()}))
     });
-    for tool in ["t3_thread_send", "t3_thread_send_attachments", "t3_thread_organize", "t3_thread_interrupt", "t3_thread_launch"] {
+    for tool in ["t3_thread_send", "t3_thread_send_attachments", "t3_thread_organize", "t3_thread_interrupt", "t3_thread_launch", "t3_thread_update"] {
         let log = log.clone();
         fake.on(tool, move |args| {
             if let Some(l) = &log {

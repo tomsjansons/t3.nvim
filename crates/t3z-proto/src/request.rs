@@ -312,6 +312,9 @@ pub enum Request {
     /// thread's machine, in its worktree). Terminals always belong to a thread (plan §9.5).
     #[serde(rename = "term.open")]
     TermOpen(TermOpen),
+    /// Have T3 generate the thread's title again (from its conversation).
+    #[serde(rename = "retitle")]
+    Retitle(KeyParams),
     /// Run T3's OAuth; the URL comes back as an `info` event.
     #[serde(rename = "login")]
     Login(NoParams),
@@ -325,7 +328,7 @@ pub enum Request {
 
 impl Request {
     /// Every method name, in declaration order.
-    pub const METHODS: [&'static str; 23] = [
+    pub const METHODS: [&'static str; 24] = [
         "hello",
         "list.sub",
         "list.unsub",
@@ -346,6 +349,7 @@ impl Request {
         "launch",
         "viewing",
         "term.open",
+        "retitle",
         "login",
         "status",
         "shutdown",
@@ -374,9 +378,10 @@ impl Request {
             Request::Launch(_) => 17,
             Request::Viewing(_) => 18,
             Request::TermOpen(_) => 19,
-            Request::Login(_) => 20,
-            Request::Status(_) => 21,
-            Request::Shutdown(_) => 22,
+            Request::Retitle(_) => 20,
+            Request::Login(_) => 21,
+            Request::Status(_) => 22,
+            Request::Shutdown(_) => 23,
         };
         Request::METHODS[i]
     }
@@ -396,7 +401,8 @@ impl Request {
             | Request::Unsettle(p)
             | Request::SnoozePresets(p)
             | Request::Unsnooze(p)
-            | Request::Questions(p) => Some(&p.key),
+            | Request::Questions(p)
+            | Request::Retitle(p) => Some(&p.key),
             Request::TermOpen(p) => Some(&p.key),
             Request::Viewing(p) => p.key.as_ref(),
             Request::Hello(h) => h.key.as_ref(),

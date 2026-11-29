@@ -434,6 +434,7 @@ pub(crate) fn request() -> impl Strategy<Value = Request> {
         (k(), any::<u64>()).prop_map(|(key, before)| Request::ThreadMore(ThreadMore { key, before })),
         (k(), s(), files()).prop_map(|(key, text, files)| Request::Send(Send { key, text, files })),
         kp().prop_map(Request::Stop),
+        kp().prop_map(Request::Retitle),
         kp().prop_map(Request::Settle),
         kp().prop_map(Request::Unsettle),
         kp().prop_map(Request::SnoozePresets),

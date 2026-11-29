@@ -1263,6 +1263,23 @@
           "type": "object"
         },
         {
+          "description": "Have T3 generate the thread's title again (from its conversation).",
+          "properties": {
+            "method": {
+              "const": "retitle",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/KeyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Run T3's OAuth; the URL comes back as an `info` event.",
           "properties": {
             "method": {

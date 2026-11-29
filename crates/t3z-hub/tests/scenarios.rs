@@ -1613,3 +1613,18 @@ fn an_opened_session_is_killed_by_our_settle() {
     let life: Vec<_> = eff.iter().filter_map(|e| if let Effect::Lifecycle { actions, .. } = e { Some(actions.clone()) } else { None }).collect();
     assert_eq!(life, vec![vec![Action { resource: Resource::TermSession, verb: Verb::Kill }]]);
 }
+
+#[test]
+fn retitle_asks_t3_to_regenerate_the_title_and_refetches() {
+    let mut h = H::new();
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    h.req_json(1, "retitle", json!({"key": "L:t1"}));
+    let c = h.take("t3_thread_update");
+    assert_eq!(c.args, json!({"action": "regenerate_title", "environmentId": "L", "threadId": "t1"}));
+    let eff = h.reply(c.corr, Ok(obj(json!({}))));
+    assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
+    assert!(h.pending.iter().any(|c| c.tool == "t3_thread_list"), "the list is fetched again");
+}
