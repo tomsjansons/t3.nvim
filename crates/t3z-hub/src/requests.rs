@@ -36,6 +36,9 @@ impl<Tz: TimeZone> Hub<Tz> {
         if self.timers.shutting_down {
             return self.reply_err(&reply, shutting_down());
         }
+        if !self.envs_ready && crate::park::needs_envs(&req) {
+            return self.park(reply, req);
+        }
         match req {
             Request::Hello(h) => {
                 if let (Role::Pane, Some(k)) = (h.role, h.key.clone()) {
@@ -46,6 +49,9 @@ impl<Tz: TimeZone> Hub<Tz> {
                 }
                 let w = Welcome { version: self.cfg.version.clone(), protocol: PROTOCOL_VERSION, pid: self.cfg.pid };
                 self.reply_with(&reply, &w);
+                if crate::park::wants_alerts(Some(h.role)) {
+                    self.envs_alert(reply.client);
+                }
                 self.refresh_seen();
                 self.update_idle();
             }
@@ -98,6 +104,7 @@ impl<Tz: TimeZone> Hub<Tz> {
                     followed: self.follows.len() as u32,
                     uptime_secs: (self.now - self.started).num_seconds().max(0) as u64,
                     envs: self.env_statuses(),
+                    signed_in: self.signed_in(),
                 };
                 self.reply_with(&reply, &s);
             }

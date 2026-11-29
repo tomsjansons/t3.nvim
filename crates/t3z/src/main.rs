@@ -6,6 +6,7 @@
 //! Zellij's attention tracker understands (OSC 777 notify = Needs You, OSC 133 D;1 = Failed).
 mod api;
 mod board;
+mod daemon_cmd;
 mod tui;
 mod util;
 mod watch;
@@ -110,6 +111,12 @@ enum Cmd {
         #[arg(long)]
         no_browser: bool,
     },
+    /// run the t3z daemon (started on demand by its clients)
+    #[command(hide = true)]
+    Serve(daemon_cmd::ServeArgs),
+    /// debug client: call one daemon method and print the answer (and, with --follow, events)
+    #[command(hide = true)]
+    Ctl(daemon_cmd::CtlArgs),
 }
 
 fn default_view(v: Option<String>) -> String {
@@ -256,6 +263,8 @@ fn run(cli: Cli) -> R<()> {
             watch::Watcher::new(&thread, env.as_deref(), verbose, history, !keep, false)?.run_plain()
         }
         Some(Cmd::List { all }) => board::cmd_list(all),
+        Some(Cmd::Serve(a)) => daemon_cmd::serve(a),
+        Some(Cmd::Ctl(a)) => daemon_cmd::ctl(a),
         Some(Cmd::Login { no_browser }) => {
             login(!no_browser)?;
             println!("signed in; token saved to {}", token_file().display());

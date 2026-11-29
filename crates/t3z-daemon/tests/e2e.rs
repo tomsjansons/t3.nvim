@@ -1,0 +1,419 @@
+//! End to end, in process: a real daemon (socket, pools, ops, persistence) against FakeMcp,
+//! driven by the client library. The process-level scenarios (detach, spawn races, SIGKILL,
+//! SIGTERM, version upgrades) are in the `t3z` binary's tests.
+mod common;
+
+use common::*;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::UnixStream;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use t3z_daemon::{bind, Conn, ConnectOpts, DaemonConfig, Exit, Handle, InboxSink, NullInbox, Sinks};
+use t3z_model::{Get, ThreadKey};
+use t3z_proto::request::Role;
+use t3z_proto::Frame;
+use t3z_signals::Attention;
+
+const T: Duration = Duration::from_secs(10);
+
+/// Inbox effects, as lines.
+#[derive(Clone, Default)]
+struct Rec(Arc<Mutex<Vec<String>>>);
+
+impl Rec {
+    fn lines(&self) -> Vec<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+impl InboxSink for Rec {
+    fn track(&mut self, key: &ThreadKey, _label: &str) {
+        self.0.lock().unwrap().push(format!("track {key}"));
+    }
+    fn signal(&mut self, key: &ThreadKey, a: &Attention) {
+        self.0.lock().unwrap().push(format!("signal {key} {a:?}"));
+    }
+    fn seen(&mut self, key: &ThreadKey) {
+        self.0.lock().unwrap().push(format!("seen {key}"));
+    }
+    fn retire(&mut self, key: &ThreadKey) {
+        self.0.lock().unwrap().push(format!("retire {key}"));
+    }
+}
+
+fn config(fx: &Fixture) -> DaemonConfig {
+    let mut c = DaemonConfig::with_paths(fx.socket(), fx.cache());
+    c.server_url = Some(fx.fake.origin());
+    c.token_file = fx.path("token");
+    c.t3_settings = fx.path("settings.json");
+    c.spool_dir = fx.path("spool");
+    c.persist_every = Duration::from_millis(200);
+    c.watch_every = Duration::from_millis(100);
+    c
+}
+
+fn start_with(fx: &Fixture, tweak: impl FnOnce(&mut DaemonConfig)) -> (Handle, Rec) {
+    let mut c = config(fx);
+    tweak(&mut c);
+    let rec = Rec::default();
+    let b = bind(c).expect("bind").expect("the lock is free");
+    (b.spawn(Sinks { inbox: Box::new(rec.clone()), lifecycle: Box::new(NullInbox) }), rec)
+}
+
+fn start(fx: &Fixture) -> (Handle, Rec) {
+    start_with(fx, |_| {})
+}
+
+fn client(fx: &Fixture, role: Role) -> Conn {
+    let mut o = ConnectOpts::new(fx.socket(), role);
+    o.spawn = None;
+    t3z_daemon::connect_or_spawn(&o).expect("connect")
+}
+
+/// Wait for a `threads` event that lists `tid`.
+fn wait_row(c: &mut Conn, tid: &str) -> Value {
+    let f = c
+        .wait_event(T, |m, p| {
+            m == "threads" && p.arr("full").iter().chain(p.arr("upsert").iter()).any(|r| r.st("threadId") == tid)
+        })
+        .unwrap_or_else(|| panic!("no threads event with {tid}"));
+    note(&f).unwrap().1.clone()
+}
+
+/// Collect notifications until one has an append containing `text`.
+fn until_text(c: &mut Conn, key: &str, text: &str) -> Vec<Frame> {
+    let mut got = vec![];
+    let until = std::time::Instant::now() + T;
+    while std::time::Instant::now() < until {
+        if let Some(f) = c.next_event(Duration::from_millis(200)) {
+            got.push(f);
+            if appended(&got, key).iter().any(|l| l.contains(text)) {
+                return got;
+            }
+        }
+    }
+    panic!("no append with {text:?} for {key}; got {got:?}");
+}
+
+fn seqs(frames: &[Frame], key: &str) -> Vec<u64> {
+    frames.iter().filter_map(note).filter(|(_, p)| p.st("key") == key).filter_map(|(_, p)| p.get("seq")?.as_u64()).collect()
+}
+
+fn chat() -> Fixture {
+    let fx = Fixture::new(vec![row("t1", "completed", "r1")]);
+    fx.world(|w| {
+        w.push_item("t1", "user_message", "hello");
+        w.push_item("t1", "assistant_message", "hi there");
+    });
+    fx
+}
+
+#[test]
+fn two_clients_get_the_list_and_the_thread_replay() {
+    let fx = chat();
+    let (d, _) = start(&fx);
+    let mut c1 = client(&fx, Role::Main);
+    let mut c2 = client(&fx, Role::Aux);
+    for c in [&mut c1, &mut c2] {
+        c.call("list.sub", json!({}), T).unwrap();
+        wait_row(c, "t1");
+    }
+    c1.call("thread.open", json!({"key": "L:t1"}), T).unwrap();
+    let e1 = until_text(&mut c1, "L:t1", "hi there");
+    assert!(appended(&e1, "L:t1").iter().any(|l| l.contains("hello")));
+    c2.call("thread.open", json!({"key": "L:t1"}), T).unwrap();
+    let e2 = until_text(&mut c2, "L:t1", "hi there");
+    assert_eq!(appended(&e1, "L:t1"), appended(&e2, "L:t1"), "the replay is the same chat");
+    assert!(seqs(&e2, "L:t1").iter().max() >= seqs(&e1, "L:t1").iter().max(), "seqs only go up");
+    // one follower serves both
+    let st = c1.call("status", json!({}), T).unwrap();
+    assert_eq!(st.i("followed"), 1);
+    assert_eq!(st.i("clients"), 2);
+    d.stop(true);
+    assert_eq!(d.join(), Exit::Shutdown);
+    assert!(!fx.socket().exists(), "the socket is removed");
+}
+
+#[test]
+fn reconnect_with_since_resumes() {
+    let fx = chat();
+    let (d, _) = start(&fx);
+    let mut c1 = client(&fx, Role::Main);
+    let mut c2 = client(&fx, Role::Aux);
+    c1.call("thread.open", json!({"key": "L:t1"}), T).unwrap();
+    let e1 = until_text(&mut c1, "L:t1", "hi there");
+    c2.call("thread.open", json!({"key": "L:t1"}), T).unwrap();
+    until_text(&mut c2, "L:t1", "hi there");
+    let last = *seqs(&e1, "L:t1").iter().max().unwrap();
+    drop(c1);
+    fx.world(|w| w.push_item("t1", "assistant_message", "while you were away"));
+    until_text(&mut c2, "L:t1", "while you were away");
+
+    let mut c3 = client(&fx, Role::Main);
+    c3.call("thread.open", json!({"key": "L:t1", "since": last}), T).unwrap();
+    let e3 = until_text(&mut c3, "L:t1", "while you were away");
+    assert!(!e3.iter().filter_map(note).any(|(m, _)| m == "reset"), "a resume, not a replay: {e3:?}");
+    let lines = appended(&e3, "L:t1");
+    assert!(!lines.iter().any(|l| l.contains("hi there")), "{lines:?}");
+    assert!(seqs(&e3, "L:t1").iter().all(|s| *s > last));
+    d.stop(true);
+    d.join();
+}
+
+#[test]
+fn send_with_a_data_b64_file_goes_through_the_upload_sink() {
+    use base64::Engine;
+    let fx = chat();
+    let (d, _) = start(&fx);
+    let mut c = client(&fx, Role::Main);
+    // sent at once: the hub holds it until the environment list says L is this machine
+    let data = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG fake image");
+    let r = c.call("send", json!({"key": "L:t1", "text": "look", "files": [{"data_b64": data, "name": "shot.png"}]}), T);
+    assert_eq!(r.unwrap(), json!({}));
+    let info = c.wait_event(T, |m, p| m == "info" && p.st("msg").contains("attachment")).expect("an info");
+    assert_eq!(note(&info).unwrap().1.st("msg"), "sent with 1 attachment(s)");
+    // the bytes reached T3's upload endpoint, and the message went with the attachment
+    let ups = fx.fake.with(|s| s.uploads.clone());
+    assert_eq!(ups.len(), 1);
+    assert_eq!(ups[0].body, b"\x89PNG fake image");
+    assert_eq!(ups[0].content_type, "image/png");
+    let sent = fx.world(|w| w.sent.clone());
+    let (tool, args) = &sent[0];
+    assert_eq!(tool, "t3_thread_send_attachments");
+    assert_eq!(args.st("message"), "look");
+    assert_eq!(args.arr("attachments")[0].st("name"), "shot.png");
+    // spooled privately, and remembered in the image map
+    let spooled: Vec<_> = std::fs::read_dir(fx.path("spool")).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(spooled.len(), 1);
+    assert_eq!(std::fs::metadata(&spooled[0]).unwrap().permissions().mode() & 0o777, 0o600);
+    let map: Value = serde_json::from_str(&read(&fx.cache().join("images.json"))).unwrap();
+    let paths: Vec<Value> = map["by_text"].as_object().unwrap().values().flat_map(|v| v.as_array().cloned().unwrap()).collect();
+    assert_eq!(paths, vec![json!(spooled[0].to_string_lossy())]);
+    d.stop(true);
+    d.join();
+}
+
+#[test]
+fn a_client_that_stops_reading_is_reset() {
+    let fx = Fixture::new(vec![row("t1", "completed", "r1")]);
+    fx.world(|w| {
+        for i in 0..80 {
+            w.push_item("t1", "assistant_message", &format!("item {i} {}", "x".repeat(4000)));
+        }
+    });
+    let (d, _) = start_with(&fx, |c| {
+        c.queue.frames = 8;
+        c.sndbuf = Some(4096);
+    });
+    // a raw client: hello, open, then read nothing for a while
+    let mut s = UnixStream::connect(fx.socket()).unwrap();
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "hello", "params": {"role": "aux",
+        "version": t3z_daemon::build_version(), "protocol": t3z_proto::PROTOCOL_VERSION, "pid": 1}});
+    let open = json!({"jsonrpc": "2.0", "id": 2, "method": "thread.open", "params": {"key": "L:t1", "history": 80}});
+    writeln!(s, "{hello}\n{open}").unwrap();
+    wait_for(10.0, "the chat to be read", || !fx.fake.calls_of("t3_thread_read").is_empty());
+    let mut r = BufReader::new(s.try_clone().unwrap());
+    let mut methods = vec![];
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut line = String::new();
+    while r.read_line(&mut line).map(|n| n > 0).unwrap_or(false) {
+        let v: Value = serde_json::from_str(&line).unwrap();
+        line.clear();
+        let m = v.s("method").unwrap_or("reply").to_string();
+        let reset_all = m == "reset" && v.get("params").and_then(|p| p.get("key")).is_none();
+        methods.push(m);
+        if reset_all {
+            break;
+        }
+    }
+    assert_eq!(methods.last().map(String::as_str), Some("reset"), "{methods:?}");
+    let appends = methods.iter().filter(|m| *m == "append").count();
+    assert!(appends < 80, "the stream was cut short ({appends} appends)");
+    // the connection is still usable: open again, get a fresh replay
+    let again = json!({"jsonrpc": "2.0", "id": 3, "method": "status"});
+    writeln!(s, "{again}").unwrap();
+    let mut got_status = false;
+    while r.read_line(&mut line).map(|n| n > 0).unwrap_or(false) {
+        let v: Value = serde_json::from_str(&line).unwrap();
+        line.clear();
+        if v.get("id") == Some(&json!(3)) {
+            got_status = v.get("result").is_some();
+            break;
+        }
+    }
+    assert!(got_status);
+    d.stop(true);
+    d.join();
+}
+
+#[test]
+fn graceful_stop_lets_a_send_in_flight_finish() {
+    let fx = chat();
+    let (d, _) = start(&fx);
+    fx.world(|w| w.send_delay = Some(Duration::from_millis(800)));
+    let mut c = client(&fx, Role::Main);
+    let id = 77;
+    c.send_frame(&Frame::Request { id: id.into(), method: "send".into(), params: Some(json!({"key": "L:t1", "text": "bye"})) })
+        .unwrap();
+    wait_for(5.0, "the send to reach T3", || !fx.fake.calls_of("t3_thread_send").is_empty());
+    d.stop(true);
+    // the reply still arrives, then the daemon hangs up
+    let mut reply = None;
+    while let Ok(f) = c.next_frame(T) {
+        if let Frame::Response { id: Some(i), outcome } = f {
+            if i == id.into() {
+                reply = Some(outcome);
+            }
+        }
+    }
+    assert!(c.is_closed(), "the daemon hung up");
+    assert_eq!(reply, Some(Ok(json!({}))));
+    assert_eq!(fx.world(|w| w.sent.len()), 1);
+    assert_eq!(d.join(), Exit::Shutdown);
+}
+
+#[test]
+fn bad_frames_are_answered_and_the_connection_stays() {
+    let fx = chat();
+    let (d, _) = start(&fx);
+    let mut s = UnixStream::connect(fx.socket()).unwrap();
+    s.write_all(b"this is not json\n{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"status\"}\n").unwrap();
+    let mut r = BufReader::new(s.try_clone().unwrap());
+    let mut a = String::new();
+    r.read_line(&mut a).unwrap();
+    let a: Value = serde_json::from_str(&a).unwrap();
+    assert_eq!(a["id"], Value::Null);
+    assert_eq!(a["error"]["code"], json!(-32700));
+    let mut b = String::new();
+    r.read_line(&mut b).unwrap();
+    let b: Value = serde_json::from_str(&b).unwrap();
+    assert_eq!(b["id"], json!(5));
+    assert_eq!(b["error"]["data"]["kind"], json!("bad_request"), "hello must come first: {b}");
+    d.stop(false);
+    d.join();
+}
+
+#[test]
+fn one_daemon_per_socket_and_a_crash_leaves_a_stale_socket_that_the_next_one_replaces() {
+    let fx = chat();
+    let (d, _) = start(&fx);
+    assert!(bind(config(&fx)).unwrap().is_none(), "the lock is held");
+    d.crash();
+    assert_eq!(d.join(), Exit::Crashed);
+    assert!(fx.socket().exists(), "a crash leaves the socket file");
+    assert!(UnixStream::connect(fx.socket()).is_err(), "nobody listens");
+    let (d2, _) = start(&fx);
+    let mut c = client(&fx, Role::Cli);
+    assert!(c.call("status", json!({}), T).is_ok());
+    d2.stop(true);
+    d2.join();
+}
+
+#[test]
+fn restart_restores_the_baseline_without_repeating_signals() {
+    let fx = Fixture::new(vec![row("t1", "running", "r1"), row("t2", "running", "r1")]);
+    let (d, rec) = start(&fx);
+    wait_for(10.0, "turn starts", || rec.lines().iter().filter(|l| l.contains("TurnStart")).count() == 2);
+    fx.world(|w| w.set_status("t1", "completed", "r1"));
+    wait_for(10.0, "t1's turn end", || rec.lines().iter().any(|l| l.starts_with("signal L:t1 TurnEnd")));
+    wait_for(10.0, "the baseline", || {
+        let b: t3z_signals::Baseline = serde_json::from_str(&read(&fx.cache().join("signals.json"))).unwrap_or_default();
+        b.threads.iter().any(|(k, e)| k.thread() == "t1" && e.snapshot.state != t3z_model::State::Running)
+    });
+    let lists = fx.fake.calls_of("t3_thread_list").len();
+    wait_for(10.0, "another poll", || fx.fake.calls_of("t3_thread_list").len() > lists + 1);
+    d.crash();
+    d.join();
+
+    // while it was down, t2 failed
+    fx.world(|w| w.set_status("t2", "failed", "r1"));
+    let (d, rec) = start(&fx);
+    let lists = fx.fake.calls_of("t3_thread_list").len();
+    wait_for(10.0, "t2's failure", || rec.lines().iter().any(|l| l == "signal L:t2 TurnEnd { ok: false }"));
+    wait_for(10.0, "two more polls", || fx.fake.calls_of("t3_thread_list").len() >= lists + 2);
+    let lines = rec.lines();
+    assert!(!lines.iter().any(|l| l.starts_with("signal L:t1")), "nothing new for t1: {lines:?}");
+    assert_eq!(lines.iter().filter(|l| l.starts_with("signal L:t2 TurnEnd")).count(), 1, "{lines:?}");
+    d.stop(true);
+    d.join();
+}
+
+#[test]
+fn snooze_presets_follow_t3s_settings_file() {
+    let fx = chat();
+    std::fs::write(fx.path("settings.json"), r#"{"snoozePresets":[{"kind":"after","minutes":15}]}"#).unwrap();
+    let (d, _) = start(&fx);
+    let mut c = client(&fx, Role::Main);
+    let labels = |c: &mut Conn| -> Vec<String> {
+        let v = c.call("snooze.presets", json!({"key": "L:t1"}), T).unwrap();
+        v.arr("choices").iter().map(|ch| ch.st("id").to_string()).collect()
+    };
+    wait_for(5.0, "the settings", || labels(&mut c).len() == 2);
+    std::fs::write(fx.path("settings.json"), r#"{"snoozePresets":[{"kind":"after","minutes":15},{"kind":"after","minutes":30}]}"#).unwrap();
+    wait_for(5.0, "the new settings", || labels(&mut c).len() == 3);
+    d.stop(true);
+    d.join();
+}
+
+#[test]
+fn a_daemon_whose_socket_was_replaced_stops_and_leaves_the_new_one() {
+    let fx = chat();
+    let (d, _) = start(&fx);
+    std::fs::remove_file(fx.socket()).unwrap();
+    let other = std::os::unix::net::UnixListener::bind(fx.socket()).unwrap();
+    assert_eq!(d.join(), Exit::Shutdown);
+    assert!(fx.socket().exists(), "a successor's socket is not ours to remove");
+    drop(other);
+}
+
+#[test]
+fn without_a_valid_token_requests_fail_fast_and_the_user_is_told() {
+    let fx = chat();
+    std::fs::write(fx.path("token"), "wrong\n").unwrap();
+    let (d, _) = start(&fx);
+    let mut c = client(&fx, Role::Cli);
+    let ev = c.wait_event(T, |m, p| m == "error" && p.st("code") == "need_login");
+    assert!(ev.is_some(), "the cli client hears about the sign-in");
+    let t0 = std::time::Instant::now();
+    match c.call("thread.open", json!({"key": "L:t1"}), T) {
+        Err(t3z_daemon::ClientError::Proto(e)) => assert_eq!(e.kind, t3z_proto::ErrorKind::NeedLogin),
+        r => panic!("{r:?}"),
+    }
+    assert!(t0.elapsed() < Duration::from_secs(3));
+    assert_eq!(c.call("status", json!({}), T).unwrap()["signed_in"], json!(false));
+    // signing in (a good token) clears it on the next read of the environments
+    std::fs::write(fx.path("token"), format!("{TOKEN}\n")).unwrap();
+    wait_for(40.0, "a signed-in status", || c.call("status", json!({}), T).unwrap()["signed_in"] == json!(true));
+    d.stop(true);
+    d.join();
+}
+
+#[test]
+fn a_flood_of_bad_frames_is_cut_off() {
+    let fx = chat();
+    let (d, _) = start(&fx);
+    let mut s = UnixStream::connect(fx.socket()).unwrap();
+    s.write_all(&b"nope\n".repeat(100)).unwrap();
+    s.set_read_timeout(Some(T)).unwrap();
+    let mut r = BufReader::new(s.try_clone().unwrap());
+    let mut n = 0;
+    let mut line = String::new();
+    while r.read_line(&mut line).map(|k| k > 0).unwrap_or(false) {
+        n += 1;
+        line.clear();
+    }
+    assert_eq!(n, 64, "answered up to the cap, then hung up on");
+    d.stop(true);
+    d.join();
+}
+
+#[test]
+fn a_daemon_whose_socket_was_removed_stops_by_itself() {
+    let fx = chat();
+    let (d, _) = start(&fx);
+    std::fs::remove_file(fx.socket()).unwrap();
+    assert_eq!(d.join(), Exit::Shutdown, "unreachable daemons don't linger");
+    assert!(fx.cache().join("signals.json").exists(), "it saved its baseline first");
+}

@@ -1,0 +1,38 @@
+//! t3z's daemon: the IO runtime around the sans-IO [`t3z_hub::Hub`], plus the client library.
+//!
+//! std threads and channels, no async runtime. One hub thread owns the hub and executes its
+//! effects (see [`runtime`]):
+//! - T3 calls on per-environment worker pools, a Poll lane and an Interactive lane ([`pool`]);
+//! - ops on threads of their own: sends with files, image fetches, sign-in ([`ops`]);
+//! - frames to clients through a writer thread per connection ([`conn`]);
+//! - persistence of the signal baseline and journal ([`store`]);
+//! - the inbox and lifecycle effects through [`InboxSink`] / [`LifecycleSink`] ([`NullInbox`]
+//!   until chunks 07 and 08).
+//!
+//! The Unix socket ([`socket`]) lives in `$XDG_RUNTIME_DIR/t3z/`, with a `flock`ed lock for a
+//! single instance. [`process`] detaches `t3z serve` and handles SIGTERM. [`client`] connects to
+//! the daemon, starting or replacing it as needed.
+//!
+//! Every path comes from [`DaemonConfig`], so tests run a real daemon against a fake T3 in a
+//! temp dir.
+pub mod log;
+
+mod background;
+pub mod client;
+pub mod config;
+mod conn;
+pub mod inbox;
+pub mod ops;
+mod pool;
+pub mod process;
+pub mod runtime;
+pub mod socket;
+pub mod store;
+pub mod t3;
+
+pub use client::{connect_or_spawn, ClientError, Conn, ConnectOpts, SpawnCmd};
+pub use config::{build_version, DaemonConfig};
+pub use inbox::{InboxSink, LifecycleSink, NullInbox};
+pub use pool::error_info;
+pub use runtime::{bind, Bound, Exit, Handle, Sinks};
+pub use t3::Factory;

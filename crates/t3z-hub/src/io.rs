@@ -115,6 +115,20 @@ pub enum InputKind {
         /// The settings object.
         settings: Value,
     },
+    /// The daemon couldn't read the environment list (not signed in, T3 not running, …).
+    /// Requests waiting for the list are answered with this error, and `main` / `inbox` / `cli`
+    /// clients are told (an `error` event with code `need_login` or `transport`). The next
+    /// [`InputKind::EnvsLoaded`] clears it.
+    EnvsFailed {
+        /// Why.
+        error: ErrorInfo,
+    },
+    /// The daemon was told to stop from outside the protocol (SIGTERM): persist and answer
+    /// with [`Effect::Shutdown`], as a `shutdown` request would.
+    Stop {
+        /// Let in-flight sends finish first.
+        graceful: bool,
+    },
 }
 
 /// What the inbox implementation reports.

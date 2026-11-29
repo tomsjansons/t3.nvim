@@ -21,7 +21,7 @@ impl FileSpec {
 
     /// From a protocol file entry; `None` for inline bytes (`data_b64`), which the daemon
     /// spools to a file first.
-    // TODO(chunk 04): the daemon writes `FileRef::Data` to a cache file and sends that path.
+    // the daemon (t3z-daemon `ops::spool`) writes `FileRef::Data` to a file and sends that path
     pub fn from_ref(f: &FileRef) -> Option<FileSpec> {
         match f {
             FileRef::Path { path, name } => Some(FileSpec { path: path.clone(), name: name.clone() }),

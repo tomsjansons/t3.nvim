@@ -1694,6 +1694,11 @@
           "minimum": 0,
           "type": "integer"
         },
+        "signed_in": {
+          "default": true,
+          "description": "T3 accepts t3z's token (false after the environment list was refused for it; `login`).",
+          "type": "boolean"
+        },
         "uptime_secs": {
           "description": "Seconds since it started.",
           "format": "uint64",

@@ -16,6 +16,8 @@ t3z-follow.workspace = true
 t3z-signals.workspace = true
 t3z-mcp.workspace = true
 t3z-ops.workspace = true
+t3z-daemon.workspace = true
+t3z-proto.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }
 libc = "0.2"
@@ -24,3 +26,8 @@ rustyline = { version = "14", default-features = false }
 serde_json = "1"
 textwrap.workspace = true
 unicode-width = "0.2"
+
+[dev-dependencies]
+t3z-mcp = { workspace = true, features = ["fake"] }
+t3z-model.workspace = true
+tempfile.workspace = true
