@@ -11,7 +11,7 @@
 --   * when the shown thread turns needs_you, its questions are asked, unless you are typing
 --     in its reply: then its bar says so.
 --
--- As `main` (opts.main, or $T3Z_ROLE=main: the T3 tab of `t3z up`) it takes the whole tab;
+-- As `main` (opts.main, or $T3CODE_NVIM_ROLE=main: the T3 tab of `t3code-nvim up`) it takes the whole tab;
 -- otherwise it opens in a new one.
 local client = require("t3.client")
 local list = require("t3.list")
@@ -256,14 +256,14 @@ end
 --
 -- A new thread's first message is a draft: a `t3-new://<env>/<project>` buffer (one per
 -- machine and project). Drafts with text are listed under DRAFTS in the thread list and kept
--- on disk (`vim.g.t3_drafts_dir`, default stdpath("state")/t3z/drafts, one JSON file each),
+-- on disk (`vim.g.t3_drafts_dir`, default stdpath("state")/t3code-nvim/drafts, one JSON file each),
 -- so they survive closing Neovim; a draft goes once its thread starts or you discard it.
 
 A.SAVE_MS = 400
 
 function A.is_draft_key(key) return type(key) == "string" and key:match("^t3%-new://") ~= nil end
 
-function A.drafts_dir() return vim.g.t3_drafts_dir or (vim.fn.stdpath("state") .. "/t3z/drafts") end
+function A.drafts_dir() return vim.g.t3_drafts_dir or (vim.fn.stdpath("state") .. "/t3code-nvim/drafts") end
 
 local function draft_file(name)
   local base = name:gsub("^t3%-new://", ""):gsub("[^%w%-.]", function(ch) return string.format("%%%02X", ch:byte()) end)
@@ -311,7 +311,7 @@ local function new_draft(env, project, o)
   local name = "t3-new://" .. env.id .. "/" .. project.id
   -- the id T3 dedupes launches by: kept until it starts, so a retry can't start a second one
   local d = { name = name, env = env, project = project, draft = true, updated = o.updated or iso_now(),
-              request_id = o.request_id or string.format("t3z-nvim-%d-%x-%04x", vim.uv.os_getpid(), vim.uv.hrtime(), math.random(0, 0xffff)) }
+              request_id = o.request_id or string.format("t3code-nvim-%d-%x-%04x", vim.uv.os_getpid(), vim.uv.hrtime(), math.random(0, 0xffff)) }
   reply.make_buffer(d, name, function() A.launch(d) end)
   if o.lines then
     vim.api.nvim_buf_set_lines(d.ibuf, 0, -1, false, o.lines)
@@ -489,7 +489,7 @@ local hooked
 --- Open the app. opts: { main? }. Already open: go to its tab.
 function A.start(opts)
   opts = opts or {}
-  local main = opts.main or vim.env.T3Z_ROLE == "main"
+  local main = opts.main or vim.env.T3CODE_NVIM_ROLE == "main"
   local c = conn()
   if main then c:set_role("main") end
   listen(c)

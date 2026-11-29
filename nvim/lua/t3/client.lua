@@ -3,16 +3,16 @@
 --   * requests get ids; their answers call back cb(err, result) (err = {kind, message, tool?});
 --   * notifications go to the thread subscription for their `key`, or to the handlers
 --     registered for their method;
---   * `hello` first, as role main|aux, with the plugin's t3z version (`t3z serve
+--   * `hello` first, as role main|aux, with the plugin's t3code-nvim version (`t3code-nvim serve
 --     --print-version`, cached per binary path + mtime) and its Zellij pane;
---   * no daemon (ENOENT / ECONNREFUSED): start `t3z serve --detach` and retry with backoff
+--   * no daemon (ENOENT / ECONNREFUSED): start `t3code-nvim serve --detach` and retry with backoff
 --     (at most 8 s between tries);
 --   * the daemon hung up: reconnect with backoff, say hello again and reopen every thread with
 --     `since` = the last seq seen for it;
---   * a `version` error: if our t3z is newer, ask the old daemon to go (`shutdown{graceful}`)
+--   * a `version` error: if our t3code-nvim is newer, ask the old daemon to go (`shutdown{graceful}`)
 --     and start ours; if it is older, tell the user once to restart Neovim.
 --
--- Mirrors crates/t3z-daemon/src/client.rs.
+-- Mirrors crates/t3code-nvim-daemon/src/client.rs.
 local proto = require("t3.proto")
 local uv = vim.uv or vim.loop
 
@@ -21,21 +21,21 @@ local M = {}
 local here = debug.getinfo(1, "S").source:sub(2)
 local ROOT = vim.fn.fnamemodify(here, ":p:h:h:h:h") -- nvim/lua/t3/client.lua -> repo root
 
---- The t3z binary: $T3Z_BIN, the repo's release build, its debug build, or `t3z` on PATH.
+--- The t3code-nvim binary: $T3CODE_NVIM_BIN, the repo's release build, its debug build, or `t3code-nvim` on PATH.
 function M.bin()
-  for _, p in ipairs({ vim.env.T3Z_BIN or "", ROOT .. "/target/release/t3z", ROOT .. "/target/debug/t3z" }) do
+  for _, p in ipairs({ vim.env.T3CODE_NVIM_BIN or "", ROOT .. "/target/release/t3code-nvim", ROOT .. "/target/debug/t3code-nvim" }) do
     if p ~= "" and vim.fn.executable(p) == 1 then return p end
   end
-  return vim.fn.exepath("t3z") ~= "" and vim.fn.exepath("t3z") or "t3z"
+  return vim.fn.exepath("t3code-nvim") ~= "" and vim.fn.exepath("t3code-nvim") or "t3code-nvim"
 end
 
---- The socket clients and the daemon agree on: $T3Z_SOCKET, else $XDG_RUNTIME_DIR/t3z/sock,
---- else /tmp/t3z-$UID/sock (t3z_daemon::config::socket_path).
+--- The socket clients and the daemon agree on: $T3CODE_NVIM_SOCKET, else $XDG_RUNTIME_DIR/t3code-nvim/sock,
+--- else /tmp/t3code-nvim-$UID/sock (t3code_nvim_daemon::config::socket_path).
 function M.socket_path()
-  if vim.env.T3Z_SOCKET and vim.env.T3Z_SOCKET ~= "" then return vim.env.T3Z_SOCKET end
+  if vim.env.T3CODE_NVIM_SOCKET and vim.env.T3CODE_NVIM_SOCKET ~= "" then return vim.env.T3CODE_NVIM_SOCKET end
   local rt = vim.env.XDG_RUNTIME_DIR
-  if rt and rt ~= "" then return rt .. "/t3z/sock" end
-  return "/tmp/t3z-" .. uv.getuid() .. "/sock"
+  if rt and rt ~= "" then return rt .. "/t3code-nvim/sock" end
+  return "/tmp/t3code-nvim-" .. uv.getuid() .. "/sock"
 end
 
 -- ── the plugin's version ────────────────────────────────────────────────────
@@ -43,7 +43,7 @@ end
 local versions = {} -- "<path>\0<mtime>" -> version (this process)
 
 local function version_cache_file()
-  return vim.fn.stdpath("cache") .. "/t3z-version.json"
+  return vim.fn.stdpath("cache") .. "/t3code-nvim-version.json"
 end
 
 --- The version `bin` says hello with: `bin serve --print-version`, cached in memory and in
@@ -51,7 +51,7 @@ end
 function M.version_of(bin)
   local path = vim.fn.exepath(bin) ~= "" and vim.fn.exepath(bin) or bin
   local st = uv.fs_stat(path)
-  if not st then return nil, "no t3z binary at " .. path end
+  if not st then return nil, "no t3code-nvim binary at " .. path end
   local id = path .. "\0" .. st.mtime.sec .. "." .. (st.mtime.nsec or 0)
   if versions[id] then return versions[id] end
   local file, disk = version_cache_file(), nil
@@ -95,7 +95,7 @@ end
 
 --- A new client. opts (all optional):
 ---   socket, bin, version (else `bin`'s, read once at the first hello and kept: a rebuild
----   later makes this Neovim outdated, not newer), role ("main" | "aux"; else $T3Z_ROLE, else aux),
+---   later makes this Neovim outdated, not newer), role ("main" | "aux"; else $T3CODE_NVIM_ROLE, else aux),
 ---   spawn (false: never start a daemon), timeout_ms (per request, 90 s), max_backoff_ms (8 s),
 ---   idle_close_ms (aux: hang up this long after the last chat closed; 0 = never; 60 s),
 ---   notify (function(msg, level); vim.notify).
@@ -105,7 +105,7 @@ function M.new(opts)
   self.socket = opts.socket or M.socket_path()
   self.bin = opts.bin
   self.version = opts.version
-  self.role = opts.role or (vim.env.T3Z_ROLE == "main" and "main" or "aux")
+  self.role = opts.role or (vim.env.T3CODE_NVIM_ROLE == "main" and "main" or "aux")
   self.spawn = opts.spawn ~= false
   self.timeout_ms = opts.timeout_ms or 90000
   self.max_backoff_ms = opts.max_backoff_ms or 8000
@@ -148,7 +148,7 @@ function Client:status_text()
   if s == "up" or s == "idle" then return "" end
   if s == "connecting" then return "connecting…" end
   if s == "reconnecting" then return "reconnecting…" end
-  if s == "outdated" then return "t3z updated: restart Neovim" end
+  if s == "outdated" then return "t3code-nvim updated: restart Neovim" end
   return "daemon down" .. (self.msg and (": " .. self.msg) or "")
 end
 
@@ -222,7 +222,7 @@ function Client:maybe_spawn()
   if not handle then self.msg = "can't start " .. self:binary() end
 end
 
---- The t3z this client starts daemons with and takes its version from (resolved once).
+--- The t3code-nvim this client starts daemons with and takes its version from (resolved once).
 function Client:binary()
   if not self.bin then
     local b = M.bin()
@@ -237,7 +237,7 @@ function Client:retry(why)
   self:set_state(long and "down" or (self.ever_up and "reconnecting" or "connecting"), long and tostring(why) or nil)
   if long then
     -- calls that waited this long for a connection fail now (chats keep retrying)
-    self:fail_queue({ kind = "transport", message = "no t3z daemon: " .. tostring(why) })
+    self:fail_queue({ kind = "transport", message = "no t3code-nvim daemon: " .. tostring(why) })
   end
   local wait = self.backoff
   self.backoff = math.min(self.backoff * 2, self.max_backoff_ms)
@@ -400,7 +400,7 @@ end
 function Client:request(method, params, cb, opts)
   opts = opts or {}
   if self.state == "outdated" then
-    if cb then cb({ kind = "version", message = self.msg or "t3z was updated; restart Neovim" }) end
+    if cb then cb({ kind = "version", message = self.msg or "t3code-nvim was updated; restart Neovim" }) end
     return
   end
   if self.greeted then
@@ -415,7 +415,7 @@ function Client:request(method, params, cb, opts)
     for i, q in ipairs(self.queue) do
       if q == r then
         table.remove(self.queue, i)
-        if cb then cb({ kind = "transport", message = "no t3z daemon answered (" .. method .. ")" }) end
+        if cb then cb({ kind = "transport", message = "no t3code-nvim daemon answered (" .. method .. ")" }) end
         return self:touch()
       end
     end
@@ -509,7 +509,7 @@ function Client:version_mismatch(ours, err)
         if serr and self.replacing then
           -- no answer, or a refusal, and it didn't hang up: don't wait forever
           self.replacing = false
-          self:give_up("down", string.format("the t3z daemon (%s) didn't stop for this Neovim's %s (%s): %s",
+          self:give_up("down", string.format("the t3code-nvim daemon (%s) didn't stop for this Neovim's %s (%s): %s",
             theirs, ours, self:binary(), serr.message))
         end
       end, 10000)
@@ -517,12 +517,12 @@ function Client:version_mismatch(ours, err)
     end
     if proto.replaces(ours, theirs) then
       self:give_up("down", string.format(
-        "the daemon still runs t3z %s after it was asked to make way for %s (%s): %s",
+        "the daemon still runs t3code-nvim %s after it was asked to make way for %s (%s): %s",
         theirs, ours, self:binary(), err.message))
       return
     end
     self:give_up("outdated", string.format(
-      "t3z was updated: the daemon runs %s, this Neovim speaks for %s (%s); restart Neovim",
+      "t3code-nvim was updated: the daemon runs %s, this Neovim speaks for %s (%s); restart Neovim",
       theirs, ours, self:binary()))
   end, 5000)
 end

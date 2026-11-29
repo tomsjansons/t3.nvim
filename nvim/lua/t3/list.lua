@@ -13,7 +13,7 @@ local L = {}
 
 -- ── pure: order, groups, lines ──────────────────────────────────────────────
 
---- State order (t3z_model::State::ALL) and group labels; running and waiting share WORKING.
+--- State order (t3code_nvim_model::State::ALL) and group labels; running and waiting share WORKING.
 L.ORDER = { needs_you = 1, limited = 2, failed = 3, done = 4, running = 5, waiting = 6, idle = 7, settled = 8 }
 L.GROUP = {
   needs_you = "NEEDS YOU", limited = "LIMITED", failed = "FAILED", done = "DONE",
@@ -60,7 +60,7 @@ function L.parse_iso(s)
   return days * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(sec) - off
 end
 
---- How long before `now` (Unix seconds) that was: 5s, 3m, 2h, 4d (t3z_model::time::ago).
+--- How long before `now` (Unix seconds) that was: 5s, 3m, 2h, 4d (t3code_nvim_model::time::ago).
 function L.ago(s, now)
   local t = L.parse_iso(s)
   if not t then return "" end
@@ -207,8 +207,8 @@ L.ctx = nil       -- the app: { client(), open(key, opts), preview(key), is_open
 L.preview_ms = 250
 L.tick_ms = 30000 -- redraw this often while shown: ages, snoozes that end
 
---- t3z's own `snooze.presets` choices (t3z_proto::response::{UNSNOOZE, CUSTOM}).
-L.UNSNOOZE, L.CUSTOM = "t3z:unsnooze", "t3z:custom"
+--- t3code-nvim's own `snooze.presets` choices (t3code_nvim_proto::response::{UNSNOOZE, CUSTOM}).
+L.UNSNOOZE, L.CUSTOM = "t3code-nvim:unsnooze", "t3code-nvim:custom"
 
 --- For tests: the current time in Unix seconds.
 L.now = function() return os.time() end

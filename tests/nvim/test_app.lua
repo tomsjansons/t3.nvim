@@ -40,7 +40,7 @@ local function setup(rows, envs, fake_opts)
       conn:event("envs", { envs = fake.envs })
     end)
   end)
-  local c = client.new({ socket = dir .. "/sock", bin = T.root .. "/tests/nvim/fake_t3z.sh", version = "0.2.0+100",
+  local c = client.new({ socket = dir .. "/sock", bin = T.root .. "/tests/nvim/fake_t3code-nvim.sh", version = "0.2.0+100",
                          idle_close_ms = 0 })
   client.set(c)
   table.insert(live, fake)
@@ -109,7 +109,7 @@ T.test("rows group in state order, newest first, with headers and right-aligned 
     if out.keys[i] then table.insert(order, out.keys[i]) elseif l ~= "" then table.insert(heads, vim.trim(l)) end
   end
   T.eq(heads, { "NEEDS YOU", "LIMITED", "FAILED", "DONE", "WORKING", "IDLE" })
-  T.eq(order, { "L:c", "L:h", "L:g", "L:f", "L:b", "L:d", "L:e", "L:a" }, "running before waiting, as t3z_model::list::visible")
+  T.eq(order, { "L:c", "L:h", "L:g", "L:f", "L:b", "L:d", "L:e", "L:a" }, "running before waiting, as t3code_nvim_model::list::visible")
   local c = out.lines[2]
   T.match(c, "^ ◆ title c +proj · 2h$")
   T.eq(vim.fn.strdisplaywidth(c), 49, "fits the window: " .. c)
@@ -289,10 +289,10 @@ T.test("z: T3's presets from snooze.presets, Unsnooze, and Custom → a span", f
   fake:on("snooze.presets", function(p)
     T.eq(p, { key = "L:a" })
     return { choices = {
-      { id = "t3z:unsnooze", label = "Unsnooze" },
+      { id = "t3code-nvim:unsnooze", label = "Unsnooze" },
       { id = "after:60", label = "1 hour  13:00", ["until"] = "2026-11-29T13:00:00Z" },
       { id = "at:tomorrow:09:00", label = "Tomorrow  Mon 09:00", ["until"] = "2026-11-30T07:00:00Z" },
-      { id = "t3z:custom", label = "Custom: hours…" },
+      { id = "t3code-nvim:custom", label = "Custom: hours…" },
     } }
   end)
   local shown, pick
@@ -307,11 +307,11 @@ T.test("z: T3's presets from snooze.presets, Unsnooze, and Custom → a span", f
   T.wait(function() return last(fake, "snooze") end, "snooze")
   T.eq(shown, { "Unsnooze", "1 hour  13:00", "Tomorrow  Mon 09:00", "Custom: hours from now…" })
   T.eq(last(fake, "snooze"), { key = "L:a", preset_id = "at:tomorrow:09:00" })
-  pick = "t3z:unsnooze"
+  pick = "t3code-nvim:unsnooze"
   press("z")
   T.wait(function() return last(fake, "unsnooze") end, "unsnooze")
   T.eq(last(fake, "unsnooze"), { key = "L:a" })
-  pick = "t3z:custom"
+  pick = "t3code-nvim:custom"
   vim.ui.input = function(_, cb) cb(" 3 ") end
   press("z")
   T.wait(function() return #fake:got("snooze") == 2 end, "custom")
@@ -322,7 +322,7 @@ T.test("z: T3's presets from snooze.presets, Unsnooze, and Custom → a span", f
   T.sleep(50)
   T.eq(#fake:got("snooze"), 2)
   fake:on("snooze", function() return nil, { code = -32600, message = "not a duration: soon", data = { kind = "bad_request" } } end)
-  pick = "t3z:custom"
+  pick = "t3code-nvim:custom"
   vim.ui.input = function(_, cb) cb("soon") end
   press("z")
   T.wait(function() return T.notified(notes, "not a duration: soon") end, "the error")
@@ -374,7 +374,7 @@ T.test("n with one reachable machine skips the machine picker; :w launches, then
   vim.cmd("write")
   T.wait(function() return #fake:got("launch") == 2 end, "the retry")
   local p = last(fake, "launch")
-  T.match(p.client_request_id, "^t3z%-nvim%-")
+  T.match(p.client_request_id, "^t3code%-nvim%-")
   T.eq(p.client_request_id, first.client_request_id, "the retry reuses the id")
   p.client_request_id = nil
   T.eq(p, { env = "L", project = "p1", message = "fix the bug", files = { { path = img, name = "shot.png" } } })
@@ -588,7 +588,7 @@ end)
 
 T.test("need_login: the list says so, and :T3Login signs in", function()
   local fake = setup()
-  fake:on("list.sub", function() return nil, { code = -32001, message = "T3 refused t3z's sign-in", data = { kind = "need_login" } } end)
+  fake:on("list.sub", function() return nil, { code = -32001, message = "T3 refused t3code-nvim's sign-in", data = { kind = "need_login" } } end)
   app.start()
   T.wait(function() return list.need_login end, "need_login")
   T.eq(list.footer[1][1], " not signed in — :T3Login")
