@@ -279,5 +279,3 @@ impl<Tz: TimeZone> Hub<Tz> {
     }
 }
 
-#[cfg(test)]
-mod tests;

@@ -78,10 +78,7 @@ impl<Tz: TimeZone> Hub<Tz> {
     }
 
     pub(crate) fn client_frame(&mut self, client: ClientId, frame: Frame) {
-        if !self.clients.contains_key(&client) {
-            // a frame before (or without) ClientConnected: treat it as a new connection
-            self.client_connected(client);
-        }
+        // a frame for a connection the hub doesn't know (never connected, or already gone)
         let Some(c) = self.clients.get_mut(&client) else { return };
         if c.closing {
             return;
