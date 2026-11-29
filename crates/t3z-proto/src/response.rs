@@ -50,6 +50,16 @@ pub struct Projects {
     pub projects: Vec<Map<String, Value>>,
 }
 
+/// `thread.more`'s result: older chat lines, to put above what the client shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct More {
+    /// Markdown lines, oldest first.
+    pub lines: Vec<String>,
+    /// The T3 position of the oldest item read: pass it as the next `thread.more{before}`
+    /// (`0`: nothing older is left).
+    pub first: u64,
+}
+
 /// `launch`'s result.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Launched {

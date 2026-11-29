@@ -120,6 +120,11 @@ fn tool_errors_are_typed() {
     assert_eq!(e.kind(), ErrorKind::T3);
     let p = e.to_proto();
     assert_eq!((p.kind, p.tool.as_deref()), (ErrorKind::T3, Some("old")));
+    // T3's missing-thread failure, by code or by its wording
+    let e = T3Error::from_tool_code("t3_thread_read", Some("thread_not_found"), "Thread 'x' was not found.");
+    assert_eq!(e, T3Error::NotFound("Thread 'x' was not found.".into()));
+    assert_eq!(e.kind(), ErrorKind::NotFound);
+    assert!(matches!(T3Error::from_tool("t3_thread_read", "Thread 'a:b' was not found."), T3Error::NotFound(_)));
     // unknown tools are tool errors too
     assert!(matches!(api.tool("nope", json!({})), Err(T3Error::Tool { .. })));
 }

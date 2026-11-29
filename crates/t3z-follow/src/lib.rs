@@ -431,6 +431,11 @@ impl Follower {
         self.cursor
     }
 
+    /// Whether the server took `afterPosition: -1` (so it isn't an older one).
+    pub fn minus_one_ok(&self) -> bool {
+        self.minus_one_ok
+    }
+
     /// Whether a read from `-1` failed and the follower went on from `0`, the old-server
     /// workaround (which skips item 0).
     pub fn fell_back(&self) -> bool {

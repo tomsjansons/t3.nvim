@@ -455,7 +455,7 @@ impl Board {
     /// Threads without a pane aren't in Zellij's inbox, so the board raises them itself.
     fn notify_unopened(&mut self) {
         let open_tags = thread_panes();
-        // TODO(03): the hub passes whether the thread is seen or snoozed
+        // TODO(07): replaced by t3z-hub's signal engine (seen and snoozed known) with the new inbox
         let ctx = SignalCtx { seen: false, snoozed: false, done_mode: DoneMode::parse(&done_mode()), now: Utc::now() };
         for t in self.sh.all_threads() {
             let tag = t.st("tag").to_string();

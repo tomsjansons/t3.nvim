@@ -6,10 +6,8 @@
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use t3z_model::text::take;
 use t3z_model::Get;
 
-use crate::files::suffix_lower;
 
 /// The image map file.
 #[derive(Clone, Debug)]
@@ -87,13 +85,9 @@ fn set_in(m: &mut Value, section: &str, key: &str, v: Value) {
     m[section][key] = v;
 }
 
-/// `sha1(tid + "\n" + text.trim())`, hex: the `by_text` key.
-pub fn text_key(tid: &str, text: &str) -> String {
-    sha1_smol::Sha1::from(format!("{tid}\n{}", text.trim())).digest().to_string()
-}
+pub use t3z_render::text_key;
 
 /// Where a fetched copy of `remote` on `env_id` lives under `root` (`~/.cache/t3z/remote`).
 pub fn remote_cache_path(root: &Path, env_id: &str, remote: &str) -> PathBuf {
-    let digest = take(&sha1_smol::Sha1::from(format!("{env_id}:{remote}")).digest().to_string(), 16);
-    root.join(format!("{digest}{}", suffix_lower(remote)))
+    root.join(t3z_render::remote_cache_name(env_id, remote))
 }

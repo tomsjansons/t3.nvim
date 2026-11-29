@@ -1137,6 +1137,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "t3z-hub"
+version = "0.2.0"
+dependencies = [
+ "chrono",
+ "proptest",
+ "serde",
+ "serde_json",
+ "t3z-follow",
+ "t3z-lifecycle",
+ "t3z-model",
+ "t3z-proto",
+ "t3z-render",
+ "t3z-signals",
+]
+
+[[package]]
 name = "t3z-lifecycle"
 version = "0.2.0"
 dependencies = [
@@ -1184,6 +1200,7 @@ dependencies = [
  "t3z-mcp",
  "t3z-model",
  "t3z-proto",
+ "t3z-render",
  "tempfile",
  "ureq",
 ]
@@ -1209,6 +1226,7 @@ dependencies = [
  "proptest",
  "regex",
  "serde_json",
+ "sha1_smol",
  "t3z-model",
  "textwrap",
 ]

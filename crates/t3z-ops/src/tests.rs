@@ -66,10 +66,7 @@ exit $(cat "$d/exit" 2>/dev/null || echo 0)
         );
         let bin = dir.path().join("bin");
         std::fs::create_dir_all(&bin).unwrap();
-        let ssh = bin.join("ssh");
-        std::fs::write(&ssh, script).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&bin.join("ssh"), &script);
         FakeSsh { dir }
     }
 
@@ -96,6 +93,21 @@ exit $(cat "$d/exit" 2>/dev/null || echo 0)
 
 fn env(local: bool) -> Env {
     Env { id: if local { "e-local" } else { "e-remote" }.into(), label: "devbox".into(), local }
+}
+
+/// Write an executable script without leaving it open for writing when it is run: to a temp
+/// name, closed, made executable, then renamed into place.
+fn write_script(path: &Path, text: &str) {
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = path.with_extension("tmp");
+    {
+        let mut f = std::fs::File::create(&tmp).unwrap();
+        f.write_all(text.as_bytes()).unwrap();
+        f.sync_all().unwrap();
+    }
+    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::rename(&tmp, path).unwrap();
 }
 
 fn write(dir: &Path, name: &str, data: &[u8]) -> PathBuf {
@@ -213,15 +225,27 @@ fn ssh_timeout() {
     let ssh = FakeSsh::new();
     // a script that hangs
     let slow = ssh.dir.path().join("bin/slow");
-    std::fs::write(&slow, "#!/bin/sh\nexec sleep 5\n").unwrap();
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(&slow, std::fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&slow, "#!/bin/sh\nexec sleep 5\n");
     let mut r = ssh.remote();
     r.program = slow.into();
     r.timeout = std::time::Duration::from_millis(200);
     let d = tempfile::tempdir().unwrap();
     let f = write(d.path(), "a", b"x");
     assert_eq!(r.copy_to("h", &f, "/tmp/t3z/a").unwrap_err().msg(), "timed out");
+}
+
+#[test]
+fn ssh_that_cannot_run_says_so() {
+    let ssh = FakeSsh::new();
+    let mut r = ssh.remote();
+    r.program = ssh.dir.path().join("bin/missing").into();
+    let d = tempfile::tempdir().unwrap();
+    let f = write(d.path(), "a", b"x");
+    let e = r.copy_to("h", &f, "/tmp/t3z/a").unwrap_err();
+    assert!(matches!(e, T3Error::Transport(_)), "{e:?}");
+    assert!(e.msg().starts_with("could not run ") && e.msg().contains("bin/missing"), "{}", e.msg());
+    let e = r.fetch("h", "/x.png", &d.path().join("x.png"), 10).unwrap_err();
+    assert!(e.msg().starts_with("could not run "), "{}", e.msg());
 }
 
 // ── send_with_files ────────────────────────────────────────────────────────

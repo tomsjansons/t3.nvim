@@ -52,16 +52,39 @@ impl SshRemoteFiles {
     }
 }
 
+/// `ETXTBSY`: the program is open for writing somewhere (another thread forked while it was
+/// being written, and the child hasn't exec'd yet).
+const ETXTBSY: i32 = 26;
+
+/// Spawn, retrying a few times on `ETXTBSY`; other failures (and a lasting `ETXTBSY`) are a
+/// transport error naming the program.
+fn spawn(c: &mut Command) -> R<std::process::Child> {
+    let mut tries = 0;
+    loop {
+        match c.spawn() {
+            Ok(child) => return Ok(child),
+            Err(e) if e.raw_os_error() == Some(ETXTBSY) && tries < 5 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_millis(20 * tries));
+            }
+            Err(e) => {
+                let prog = c.get_program().to_string_lossy().into_owned();
+                return Err(T3Error::Transport(format!("could not run {prog}: {e}")));
+            }
+        }
+    }
+}
+
 impl RemoteFiles for SshRemoteFiles {
     fn copy_to(&self, host: &str, local: &Path, remote: &str) -> R<()> {
         let fh = std::fs::File::open(local).map_err(|e| T3Error::Local(e.to_string()))?;
-        let child = self
-            .command(host, &format!("mkdir -p /tmp/t3z && cat > {}", shell_quote(remote)))
-            .stdin(fh)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn();
-        let out = child.ok().and_then(|c| wait_with_timeout(c, self.timeout));
+        let child = spawn(
+            self.command(host, &format!("mkdir -p /tmp/t3z && cat > {}", shell_quote(remote)))
+                .stdin(fh)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped()),
+        )?;
+        let out = wait_with_timeout(child, self.timeout);
         if out.as_ref().map(|o| o.status.success()).unwrap_or(false) {
             return Ok(());
         }
@@ -72,8 +95,8 @@ impl RemoteFiles for SshRemoteFiles {
     fn fetch(&self, host: &str, remote: &str, local: &Path, max_bytes: u64) -> R<()> {
         let q = shell_quote(remote);
         let cmd = format!("test -f {q} && test $(stat -c %s {q}) -le {max_bytes} && cat {q}");
-        let child = self.command(host, &cmd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-        let out = child.ok().and_then(|c| wait_with_timeout(c, self.timeout));
+        let child = spawn(self.command(host, &cmd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))?;
+        let out = wait_with_timeout(child, self.timeout);
         let Some(out) = out else { return Err(T3Error::Transport(format!("fetching {remote} from {host}: timed out"))) };
         if !out.status.success() || out.stdout.is_empty() {
             let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
