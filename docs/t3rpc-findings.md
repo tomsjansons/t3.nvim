@@ -1,14 +1,14 @@
 # T3 terminal RPC: spike findings (chunk 09)
 
-Spike for plan §7 stage 5 and risk §11.1. Probe: `crates/t3z-term/examples/t3rpc_probe.rs`
-(run `cargo run -p t3z-term --example t3rpc_probe -- [--origin URL] [--token-file F] [--observe THREAD TERM]`; flags are documented in its header).
+Spike for plan §7 stage 5 and risk §11.1. Probe: `crates/t3-nvim-term/examples/t3rpc_probe.rs`
+(run `cargo run -p t3-nvim-term --example t3rpc_probe -- [--origin URL] [--token-file F] [--observe THREAD TERM]`; flags are documented in its header).
 Sources: the T3 0.1.13 web bundle (`client/assets/network-*.js`, `utils-*.js`,
 `ThreadTerminalDrawer-*.js`), the server binary's embedded, unminified JS (`strings ~/.t3/runtime/versions/0.1.13/t3`),
 read-only GETs against the local server and one linked environment's relay URL, and a live run of
 the probe.
 
 **How it was verified.** Against the real local server (`127.0.0.1:3773`) the probe only got as
-far as the ticket request, which is refused for t3z's token (see §2). To check the wire framing end
+far as the ticket request, which is refused for t3-nvim's token (see §2). To check the wire framing end
 to end without touching the real server, the probe was run against a **throwaway T3 instance**
 (`t3 serve --base-dir <scratch> --port 37991`, separate `HOME`, its own environment id, no threads,
 no terminals), with a token from `t3 auth session issue --base-dir <scratch> --scope terminal:read`.
@@ -20,7 +20,7 @@ was sent to anything.
 **Endpoint.** `GET /ws?orchestrationProtocol=2&wsTicket=<ticket>` (WebSocket upgrade).
 - Without `orchestrationProtocol=2` the server answers **426** `{code:"orchestration_protocol_incompatible", orchestrationProtocolVersion:2}`. That is the 426 in fact 12, not "WebSocket required".
 - Optional query: `clientSurface`, `clientAppVersion`, `clientDeviceType` (`phone|desktop|tablet|unknown`), `clientOs` (analytics/labels only); `clientCapabilities=a,b` (settings features); `frameParts` (server splits text frames > 48 KiB into parts; don't set it, then every frame is one whole JSON document); `dpop=<proof>` for DPoP-bound tickets.
-- The ticket can also be skipped in favour of `Authorization: Bearer` on the upgrade (`authenticateWebSocketUpgrade` falls back to `authenticateRequest`), but the web client always uses a ticket; t3z should too.
+- The ticket can also be skipped in favour of `Authorization: Bearer` on the upgrade (`authenticateWebSocketUpgrade` falls back to `authenticateRequest`), but the web client always uses a ticket; t3-nvim should too.
 
 **Ticket.** `POST /api/auth/websocket-ticket/rpc` with `Authorization: Bearer <token>`, empty body
 → `200 {ticket, expiresAt}`. TTL is ~60 s, single-route (`audience: "rpc"`; `media` is the other
@@ -78,9 +78,9 @@ The probe uses `subscribeTerminalMetadata` for the list and `terminal.observe` o
 Method → scope (server `ws.ts` table): `terminal.observe`, `subscribeTerminalMetadata` →
 `terminal:read`; `terminal.open|attach|write|resize|clear|close` → `terminal:operate`.
 
-## 2. Can t3z's token get a ticket? Which scopes?
+## 2. Can t3-nvim's token get a ticket? Which scopes?
 
-**No.** t3z's token is an **MCP OAuth client session** (subject `mcp-client`, from
+**No.** t3-nvim's token is an **MCP OAuth client session** (subject `mcp-client`, from
 `/oauth/mcp/*`, scope `orchestration:read orchestration:operate`). The server rejects that subject
 everywhere except `/mcp` (`rejectMcpClientAudience`: "MCP client sessions are only accepted by the
 MCP endpoint"):
@@ -88,7 +88,7 @@ MCP endpoint"):
 - `POST /api/auth/websocket-ticket/rpc` → `401 {"_tag":"EnvironmentAuthInvalidError","reason":"invalid_credential"}` (probe output).
 - Even a ticket would not help: the `/ws` upgrade also runs `rejectMcpClientAudience`.
 
-**Asking `t3z login` for more scopes does not work either.** The MCP authorization server only
+**Asking `t3-nvim login` for more scopes does not work either.** The MCP authorization server only
 supports `orchestration:read` and `orchestration:operate` (`scopes_supported`, `MCP_OAUTH_SCOPES`);
 MCP access levels map to at most `orchestration:*`, `settings:write`, `source-control:write`
 (`full-access`). There is no `terminal:*` in the MCP flow.
@@ -97,19 +97,19 @@ MCP access levels map to at most `orchestration:*`, `settings:write`, `source-co
 or `dpop-access-token`). Scope semantics: `terminal:operate` is the grantable *scope*;
 `terminal:read` is a *permission* implied by it (`AuthScopeImplications[terminal:read] = terminal:operate`).
 A session issued with only `terminal:read` also works for observe (verified). Ways to get one:
-1. **`t3 auth session issue --scope terminal:operate [--scope terminal:read] --ttl 30d --label t3z --token-only`**
+1. **`t3 auth session issue --scope terminal:operate [--scope terminal:read] --ttl 30d --label t3-nvim --token-only`**
    on the machine running the server (local control plane, writes the server's DB; no browser).
    Simplest for the local environment. Shows up under Settings → Access, revocable.
 2. **Pairing credential + token exchange** (what the apps do): a one-time pairing credential
    (Settings → Access "pair a device", `t3 pair`, or `POST /api/auth/pairing-token` with an
    `access:write` session), then
-   `POST /oauth/token` (form-encoded) `{grant_type:"urn:ietf:params:oauth:grant-type:token-exchange", subject_token:<credential>, subject_token_type:"urn:t3:params:oauth:token-type:environment-bootstrap", requested_token_type:"urn:ietf:params:oauth:token-type:access_token", scope:"terminal:operate orchestration:read", client_label:"t3z", client_device_type:"desktop"}`
+   `POST /oauth/token` (form-encoded) `{grant_type:"urn:ietf:params:oauth:grant-type:token-exchange", subject_token:<credential>, subject_token_type:"urn:t3:params:oauth:token-type:environment-bootstrap", requested_token_type:"urn:ietf:params:oauth:token-type:access_token", scope:"terminal:operate orchestration:read", client_label:"t3-nvim", client_device_type:"desktop"}`
    → `{access_token, token_type:"Bearer", expires_in, scope}`. Without a DPoP proof the session is a plain bearer token
-   (not renewable via `accessTokenRenewal`, which is for DPoP pairing-link sessions). A `t3z login --terminals`
+   (not renewable via `accessTokenRenewal`, which is for DPoP pairing-link sessions). A `t3-nvim login --terminals`
    could accept a pairing code/URL the user pastes and do this exchange.
 
-So `t3z` would hold **two credentials**: the MCP token (`/mcp`, unchanged) and a terminal session
-token (`~/.config/t3z/term-token.<env>`), requesting `terminal:operate` (+ `orchestration:read`
+So `t3-nvim` would hold **two credentials**: the MCP token (`/mcp`, unchanged) and a terminal session
+token (`~/.config/t3-nvim/term-token.<env>`), requesting `terminal:operate` (+ `orchestration:read`
 if it ever wants `subscribeThread` over WS).
 
 ## 3. Reaching a linked environment's server
@@ -134,33 +134,33 @@ if it ever wants `subscribeThread` over WS).
   `{type:"unsupported", reason: link_access|version|refused|unreachable}`). The client then does the
   §2 token exchange **at the remote** and connects to the remote's `/ws` directly ("the client tries
   [the urls] itself"). This is how the web app opens linked environments.
-  Consequence: the local credential t3z uses for this needs `access:write` as well as `terminal:operate`.
+  Consequence: the local credential t3-nvim uses for this needs `access:write` as well as `terminal:operate`.
 - **The phone's T3 Connect relay** (`/api/connect/relay-config`, DPoP-bound `dpop-access-token`
-  sessions, `wsTicket` + `dpop` query proofs) is a separate path for devices without a link; t3z
+  sessions, `wsTicket` + `dpop` query proofs) is a separate path for devices without a link; t3-nvim
   does not need it given the tunnel URL plus `pairClient`.
 
 ## 4. Recommendation: build `T3RpcBackend` (a `Stream` backend) now?
 
 **Not yet; keep SSH/Local (`Exec`) as the v1 path, build `T3RpcBackend` as the next optional chunk.**
 The protocol is simple and now known, and the probe is the skeleton of the client. What is missing
-is not protocol but **credentials and user consent**: t3z needs a second, broader token per
+is not protocol but **credentials and user consent**: t3-nvim needs a second, broader token per
 environment (`terminal:operate`, plus `access:write` locally for linked machines), which means a
-new login step, a token store per env, and the user agreeing that t3z holds a token that can type
+new login step, a token store per env, and the user agreeing that t3-nvim holds a token that can type
 into any terminal on the machine. Do it once someone wants terminals on a machine without SSH.
 
-**Design when it is built** (crate `t3z-t3rpc`, sync, `tungstenite` + `rustls` for wss):
-- *Credential:* `t3z login --terminals [--env E]`. Local env: run `t3 auth session issue --scope terminal:operate --scope access:write --label t3z-term --ttl 30d --token-only` (or accept a pasted pairing code and exchange it). Linked env E: open local WS, `peerLinks.pairClient{environmentId:E}`, exchange the credential at `urls[0]/oauth/token` with `scope:"terminal:operate"`, store `{url, token, expiresAt}`. On 401 later, repeat the pairClient step silently.
+**Design when it is built** (crate `t3-nvim-t3rpc`, sync, `tungstenite` + `rustls` for wss):
+- *Credential:* `t3-nvim login --terminals [--env E]`. Local env: run `t3 auth session issue --scope terminal:operate --scope access:write --label t3-nvim-term --ttl 30d --token-only` (or accept a pasted pairing code and exchange it). Linked env E: open local WS, `peerLinks.pairClient{environmentId:E}`, exchange the credential at `urls[0]/oauth/token` with `scope:"terminal:operate"`, store `{url, token, expiresAt}`. On 401 later, repeat the pairClient step silently.
 - *Connection:* ticket (`POST …/websocket-ticket/rpc`, fresh per connect, TTL 60 s) → `wss://<url>/ws?orchestrationProtocol=2&wsTicket=…&clientSurface=cli`. Reconnect with backoff; send `Ping` if no frame for > 45 s (server heartbeats every 20 s).
-- *Open:* `terminal.attach {threadId, terminalId:"t3z-<n>", cwd: <worktree>, worktreePath, cols, rows, resume:false, restartIfNotRunning:true, maxHistoryBytes: 262144, supportsSnapshotSequenceState:false}`. First chunk is `snapshot`; write `snapshot.history` to stdout (screen replay), then stream `output.data`. **Ack every Chunk.** On reconnect: `resume:true` (returns nothing/ends if the terminal was closed meanwhile) plus `maxHistoryBytes` to repaint. `attach` creates the terminal if missing and `cwd` is given, so no separate `open`.
-- *Shared grid:* a terminal has one pty size shared by every viewer (`withSharedGrid`); attach/resize from t3z resizes it for the web app too. Accept that (it is what two web tabs do).
+- *Open:* `terminal.attach {threadId, terminalId:"t3-nvim-<n>", cwd: <worktree>, worktreePath, cols, rows, resume:false, restartIfNotRunning:true, maxHistoryBytes: 262144, supportsSnapshotSequenceState:false}`. First chunk is `snapshot`; write `snapshot.history` to stdout (screen replay), then stream `output.data`. **Ack every Chunk.** On reconnect: `resume:true` (returns nothing/ends if the terminal was closed meanwhile) plus `maxHistoryBytes` to repaint. `attach` creates the terminal if missing and `cwd` is given, so no separate `open`.
+- *Shared grid:* a terminal has one pty size shared by every viewer (`withSharedGrid`); attach/resize from t3-nvim resizes it for the web app too. Accept that (it is what two web tabs do).
 - *Write:* `terminal.write {threadId, terminalId, data}`; `data` ≤ 65 536 **UTF-16 code units** (JS string length), split on char boundaries. Multi-chunk input that is one bracketed paste (`ESC[200~ … ESC[201~`) carries `bracketedPaste: start|continue|end`; other multi-chunk input carries `plainWrite: start|continue|end`; on a failed chunk send `bracketedPaste:"abort"` with `data:"\x1b[201~"` or `plainWrite:"abort"` with `data:""`. Single chunks carry neither. Optional `expectedPid` (from the snapshot, when `supportsConditionalWrites`) guards against typing into a restarted shell.
 - *Resize:* SIGWINCH → `terminal.resize {threadId, terminalId, cols≤1000, rows≤500}`.
-- *Exit:* `exited`/`closed` events or stream Exit end `t3z term`; never call `terminal.close` on exit (the terminal belongs to the thread and survives, like a tmux pane); `t3z term-session --prune` may `close` terminals named `t3z-*` of settled threads, behind the lifecycle policy.
-- *Pty bridge (`t3z term --env E --thread T`):* raw-mode stdin → write queue (one in-flight `write` at a time, coalescing keystrokes); stdout ← output; OSC 133/777 pass through so Zellij attention works; OSC 7 is tracked per env; exit on SIGHUP/write error/`getppid()==1` (fact 9). `TerminalBackend::open` returns `Stream(Box<dyn TermSession>)`; `TermRoute` picks it per machine when a terminal token exists, else SSH.
+- *Exit:* `exited`/`closed` events or stream Exit end `t3-nvim term`; never call `terminal.close` on exit (the terminal belongs to the thread and survives, like a tmux pane); `t3-nvim term-session --prune` may `close` terminals named `t3-nvim-*` of settled threads, behind the lifecycle policy.
+- *Pty bridge (`t3-nvim term --env E --thread T`):* raw-mode stdin → write queue (one in-flight `write` at a time, coalescing keystrokes); stdout ← output; OSC 133/777 pass through so Zellij attention works; OSC 7 is tracked per env; exit on SIGHUP/write error/`getppid()==1` (fact 9). `TerminalBackend::open` returns `Stream(Box<dyn TermSession>)`; `TermRoute` picks it per machine when a terminal token exists, else SSH.
 - *Tests:* a fake `/ws` server in-process (same JSON framing) for attach/ack/resume/write-chunking; property test for the chunk splitter (UTF-16 lengths, marker sequence).
 
 **What to ask T3 for** (none is blocking; each would remove a step):
-1. Let MCP OAuth request `terminal:operate` (an MCP access level or an explicit scope), or accept MCP client sessions on `/api/auth/websocket-ticket` for terminal methods — then one `t3z login` covers both.
-2. Expose linked environments' URLs (and maybe `pairClient`) through MCP (`t3_environment_links`), so t3z need not parse `t3 environment list`.
-3. Or: proxy `terminal.*` for linked environments through the local server's `/ws` (like `peerLinks.subscribeThread`), keyed by `environmentId` — then t3z needs only one local terminal token.
+1. Let MCP OAuth request `terminal:operate` (an MCP access level or an explicit scope), or accept MCP client sessions on `/api/auth/websocket-ticket` for terminal methods — then one `t3-nvim login` covers both.
+2. Expose linked environments' URLs (and maybe `pairClient`) through MCP (`t3_environment_links`), so t3-nvim need not parse `t3 environment list`.
+3. Or: proxy `terminal.*` for linked environments through the local server's `/ws` (like `peerLinks.subscribeThread`), keyed by `environmentId` — then t3-nvim needs only one local terminal token.
 4. Document the `/ws` protocol version and the terminal schemas as a stable contract (they are Effect-RPC internals today).

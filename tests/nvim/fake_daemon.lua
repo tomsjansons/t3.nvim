@@ -1,4 +1,4 @@
--- A fake t3z daemon in the test's own event loop: a Unix socket server speaking JSON-RPC 2.0
+-- A fake t3-nvim daemon in the test's own event loop: a Unix socket server speaking JSON-RPC 2.0
 -- JSON lines, answering from canned handlers and recording every frame it got.
 --
 --   local d = Fake.start(sock, { version = "0.2.0+100" })
@@ -99,7 +99,7 @@ function Fake:handle(c, line)
   elseif msg.method == "hello" then
     table.insert(self.hellos, msg.params)
     if msg.params.version ~= self.version then
-      err = { code = -32002, message = "daemon is t3z " .. self.version, data = { kind = "version" } }
+      err = { code = -32002, message = "daemon is t3-nvim " .. self.version, data = { kind = "version" } }
     else
       result = { version = self.version, protocol = 1, pid = 1 }
     end

@@ -1,0 +1,9 @@
+---
+source: crates/t3-nvim-render/src/md.rs
+expression: "render_md(&it, verbose).unwrap()"
+---
+## › you
+
+long…
+
+*(cut here; `:T3Open` for the rest)*

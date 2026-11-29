@@ -1,30 +1,30 @@
 #!/usr/bin/env bash
 # Opt-in end-to-end test of the Zellij inbox against a real Zellij (plan §8, facts 1-7, 9):
-# a throwaway session `t3zt-inbox-<pid>` with a pty client (`script -qfc`), the real daemon
-# (`t3z serve`) on a fake T3 (the t3z-mcp `fake_server` example), the real `t3z inbox-pane`
-# and `t3z notify-pane`s, and a `t3z ctl --role main --follow` standing in for the T3 tab's
+# a throwaway session `t3nt-inbox-<pid>` with a pty client (`script -qfc`), the real daemon
+# (`t3-nvim serve`) on a fake T3 (the t3-nvim-mcp `fake_server` example), the real `t3-nvim inbox-pane`
+# and `t3-nvim notify-pane`s, and a `t3-nvim ctl --role main --follow` standing in for the T3 tab's
 # Neovim. It checks `list-panes -j` attention fields, the jump, the bounce, mark-seen, a pane
 # closed by hand, a retired thread, and that no pane process outlives the session.
 #
-#   T3Z_ZELLIJ_TESTS=1 tools/zellij-inbox-test
+#   T3_NVIM_ZELLIJ_TESTS=1 tools/zellij-inbox-test
 #
 # Needs zellij >= 0.46.1, script(1), jq, cargo. Touches no other session and no real T3.
-if [ "${T3Z_ZELLIJ_TESTS:-}" != 1 ]; then
-  echo "skip zellij-inbox-test: set T3Z_ZELLIJ_TESTS=1"
+if [ "${T3_NVIM_ZELLIJ_TESTS:-}" != 1 ]; then
+  echo "skip zellij-inbox-test: set T3_NVIM_ZELLIJ_TESTS=1"
   exit 0
 fi
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-(cd "$root" && cargo build -q -p t3z && cargo build -q -p t3z-mcp --example fake_server --features fake)
-BIN=$root/target/debug/t3z
+(cd "$root" && cargo build -q -p t3-nvim && cargo build -q -p t3-nvim-mcp --example fake_server --features fake)
+BIN=$root/target/debug/t3-nvim
 FAKE=$root/target/debug/examples/fake_server
 
-tmp=$(mktemp -d /tmp/t3zt-inbox.XXXXXX)
-S=t3zt-inbox-$$
-export T3Z_SOCKET=$tmp/sock T3Z_CACHE_DIR=$tmp/cache T3Z_TOKEN_FILE=$tmp/token T3Z_CONFIG=$tmp/t3z.toml \
-  T3Z_T3_SETTINGS=$tmp/settings.json T3Z_HOSTS_FILE=$tmp/hosts.json T3Z_SPOOL_DIR=$tmp/spool T3Z_TEST=1
+tmp=$(mktemp -d /tmp/t3nt-inbox.XXXXXX)
+S=t3nt-inbox-$$
+export T3_NVIM_SOCKET=$tmp/sock T3_NVIM_CACHE_DIR=$tmp/cache T3_NVIM_TOKEN_FILE=$tmp/token T3_NVIM_CONFIG=$tmp/t3-nvim.toml \
+  T3_NVIM_T3_SETTINGS=$tmp/settings.json T3_NVIM_HOSTS_FILE=$tmp/hosts.json T3_NVIM_SPOOL_DIR=$tmp/spool T3_NVIM_TEST=1
 unset ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID
-echo tok > "$T3Z_TOKEN_FILE"
+echo tok > "$T3_NVIM_TOKEN_FILE"
 
 FAKE_PID= D_PID= SCRIPT_PID=
 fails=0
@@ -81,9 +81,9 @@ world() {
   jq -n --arg a "$1" --arg b "$2" --arg c "$3" --arg at "$at" --argjson s1 "${4:-false}" '{
     env: "L",
     threads: [
-      {threadId: "t1", title: "t3zt one", status: $a, latestRunId: "r2", updatedAt: $at, projectId: "p1", itemCount: 1, settled: $s1, pendingBackgroundTasks: false},
-      {threadId: "t2", title: "t3zt two", status: $b, latestRunId: "r2", updatedAt: $at, projectId: "p1", itemCount: 1, pendingBackgroundTasks: false},
-      {threadId: "t3", title: "t3zt three", status: $c, latestRunId: "r2", updatedAt: $at, projectId: "p1", itemCount: 1, pendingBackgroundTasks: false}
+      {threadId: "t1", title: "t3nt one", status: $a, latestRunId: "r2", updatedAt: $at, projectId: "p1", itemCount: 1, settled: $s1, pendingBackgroundTasks: false},
+      {threadId: "t2", title: "t3nt two", status: $b, latestRunId: "r2", updatedAt: $at, projectId: "p1", itemCount: 1, pendingBackgroundTasks: false},
+      {threadId: "t3", title: "t3nt three", status: $c, latestRunId: "r2", updatedAt: $at, projectId: "p1", itemCount: 1, pendingBackgroundTasks: false}
     ],
     items: {t1: [{itemId: "a", position: 0, type: "assistant_message", status: "completed", text: "hi"}]}
   }' > "$tmp/world.json.new"
@@ -97,11 +97,11 @@ mkfifo "$tmp/fake.in"
 FAKE_PID=$!
 exec 3> "$tmp/fake.in"
 wait_for 10 "the fake's origin" grep -q http "$tmp/fake.out"
-export T3Z_SERVER_URL; T3Z_SERVER_URL=$(grep -o 'http://[^ ]*' "$tmp/fake.out" | head -1)
+export T3_NVIM_SERVER_URL; T3_NVIM_SERVER_URL=$(grep -o 'http://[^ ]*' "$tmp/fake.out" | head -1)
 
-"$BIN" serve --foreground --socket "$T3Z_SOCKET" 2> "$tmp/daemon.log" &
+"$BIN" serve --foreground --socket "$T3_NVIM_SOCKET" 2> "$tmp/daemon.log" &
 D_PID=$!
-wait_for 10 "the daemon" test -S "$T3Z_SOCKET"
+wait_for 10 "the daemon" test -S "$T3_NVIM_SOCKET"
 
 cat > "$tmp/layout.kdl" <<EOF
 layout {
@@ -138,13 +138,13 @@ world running running running
 three() { [ "$(notifiers 2>/dev/null)" = 3 ]; }
 if wait_for 15 "three notifier panes" three; then ok "three threads, three notifier panes in the inbox tab's stack"; else bad "notifier panes"; dump; fi
 [ "$(active_tab)" = T3 ] && ok "the T3 tab stays active (run --no-focus)" || bad "focus was stolen: $(active_tab)"
-pane_names=$(panes | jq -r '.[] | .title' | grep -c '^● t3zt ' || true)
+pane_names=$(panes | jq -r '.[] | .title' | grep -c '^● t3nt ' || true)
 [ "$pane_names" = 3 ] && ok "panes are named <glyph> <title> [tag]" || { bad "pane names"; dump; }
 
 # turns end after > 10 s (fact 4): t1 done (+ "reply ready"), t2 failed, t3 still working
 sleep 11
 world completed failed running
-ended() { is "t3zt one" NeedsYou && is "t3zt two" Failed; }
+ended() { is "t3nt one" NeedsYou && is "t3nt two" Failed; }
 if wait_for 15 "NeedsYou and Failed" ended; then
   ok "one stack holds several entries: NeedsYou and Failed (facts 2-4)"
 else
@@ -153,7 +153,7 @@ fi
 counts=$(tabs | jq -c '.[] | select(.name == "T3 inbox") | .attention.counts')
 echo "     inbox tab counts: $counts"
 dump | sed 's/^/     /'
-renamed() { panes | jq -r '.[].title' | grep -q '^✗ t3zt two'; }
+renamed() { panes | jq -r '.[].title' | grep -q '^✗ t3nt two'; }
 quiet() { [ "$(noisy)" = 0 ]; }
 if wait_for 10 "panes ignoring their output" quiet; then
   ok "the home pane and notifier panes ignore their redraws (no NewOutput), and 777 still lands"
@@ -182,10 +182,10 @@ wait_for 5 "the bounce" back \
 home=$(pane_of "T3 inbox")
 focused_home=$(panes | jq --argjson h "$home" '.[] | select(.id == $h) | .is_focused')
 [ "$focused_home" = true ] && ok "the inbox tab's focus is back on its home pane" || bad "home not focused in the inbox tab"
-cleared() { ! is "t3zt $1" "$2"; }
+cleared() { ! is "t3nt $1" "$2"; }
 wait_for 5 "t1 cleared" cleared one NeedsYou \
   && ok "the jumped entry is cleared" || { bad "t1 still asks"; dump; }
-is "t3zt two" Failed && ok "the other entries stay (t2 Failed)" || { bad "t2 lost its entry"; dump; }
+is "t3nt two" Failed && ok "the other entries stay (t2 Failed)" || { bad "t2 lost its entry"; dump; }
 
 # seen from a chat: mark-pane-seen clears it from outside (fact 6)
 "$BIN" ctl viewing '{"key": "L:t2", "focused": true}' --role aux --no-spawn > /dev/null
@@ -193,7 +193,7 @@ wait_for 5 "t2 seen" cleared two Failed \
   && ok "viewing t2 marks its pane seen" || { bad "t2 still failed"; dump; }
 
 # the user closes t3's pane: its process goes, and so does the daemon's entry
-p3=$(pane_of "t3zt three")
+p3=$(pane_of "t3nt three")
 Z action close-pane -p "terminal_$p3"
 none() { [ -z "$(ours "$1")" ]; }
 wait_for 5 "t3's notifier to exit" none L:t3 \
@@ -201,7 +201,7 @@ wait_for 5 "t3's notifier to exit" none L:t3 \
 
 # t1 is settled: its pane is retired
 world completed completed running true
-gone() { [ -z "$(pane_of "t3zt $1")" ]; }
+gone() { [ -z "$(pane_of "t3nt $1")" ]; }
 wait_for 15 "t1 retired" gone one \
   && ok "a settled thread's pane is retired" || { bad "t1's pane stayed"; dump; }
 
@@ -216,7 +216,7 @@ if wait_for 10 "pane processes to exit" no_panes; then
 else
   bad "orphans: $(ours notify-pane) $(ours inbox-pane)"
 fi
-# the test's own stand-in for Neovim isn't a t3z pane process: just stop it
+# the test's own stand-in for Neovim isn't a t3-nvim pane process: just stop it
 for p in $(ours " ctl " | cut -d' ' -f1); do echo "     (stopping the main stand-in, pid $p)"; kill "$p" 2>/dev/null || true; done
 zellij list-sessions --short --no-formatting 2>/dev/null | grep -qx "$S" && bad "the session is still listed" || ok "the session is gone"
 if wait_for 10 "the daemon to drop the session" grep -q "inbox: session (none)" "$tmp/daemon.log"; then

@@ -11,7 +11,7 @@
 --   * when the shown thread turns needs_you, its questions are asked, unless you are typing
 --     in its reply: then its bar says so.
 --
--- As `main` (opts.main, or $T3Z_ROLE=main: the T3 tab of `t3z up`) it takes the whole tab;
+-- As `main` (opts.main, or $T3_NVIM_ROLE=main: the T3 tab of `t3-nvim up`) it takes the whole tab;
 -- otherwise it opens in a new one.
 local client = require("t3.client")
 local list = require("t3.list")
@@ -255,7 +255,7 @@ function A.draft(env, project)
   if not (d and vim.api.nvim_buf_is_valid(d.ibuf)) then
     -- the id T3 dedupes launches by: kept until it starts, so a retry can't start a second one
     d = { env = env, project = project, draft = true,
-          request_id = string.format("t3z-nvim-%d-%x-%04x", vim.uv.os_getpid(), vim.uv.hrtime(), math.random(0, 0xffff)) }
+          request_id = string.format("t3-nvim-%d-%x-%04x", vim.uv.os_getpid(), vim.uv.hrtime(), math.random(0, 0xffff)) }
     reply.make_buffer(d, name, function() A.launch(d) end)
     A.drafts[name] = d
   end
@@ -340,7 +340,7 @@ local hooked
 --- Open the app. opts: { main? }. Already open: go to its tab.
 function A.start(opts)
   opts = opts or {}
-  local main = opts.main or vim.env.T3Z_ROLE == "main"
+  local main = opts.main or vim.env.T3_NVIM_ROLE == "main"
   local c = conn()
   if main then c:set_role("main") end
   listen(c)

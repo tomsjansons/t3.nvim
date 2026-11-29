@@ -4,7 +4,7 @@ use libfuzzer_sys::fuzz_target;
 use serde_json::{json, Value};
 
 struct Echo;
-impl t3z_render::ImageResolver for Echo {
+impl t3_nvim_render::ImageResolver for Echo {
     fn resolve(&mut self, path: &str) -> Option<String> {
         (path.len() % 2 == 0).then(|| format!("/cache{path}"))
     }
@@ -15,11 +15,11 @@ impl t3z_render::ImageResolver for Echo {
 
 fn check(it: &Value) {
     for verbose in [false, true] {
-        if let Some(md) = t3z_render::render_md(it, verbose) {
-            let _ = t3z_render::rewrite_images(md, it, &mut Echo);
+        if let Some(md) = t3_nvim_render::render_md(it, verbose) {
+            let _ = t3_nvim_render::rewrite_images(md, it, &mut Echo);
         }
     }
-    let _ = t3z_render::is_final(it);
+    let _ = t3_nvim_render::is_final(it);
 }
 
 fuzz_target!(|data: &[u8]| {

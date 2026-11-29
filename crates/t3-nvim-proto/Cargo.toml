@@ -1,0 +1,18 @@
+[package]
+name = "t3-nvim-proto"
+description = "t3-nvim's daemon/client protocol: JSON-RPC 2.0 frames, typed requests and events, a JSON-lines codec"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+t3-nvim-model.workspace = true
+chrono = { workspace = true, features = ["serde"] }
+schemars = { workspace = true }
+serde.workspace = true
+# float_roundtrip: a number decodes to exactly the f64 that was encoded, so frames round-trip
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

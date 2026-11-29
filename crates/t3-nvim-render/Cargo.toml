@@ -1,0 +1,16 @@
+[package]
+name = "t3-nvim-render"
+description = "t3-nvim's pure transcript rendering: items as markdown, and image-line rewriting"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+t3-nvim-model.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+sha1_smol.workspace = true
+
+[dev-dependencies]
+insta.workspace = true
+proptest.workspace = true

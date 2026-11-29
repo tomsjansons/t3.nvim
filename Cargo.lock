@@ -1152,7 +1152,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "t3z"
+name = "t3-nvim"
 version = "0.2.0"
 dependencies = [
  "chrono",
@@ -1160,18 +1160,18 @@ dependencies = [
  "libc",
  "regex",
  "serde_json",
- "t3z-daemon",
- "t3z-lifecycle",
- "t3z-mcp",
- "t3z-model",
- "t3z-proto",
- "t3z-signals",
- "t3z-term",
+ "t3-nvim-daemon",
+ "t3-nvim-lifecycle",
+ "t3-nvim-mcp",
+ "t3-nvim-model",
+ "t3-nvim-proto",
+ "t3-nvim-signals",
+ "t3-nvim-term",
  "tempfile",
 ]
 
 [[package]]
-name = "t3z-daemon"
+name = "t3-nvim-daemon"
 version = "0.2.0"
 dependencies = [
  "base64",
@@ -1179,94 +1179,94 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
- "t3z-hub",
- "t3z-inbox",
- "t3z-inbox-zellij",
- "t3z-lifecycle",
- "t3z-mcp",
- "t3z-model",
- "t3z-ops",
- "t3z-proto",
- "t3z-signals",
- "t3z-term",
+ "t3-nvim-hub",
+ "t3-nvim-inbox",
+ "t3-nvim-inbox-zellij",
+ "t3-nvim-lifecycle",
+ "t3-nvim-mcp",
+ "t3-nvim-model",
+ "t3-nvim-ops",
+ "t3-nvim-proto",
+ "t3-nvim-signals",
+ "t3-nvim-term",
  "tempfile",
  "toml",
 ]
 
 [[package]]
-name = "t3z-follow"
+name = "t3-nvim-follow"
 version = "0.2.0"
 dependencies = [
  "chrono",
  "proptest",
  "serde_json",
- "t3z-model",
- "t3z-render",
+ "t3-nvim-model",
+ "t3-nvim-render",
 ]
 
 [[package]]
-name = "t3z-hub"
+name = "t3-nvim-hub"
 version = "0.2.0"
 dependencies = [
  "chrono",
  "proptest",
  "serde",
  "serde_json",
- "t3z-follow",
- "t3z-lifecycle",
- "t3z-model",
- "t3z-proto",
- "t3z-render",
- "t3z-signals",
+ "t3-nvim-follow",
+ "t3-nvim-lifecycle",
+ "t3-nvim-model",
+ "t3-nvim-proto",
+ "t3-nvim-render",
+ "t3-nvim-signals",
 ]
 
 [[package]]
-name = "t3z-inbox"
+name = "t3-nvim-inbox"
 version = "0.2.0"
 dependencies = [
- "t3z-model",
- "t3z-signals",
+ "t3-nvim-model",
+ "t3-nvim-signals",
 ]
 
 [[package]]
-name = "t3z-inbox-zellij"
+name = "t3-nvim-inbox-zellij"
 version = "0.2.0"
 dependencies = [
  "proptest",
  "regex",
  "serde_json",
- "t3z-inbox",
- "t3z-model",
- "t3z-signals",
+ "t3-nvim-inbox",
+ "t3-nvim-model",
+ "t3-nvim-signals",
 ]
 
 [[package]]
-name = "t3z-lifecycle"
+name = "t3-nvim-lifecycle"
 version = "0.2.0"
 dependencies = [
  "chrono",
  "proptest",
  "serde",
  "serde_json",
- "t3z-model",
+ "t3-nvim-model",
 ]
 
 [[package]]
-name = "t3z-mcp"
+name = "t3-nvim-mcp"
 version = "0.2.0"
 dependencies = [
  "base64",
  "libc",
  "serde_json",
  "sha2",
- "t3z-model",
- "t3z-proto",
+ "t3-nvim-model",
+ "t3-nvim-proto",
  "ureq",
  "url",
 ]
 
 [[package]]
-name = "t3z-model"
+name = "t3-nvim-model"
 version = "0.2.0"
 dependencies = [
  "chrono",
@@ -1279,22 +1279,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "t3z-ops"
+name = "t3-nvim-ops"
 version = "0.2.0"
 dependencies = [
  "mime_guess",
  "serde_json",
  "sha1_smol",
- "t3z-mcp",
- "t3z-model",
- "t3z-proto",
- "t3z-render",
+ "t3-nvim-mcp",
+ "t3-nvim-model",
+ "t3-nvim-proto",
+ "t3-nvim-render",
  "tempfile",
  "ureq",
 ]
 
 [[package]]
-name = "t3z-proto"
+name = "t3-nvim-proto"
 version = "0.2.0"
 dependencies = [
  "chrono",
@@ -1302,12 +1302,12 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
- "t3z-model",
+ "t3-nvim-model",
  "thiserror",
 ]
 
 [[package]]
-name = "t3z-render"
+name = "t3-nvim-render"
 version = "0.2.0"
 dependencies = [
  "insta",
@@ -1315,31 +1315,31 @@ dependencies = [
  "regex",
  "serde_json",
  "sha1_smol",
- "t3z-model",
+ "t3-nvim-model",
 ]
 
 [[package]]
-name = "t3z-signals"
+name = "t3-nvim-signals"
 version = "0.2.0"
 dependencies = [
  "chrono",
  "proptest",
  "serde",
  "serde_json",
- "t3z-model",
+ "t3-nvim-model",
 ]
 
 [[package]]
-name = "t3z-term"
+name = "t3-nvim-term"
 version = "0.2.0"
 dependencies = [
  "chrono",
  "proptest",
  "serde",
  "serde_json",
- "t3z-lifecycle",
- "t3z-model",
- "t3z-ops",
+ "t3-nvim-lifecycle",
+ "t3-nvim-model",
+ "t3-nvim-ops",
  "tempfile",
  "toml",
  "tungstenite",

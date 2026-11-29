@@ -1,0 +1,20 @@
+[package]
+name = "t3-nvim-ops"
+description = "t3-nvim's side effects around a send: T3 attachment uploads, SSH copies and fetches, the image map"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+t3-nvim-model.workspace = true
+t3-nvim-mcp.workspace = true
+t3-nvim-proto.workspace = true
+t3-nvim-render.workspace = true
+mime_guess = "2"
+serde_json.workspace = true
+sha1_smol.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+t3-nvim-mcp = { workspace = true, features = ["fake"] }
+tempfile.workspace = true
