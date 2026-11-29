@@ -6,7 +6,7 @@ use serde_json::Value;
 pub type ClientId = u64;
 
 /// One pane as `initial_state` or `list-panes -j` describes it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PaneInfo {
     /// Its terminal pane id (`terminal_<id>`).
     pub id: u32,
@@ -14,6 +14,11 @@ pub struct PaneInfo {
     pub tab: u32,
     /// Its title.
     pub title: String,
+    /// Its attention status (`NeedsYou`, `Failed`, `Done`, `Idle`, `NewOutput`, …; empty when
+    /// not reported, as in `initial_state`).
+    pub status: String,
+    /// It ignores new output (`None`: not reported).
+    pub ignore_output: Option<bool>,
 }
 
 /// What `zellij events` reported (the types t3z asks for).
@@ -86,6 +91,8 @@ fn pane_info(p: &Value) -> Option<PaneInfo> {
         id: terminal_id(id)?,
         tab: u32_of(p.get("tab_id"))?,
         title: p.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
+        status: p.pointer("/attention/status").and_then(Value::as_str).unwrap_or("").to_string(),
+        ignore_output: p.pointer("/attention/ignore_output").and_then(Value::as_bool),
     })
 }
 
@@ -143,7 +150,7 @@ mod tests {
         assert_eq!(
             parse_event(init),
             Some(ZEvent::Initial {
-                panes: vec![PaneInfo { id: 0, tab: 0, title: "main".into() }],
+                panes: vec![PaneInfo { id: 0, tab: 0, title: "main".into(), ..Default::default() }],
                 clients: vec![(1, Some(0), Some(0))]
             })
         );
@@ -179,9 +186,11 @@ mod tests {
         let j = r#"[{"id":0,"is_plugin":false,"title":"main","tab_id":0,"exited":false},
                     {"id":2,"is_plugin":true,"title":"bar","tab_id":0},
                     {"id":3,"is_plugin":false,"title":"x [abcd1234]","tab_id":1,"exited":true},
-                    {"id":4,"is_plugin":false,"title":"y [abcd1235]","tab_id":1}]"#;
+                    {"id":4,"is_plugin":false,"title":"y [abcd1235]","tab_id":1,"attention":{"status":"NeedsYou","ignore_output":false}}]"#;
         let p = parse_list_panes(j).unwrap();
-        assert_eq!(p, vec![PaneInfo { id: 0, tab: 0, title: "main".into() }, PaneInfo { id: 4, tab: 1, title: "y [abcd1235]".into() }]);
+        assert_eq!(p[0], PaneInfo { id: 0, tab: 0, title: "main".into(), ..Default::default() });
+        assert_eq!(p[1], PaneInfo { id: 4, tab: 1, title: "y [abcd1235]".into(), status: "NeedsYou".into(), ignore_output: Some(false) });
+        assert_eq!(p.len(), 2);
         assert_eq!(parse_list_panes(""), None);
         assert_eq!(parse_created("terminal_12\n"), Some(12));
         assert_eq!(parse_created("plugin_1"), None);

@@ -34,8 +34,9 @@ t3z list [--all]      # status of every thread on every machine (no daemon neede
 t3z login             # sign t3z in to T3
 ```
 
-Run from inside another Zellij session, `t3z up` switches to `t3` if it exists, else adds the
-two T3 tabs to the session you're in.
+Run from inside Zellij, `t3z up` goes to the T3 tab if the session you're in has one, else
+switches to `t3` if it exists, else adds the two T3 tabs to the session you're in. `--fresh`
+refuses to run inside the session it would kill.
 
 ### The layout
 
@@ -108,7 +109,7 @@ client that writes the thread's signals to its own terminal, where Zellij reads 
 
 | T3 | signal | Zellij inbox |
 |---|---|---|
-| turn started | `OSC 133;A`, `B`, `E;<title>`, `C` | (marks the pane's command as running) |
+| turn started | `OSC 133;A`, `B`, `E;<title>`, `C` | none: Working isn't reported by Zellij 0.46.1 (it only records the running turn, which Done needs) |
 | turn finished | `OSC 133;D;0` + `OSC 777;notify;…;reply ready` | Needs You |
 | agent asks a question | `OSC 777;notify` | Needs You |
 | usage limit reached | `OSC 777;notify` | Needs You |
@@ -117,6 +118,9 @@ client that writes the thread's signals to its own terminal, where Zellij reads 
 - **Jumping.** `go-to-next-attention` (or picking an entry) focuses a notifier pane; t3z sees
   that in `zellij events`, opens the thread in the T3 tab's Neovim, and bounces focus back
   (inbox home pane, then Neovim). The inbox tab flashes for a moment; only that entry clears.
+  Opening the inbox tab by hand is no jump, unless the pane it focuses is an entry that asks.
+- Notifier panes and the home pane ignore their own output (`ignore-pane-output`), so their
+  redraws never show as new output.
 - **Seen.** A thread whose chat is in a focused Neovim window, in a tab some client shows,
   raises no notifications, and opening it clears its entry (`mark-pane-seen`).
 - **Snoozed** threads (T3's `snoozedUntil`) only raise real questions.
@@ -149,9 +153,11 @@ always connected, so it lives as long as the session.
 
 Each client speaks for the t3z binary it was started from. When a client of a newer build
 connects, the older daemon is asked to finish in-flight sends and make way, and the new one
-starts. Inbox panes re-run themselves as the new binary. A Neovim started before a rebuild is
-told to restart (the message names both versions). After an upgrade, `t3z up --fresh` rebuilds
-the session so the layout points at the new binary.
+starts. An inbox pane that meets a newer daemon re-runs itself as the daemon's executable when
+that is another build than its own; otherwise (its own binary was rebuilt in place) it says
+"t3z was updated: run `t3z up --fresh`" and checks again every 30 s. A Neovim started before a
+rebuild is told to restart (the message names both versions). After an upgrade, `t3z up
+--fresh`, run from outside the session, rebuilds it so the layout points at the new binary.
 
 ## Layout of the code
 
@@ -173,9 +179,7 @@ inbox's attention fields, jumps, the bounce and that nothing outlives the sessio
   waiting / limited, and some of their threads (those with linked PRs, it seems) can't be read
   through the link at all (counted at the bottom of the list).
 - A linked machine on an older T3 server may refuse some calls ("did not match this version").
-- Zellij shows no "working" state for notifier panes (it records the running turn, which Done
-  needs, but reports Idle); a pane that redraws after being seen shows as "new output" in the
-  tab's counts, which `go-to-next-attention` ignores.
-- Switching to the "T3 inbox" tab by hand can count as a jump to whichever notifier pane that
-  tab last focused, and bounce you back.
+- Working isn't reported by Zellij 0.46.1: a working thread's notifier pane shows Idle.
+- Opening the "T3 inbox" tab by hand while the pane it last focused is an entry that asks
+  counts as a jump to it (and bounces you back).
 - Polling: `/mcp` has no push.

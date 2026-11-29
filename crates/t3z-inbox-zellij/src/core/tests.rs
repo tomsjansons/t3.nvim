@@ -26,7 +26,7 @@ fn ctx(panes: &[(&str, &[u32])]) -> InboxContext {
 
 fn initial() -> ZEvent {
     ZEvent::Initial {
-        panes: vec![PaneInfo { id: MAIN, tab: 0, title: "nvim".into() }, PaneInfo { id: HOME, tab: INBOX_TAB, title: "T3 inbox".into() }],
+        panes: vec![PaneInfo { id: MAIN, tab: 0, title: "nvim".into(), ..Default::default() }, PaneInfo { id: HOME, tab: INBOX_TAB, title: "T3 inbox".into(), ..Default::default() }],
         clients: vec![(1, Some(0), Some(MAIN))],
     }
 }
@@ -37,8 +37,23 @@ fn ready() -> Core {
     let out = c.handle(0, Input::Context(ctx(&[])));
     assert_eq!(out, [Action::Session(Some("s".into()))]);
     let out = c.handle(0, Input::Event(initial()));
-    assert_eq!(out, [Action::Emit(InboxEvent::Visibility { pane_id: MAIN, active: true })]);
+    assert_eq!(out, [Action::ListPanes, Action::Emit(InboxEvent::Visibility { pane_id: MAIN, active: true })]);
+    // the home pane doesn't ignore its output yet: it is told to, once
+    assert_eq!(c.handle(0, Input::Panes(Some(listed(&[])))), [Action::IgnoreOutput(HOME)]);
+    assert!(c.handle(0, Input::Panes(Some(listed(&[])))).is_empty(), "not toggled back");
     c
+}
+
+/// `list-panes`: main and home (not ignoring output), plus notifier panes `(id, status)`.
+fn listed(extra: &[(u32, &str)]) -> Vec<PaneInfo> {
+    let mut v = vec![
+        PaneInfo { id: MAIN, tab: 0, title: "nvim".into(), status: "Idle".into(), ignore_output: Some(false) },
+        PaneInfo { id: HOME, tab: INBOX_TAB, title: "T3 inbox".into(), status: "NewOutput".into(), ignore_output: Some(false) },
+    ];
+    for (id, st) in extra {
+        v.push(PaneInfo { id: *id, tab: INBOX_TAB, title: format!("x [0000000{id}]"), status: st.to_string(), ignore_output: Some(false) });
+    }
+    v
 }
 
 /// Track `t` and answer its `zellij run` with `pane`.
@@ -46,7 +61,7 @@ fn tracked(c: &mut Core, now: Ms, t: &str, pane: u32) {
     let out = c.handle(now, Input::Track(key(t), entry(t, State::Running)));
     assert!(matches!(&out[..], [Action::Spawn { key: k, tab: INBOX_TAB, .. }] if *k == key(t)), "{out:?}");
     let out = c.handle(now, Input::Spawned(key(t), Some(pane)));
-    assert!(out.is_empty(), "{out:?}");
+    assert_eq!(out, [Action::IgnoreOutput(pane)], "a new pane ignores its output");
 }
 
 fn focus(pane: u32, tab: u32) -> Input {
@@ -58,7 +73,7 @@ fn a_tracked_thread_gets_a_named_pane() {
     let mut c = ready();
     let out = c.handle(5, Input::Track(key("t1"), entry("t1", State::Running)));
     assert_eq!(out, [Action::Spawn { key: key("t1"), tab: INBOX_TAB, name: format!("● title t1 [{}]", key("t1").tag()) }]);
-    assert!(c.handle(6, Input::Spawned(key("t1"), Some(7))).is_empty(), "already named so");
+    assert_eq!(c.handle(6, Input::Spawned(key("t1"), Some(7))), [Action::IgnoreOutput(7)], "already named so");
     assert_eq!(c.key_of(7), Some(&key("t1")));
     // its state changes: the pane is renamed, once
     let out = c.handle(7, Input::Update(key("t1"), entry("t1", State::NeedsYou)));
@@ -94,6 +109,24 @@ fn a_jump_is_debounced_then_bounces() {
     c.handle(1132, focus(MAIN, 0));
     let out = c.handle(1300, Input::Tick);
     assert!(!out.iter().any(|a| matches!(a, Action::Emit(InboxEvent::Activated(_)) | Action::Focus(_))), "{out:?}");
+}
+
+#[test]
+fn opening_the_inbox_tab_by_hand_is_no_jump() {
+    let mut c = ready();
+    tracked(&mut c, 0, "t1", 7);
+    tracked(&mut c, 0, "t2", 8);
+    // the tab's focus sits on the newest notifier (run --stacked moved it there); a click on
+    // the tab focuses it, once
+    c.handle(1000, Input::Event(ZEvent::TabFocused { client: 1, tab: INBOX_TAB }));
+    c.handle(1001, focus(8, INBOX_TAB));
+    let out = c.handle(1200, Input::Tick);
+    assert!(!out.iter().any(|a| matches!(a, Action::Emit(InboxEvent::Activated(_)) | Action::Focus(_))), "{out:?}");
+    // a jump to an entry that asks may focus it only once: that is a jump
+    c.handle(2000, Input::Signal(key("t2"), Attention::NeedsYou { title: "x".into(), body: "y".into() }));
+    c.handle(2001, focus(8, INBOX_TAB));
+    let out = c.handle(2200, Input::Tick);
+    assert_eq!(out, [Action::Emit(InboxEvent::Activated(key("t2"))), Action::Focus(HOME), Action::Focus(MAIN)]);
 }
 
 #[test]
@@ -164,14 +197,18 @@ fn a_failed_run_untracks() {
 fn hellos_adopt_panes_and_close_duplicates() {
     let mut c = ready();
     // after a restart: t1's old pane says hello (no track), the hub sends its entry later
-    assert!(c.handle(0, Input::Context(ctx(&[("t1", &[5])]))).is_empty());
+    assert_eq!(c.handle(0, Input::Context(ctx(&[("t1", &[5])]))), [Action::ListPanes]);
     assert_eq!(c.key_of(5), Some(&key("t1")));
+    // it still shows a failure, and doesn't ignore output yet
+    assert_eq!(c.handle(0, Input::Panes(Some(listed(&[(5, "Failed")])))), [Action::IgnoreOutput(5)]);
+    assert!(c.slots()[&key("t1")].alert, "its attention, as Zellij shows it");
     assert_eq!(c.handle(1, Input::Update(key("t1"), entry("t1", State::Done))), [Action::Rename { pane: 5, name: format!("✓ title t1 [{}]", key("t1").tag()) }]);
     // a second pane for it: closed
     assert_eq!(c.handle(2, Input::Context(ctx(&[("t1", &[5, 6])]))), [Action::Close(6)]);
     // a pane made while the old one reconnected: the old one wins
     c.handle(3, Input::Track(key("t2"), entry("t2", State::Running)));
-    assert!(c.handle(4, Input::Context(ctx(&[("t1", &[5]), ("t2", &[8])]))).iter().any(|a| matches!(a, Action::Rename { pane: 8, .. })));
+    let out = c.handle(4, Input::Context(ctx(&[("t1", &[5]), ("t2", &[8])])));
+    assert!(out.iter().any(|a| matches!(a, Action::Rename { pane: 8, .. })), "{out:?}");
     assert_eq!(c.handle(5, Input::Spawned(key("t2"), Some(9))), [Action::Close(9)]);
     assert_eq!(c.key_of(8), Some(&key("t2")));
 }
@@ -213,16 +250,17 @@ fn seen_quiet_entries_retire_after_a_while() {
 fn orphans_are_closed_once_at_startup() {
     let mut c = ready();
     tracked(&mut c, 0, "t1", 7);
-    assert_eq!(c.next_wake(), Some(10_000));
-    assert_eq!(c.handle(10_000, Input::Tick), [Action::ListPanes]);
+    assert_eq!(c.next_wake(), Some(25_000), "after the hub's re-adoption grace");
+    assert!(Config::default().orphan_grace > READOPT_GRACE_SECS as Ms * 1000);
+    assert_eq!(c.handle(25_000, Input::Tick), [Action::ListPanes]);
     let panes = vec![
-        PaneInfo { id: HOME, tab: INBOX_TAB, title: "T3 inbox".into() },
-        PaneInfo { id: 7, tab: INBOX_TAB, title: format!("● x [{}]", key("t1").tag()) },
-        PaneInfo { id: 20, tab: INBOX_TAB, title: "✓ old [0badc0de]".into() },
-        PaneInfo { id: 21, tab: INBOX_TAB, title: "a shell".into() },
-        PaneInfo { id: 22, tab: 0, title: "elsewhere [0badc0df]".into() },
+        PaneInfo { id: HOME, tab: INBOX_TAB, title: "T3 inbox".into(), ..Default::default() },
+        PaneInfo { id: 7, tab: INBOX_TAB, title: format!("● x [{}]", key("t1").tag()), ..Default::default() },
+        PaneInfo { id: 20, tab: INBOX_TAB, title: "✓ old [0badc0de]".into(), ..Default::default() },
+        PaneInfo { id: 21, tab: INBOX_TAB, title: "a shell".into(), ..Default::default() },
+        PaneInfo { id: 22, tab: 0, title: "elsewhere [0badc0df]".into(), ..Default::default() },
     ];
-    assert_eq!(c.handle(10_001, Input::Panes(Some(panes))), [Action::Close(20)]);
+    assert_eq!(c.handle(25_001, Input::Panes(Some(panes))), [Action::Close(20)]);
     assert_eq!(c.next_wake(), None);
     // a later session change doesn't check again
     c.handle(20_000, Input::Context(InboxContext::default()));

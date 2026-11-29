@@ -50,6 +50,7 @@ mod signals;
 mod timers;
 
 pub use calls::{op_timeout, GRACE};
+pub use signals::{PENDING_CAP, READOPT_GRACE};
 pub use io::{ClientId, Corr, Effect, ErrorInfo, InboxEvent, Input, InputKind, Lane, Op, Persist};
 
 /// Turns an attention into the escape sequences a key's notifier pane writes to its terminal.
@@ -81,6 +82,8 @@ pub struct HubConfig<Tz: TimeZone> {
     pub version: String,
     /// The daemon's process id (for `hello` and `status`).
     pub pid: u32,
+    /// The daemon's executable (for `hello` and `status`).
+    pub exe: Option<String>,
     /// The user's time zone, for snooze presets (`chrono::Local` in the daemon).
     pub tz: Tz,
     /// How finished turns are reported (`T3Z_DONE`).
@@ -124,6 +127,7 @@ impl<Tz: TimeZone> HubConfig<Tz> {
         HubConfig {
             version: version.into(),
             pid,
+            exe: None,
             tz,
             done_mode: DoneMode::NeedsYou,
             local_every: Duration::from_secs(2),

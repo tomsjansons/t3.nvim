@@ -8,6 +8,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use t3z_model::{State, ThreadKey};
 
+/// How long after a daemon start a busy thread's old entry (its notifier pane) gets to
+/// reconnect before the hub makes a new one. An inbox's own startup cleanup of leftover
+/// entries must wait longer than this.
+pub const READOPT_GRACE_SECS: i64 = 20;
+
 /// What a thread's inbox entry shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InboxEntry {

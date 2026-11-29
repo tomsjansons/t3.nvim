@@ -22,6 +22,9 @@ pub struct Welcome {
     pub protocol: u32,
     /// The daemon's process id.
     pub pid: u32,
+    /// The t3z executable the daemon runs (a client of an older build can re-run itself as it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exe: Option<String>,
 }
 
 /// One choice in `snooze.presets`' result.
@@ -94,6 +97,9 @@ pub struct Status {
     /// T3 accepts t3z's token (false after the environment list was refused for it; `login`).
     #[serde(default = "yes")]
     pub signed_in: bool,
+    /// The t3z executable it runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exe: Option<String>,
 }
 
 fn yes() -> bool {

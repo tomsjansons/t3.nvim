@@ -216,6 +216,7 @@ struct Daemon {
 fn hub_config(cfg: &DaemonConfig) -> HubConfig<chrono::Local> {
     let mut h = HubConfig::new(cfg.version.clone(), std::process::id(), chrono::Local);
     h.done_mode = cfg.done_mode;
+    h.exe = crate::client::daemon_program().ok().map(|p| p.to_string_lossy().into_owned());
     h.idle_exit = cfg.idle_exit;
     h.persist_every = cfg.persist_every;
     h.queue = cfg.queue;

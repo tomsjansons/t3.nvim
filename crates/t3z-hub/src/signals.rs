@@ -39,7 +39,7 @@ use t3z_signals::{Attention, Baseline, Ctx, Snapshot, Tracker};
 pub const PENDING_CAP: usize = 32;
 
 /// How long after a start a busy thread's pane gets to reconnect before a new one is made.
-pub const READOPT_GRACE: chrono::Duration = chrono::Duration::seconds(20);
+pub const READOPT_GRACE: chrono::Duration = chrono::Duration::seconds(t3z_signals::inbox::READOPT_GRACE_SECS);
 
 /// The signal engine's state.
 #[derive(Debug, Default)]
@@ -202,11 +202,17 @@ impl<Tz: TimeZone> Hub<Tz> {
         if self.signals.context.as_ref() != Some(&ctx) {
             self.signals.context = Some(ctx.clone());
             self.out.push(Effect::InboxContext(ctx));
+            // another session may give waiting keys a recipient
+            let waiting: Vec<ThreadKey> = self.signals.pending.keys().cloned().collect();
+            for k in waiting {
+                self.flush_pending(&k);
+            }
         }
     }
 
-    /// A notifier pane said hello for the key: it is the key's entry, and its OSC recipient
-    /// while it is the first one connected. Attentions waiting for it go out now.
+    /// A notifier pane said hello for the key: it is the key's entry, and a claimant of its
+    /// OSC role (see [`Hub::osc_recipient`]). Call [`Hub::flush_pending`] once the context is
+    /// refreshed.
     pub(crate) fn pane_hello(&mut self, key: &ThreadKey, client: ClientId) {
         self.signals.readopt.remove(key);
         self.signals.dismissed.remove(key);
@@ -215,15 +221,22 @@ impl<Tz: TimeZone> Hub<Tz> {
         if !q.contains(&client) {
             q.push(client);
         }
-        if self.osc_recipient(key) == Some(client) {
-            let waiting: Vec<Attention> = self.signals.pending.remove(key).map(Vec::from).unwrap_or_default();
-            for a in &waiting {
-                self.osc_send(key, a);
-            }
-            if self.signals.seen.contains(key) && !waiting.is_empty() {
-                // what just landed is already on screen
-                self.out.push(Effect::InboxSeen { key: key.clone() });
-            }
+    }
+
+    /// Attentions waiting for the key's pane go out, if it has a recipient now. The inbox
+    /// hears them too (a re-adopted entry's state), and a key on screen is seen again.
+    pub(crate) fn flush_pending(&mut self, key: &ThreadKey) {
+        if self.osc_recipient(key).is_none() {
+            return;
+        }
+        let waiting: Vec<Attention> = self.signals.pending.remove(key).map(Vec::from).unwrap_or_default();
+        for a in &waiting {
+            self.osc_send(key, a);
+            self.out.push(Effect::InboxSignal { key: key.clone(), attention: a.clone() });
+        }
+        if self.signals.seen.contains(key) && !waiting.is_empty() {
+            // what just landed is already on screen
+            self.out.push(Effect::InboxSeen { key: key.clone() });
         }
     }
 
@@ -243,15 +256,25 @@ impl<Tz: TimeZone> Hub<Tz> {
         self.signals.readopt.remove(key);
     }
 
-    /// The key's OSC recipient, if any.
+    /// The key's OSC recipient: its first pane client in the inbox's session (with no session
+    /// known, its first pane client), if any.
     pub(crate) fn osc_recipient(&self, key: &ThreadKey) -> Option<ClientId> {
-        self.signals.osc.get(key).and_then(|q| q.first()).copied()
+        let q = self.signals.osc.get(key)?;
+        let Some(sess) = self.signals.context.as_ref().and_then(|c| c.session.as_deref()) else {
+            return q.first().copied();
+        };
+        q.iter()
+            .find(|c| {
+                let z = self.clients.get(c).and_then(|c| c.hello()).and_then(|h| h.zellij.as_ref());
+                z.is_some_and(|z| z.session == sess)
+            })
+            .copied()
     }
 
     /// Every key's OSC recipient (for checks).
     #[doc(hidden)]
     pub fn osc_recipients(&self) -> Vec<(ThreadKey, ClientId)> {
-        self.signals.osc.iter().filter_map(|(k, q)| Some((k.clone(), *q.first()?))).collect()
+        self.signals.osc.keys().filter_map(|k| Some((k.clone(), self.osc_recipient(k)?))).collect()
     }
 
     /// Attentions waiting for a key's pane (for checks).

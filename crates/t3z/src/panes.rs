@@ -71,26 +71,71 @@ pub fn zellij_here() -> Option<Zellij> {
     Some(Zellij { session, pane_id })
 }
 
-/// The daemon runs a newer t3z: become it (same arguments).
-fn reexec() -> ! {
+/// What `exe serve --print-version` says (within 5 s).
+fn version_of(exe: &str) -> Option<String> {
+    let mut child = std::process::Command::new(exe)
+        .args(["serve", "--print-version"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
+    Some(out.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// The daemon runs a newer t3z: the executable to become, if it is a build other than ours
+/// (else re-running would meet the same refusal, again and again).
+pub fn upgrade_target(exe: Option<&str>, ours: &str, version_of: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let exe = exe.filter(|e| std::path::Path::new(e).is_file())?;
+    let theirs = version_of(exe)?;
+    (theirs != ours).then(|| exe.to_string())
+}
+
+/// Become `exe` (same arguments).
+fn reexec(exe: &str) -> ! {
     use std::os::unix::process::CommandExt;
-    let prog = t3z_daemon::client::daemon_program().unwrap_or_else(|_| PathBuf::from("t3z"));
-    let e = std::process::Command::new(prog).args(std::env::args_os().skip(1)).exec();
-    eprintln!("t3z: {e}");
+    let e = std::process::Command::new(exe).args(std::env::args_os().skip(1)).exec();
+    eprintln!("t3z: {exe}: {e}");
     std::process::exit(1);
 }
+
+/// What a pane says while it waits for a restart it can't do itself.
+pub const UPDATED: &str = "t3z was updated: run `t3z up --fresh`";
 
 /// Connect (retrying with backoff while `guard` holds), calling `idle` between attempts.
 fn connect(opts: &ConnectOpts, guard: &Guard, mut idle: impl FnMut(&str)) -> Conn {
     let mut pause = Duration::from_millis(250);
     loop {
         guard.check();
-        match connect_or_spawn(opts) {
+        let wait = match connect_or_spawn(opts) {
             Ok(c) => return c,
-            Err(ClientError::Outdated { .. }) => reexec(),
-            Err(e) => idle(&e.to_string()),
-        }
-        let until = Instant::now() + pause;
+            Err(ClientError::Outdated { exe, .. }) => match upgrade_target(exe.as_deref(), &opts.version, version_of) {
+                Some(exe) => reexec(&exe),
+                None => {
+                    idle(UPDATED);
+                    Duration::from_secs(30)
+                }
+            },
+            Err(e) => {
+                idle(&e.to_string());
+                pause
+            }
+        };
+        let until = Instant::now() + wait;
         while Instant::now() < until {
             guard.check();
             std::thread::sleep(Duration::from_millis(100));
@@ -167,7 +212,7 @@ pub fn notify_pane(a: NotifyArgs) -> crate::api::R<()> {
         }
     };
     loop {
-        let mut conn = connect(&opts, &guard, |_| redraw(&card, "waiting for the t3z daemon…", &mut drawn));
+        let mut conn = connect(&opts, &guard, |e| redraw(&card, if e == UPDATED { e } else { "waiting for the t3z daemon…" }, &mut drawn));
         redraw(&card, "connected", &mut drawn);
         while !conn.is_closed() {
             guard.check();
@@ -252,7 +297,10 @@ pub fn inbox_pane(a: InboxArgs) -> crate::api::R<()> {
         }
     };
     loop {
-        let mut conn = connect(&opts, &guard, |e| draw(&rows, &format!("waiting for the t3z daemon… ({e})"), "", &mut drawn));
+        let mut conn = connect(&opts, &guard, |e| {
+            let status = if e == UPDATED { e.to_string() } else { format!("waiting for the t3z daemon… ({e})") };
+            draw(&rows, &status, "", &mut drawn)
+        });
         rows.clear();
         if let Err(e) = conn.call("list.sub", serde_json::json!({"all": false}), Duration::from_secs(30)) {
             note = e.to_string();
@@ -301,6 +349,18 @@ pub fn inbox_pane(a: InboxArgs) -> crate::api::R<()> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn only_another_build_is_re_run() {
+        let exe = std::env::current_exe().unwrap();
+        let exe = exe.to_str().unwrap();
+        let v = |s: &'static str| move |_: &str| Some(s.to_string());
+        assert_eq!(upgrade_target(Some(exe), "1+1", v("1+2")).as_deref(), Some(exe));
+        assert_eq!(upgrade_target(Some(exe), "1+1", v("1+1")), None, "the same build: it would spin");
+        assert_eq!(upgrade_target(None, "1+1", v("1+2")), None);
+        assert_eq!(upgrade_target(Some("/no/such/t3z"), "1+1", v("1+2")), None);
+        assert_eq!(upgrade_target(Some(exe), "1+1", |_| None), None);
+    }
 
     #[test]
     fn the_card_follows_the_escapes() {

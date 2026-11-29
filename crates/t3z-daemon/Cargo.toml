@@ -25,4 +25,3 @@ toml = { version = "0.8", default-features = false, features = ["parse"] }
 [dev-dependencies]
 t3z-mcp = { workspace = true, features = ["fake"] }
 tempfile.workspace = true
-t3z-inbox.workspace = true

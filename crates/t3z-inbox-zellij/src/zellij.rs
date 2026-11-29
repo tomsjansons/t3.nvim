@@ -251,6 +251,7 @@ fn runner(opts: ZellijOpts, rx: Receiver<(String, Action)>, tx: Sender<Msg>) {
             Action::MarkSeen(p) => c.args(["action", "mark-pane-seen", "-p", &pane_arg(*p)]),
             Action::Focus(p) => c.args(["action", "focus-pane-id", &pane_arg(*p)]),
             Action::Close(p) => c.args(["action", "close-pane", "-p", &pane_arg(*p)]),
+            Action::IgnoreOutput(p) => c.args(["action", "ignore-pane-output", "-p", &pane_arg(*p)]),
             Action::Session(_) | Action::Emit(_) => continue,
         };
         if let Err(e) = run(c, opts.timeout) {
@@ -403,6 +404,7 @@ esac
             panes: Default::default(),
         });
         inbox.track(&key, &InboxEntry { title: "Fix".into(), state: State::Running, machine: None, tag: key.tag() });
+        inbox.signal(&key, &Attention::NeedsYou { title: "T3: Fix".into(), body: "reply ready".into() });
         let mut got = vec![];
         let until = Instant::now() + Duration::from_secs(5);
         while Instant::now() < until && !got.contains(&InboxEvent::Activated(key.clone())) {
@@ -414,7 +416,7 @@ esac
         assert!(got.contains(&InboxEvent::Visibility { pane_id: 0, active: false }), "{got:?}");
         inbox.seen(&key);
         let calls_file = dir.join("calls");
-        let want = ["focus-pane-id terminal_1", "focus-pane-id terminal_0", "mark-pane-seen -p terminal_7"];
+        let want = ["ignore-pane-output -p terminal_7", "focus-pane-id terminal_1", "focus-pane-id terminal_0", "mark-pane-seen -p terminal_7"];
         let until = Instant::now() + Duration::from_secs(5);
         let mut calls = String::new();
         while Instant::now() < until {
@@ -430,7 +432,7 @@ esac
         )), "{calls}");
         assert!(calls.contains("--session t3zt-fake events --type pane_focused tab_focused pane_closed client_attached client_detached"), "{calls}");
         let at = |s: &str| calls.find(s).unwrap_or_else(|| panic!("{s} in {calls}"));
-        assert!(at(want[0]) < at(want[1]) && at(want[1]) < at(want[2]), "in order: {calls}");
+        assert!(at(want[1]) < at(want[2]) && at(want[2]) < at(want[3]), "in order: {calls}");
         drop(inbox);
         let _ = std::fs::remove_dir_all(&dir);
     }

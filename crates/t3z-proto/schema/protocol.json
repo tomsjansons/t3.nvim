@@ -1688,6 +1688,13 @@
           },
           "type": "array"
         },
+        "exe": {
+          "description": "The t3z executable it runs.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "followed": {
           "description": "Followed threads.",
           "format": "uint32",
@@ -1875,6 +1882,13 @@
     "Welcome": {
       "description": "`hello`'s result.",
       "properties": {
+        "exe": {
+          "description": "The t3z executable the daemon runs (a client of an older build can re-run itself as it).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pid": {
           "description": "The daemon's process id.",
           "format": "uint32",

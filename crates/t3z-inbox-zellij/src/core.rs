@@ -10,9 +10,17 @@
 //!
 //! **Jumps (facts 5, 6).** `pane_focused` events are debounced: the last one within
 //! [`Config::debounce`] of the first counts, since after `go-to-next-attention` the first one
-//! names the tab's previously focused pane. If it is a notifier pane, its thread is
-//! [`InboxEvent::Activated`] and focus bounces to the inbox home pane, then to the main Neovim:
-//! that clears only the jumped entry and leaves the inbox tab's focus on its home pane.
+//! names the tab's previously focused pane. If it is a notifier pane and the focus looks like a
+//! jump (several focus events in the window, or the pane shows an attention: a jump only lands
+//! on those), its thread is [`InboxEvent::Activated`] and focus bounces to the inbox home pane,
+//! then to the main Neovim: that clears only the jumped entry and leaves the inbox tab's focus
+//! on its home pane. Opening the inbox tab by hand focuses its last focused pane (often the
+//! newest notifier) with a single event: on a quiet entry that is no jump.
+//!
+//! **Output.** Notifier panes and the home pane redraw their text; Zellij would count that as
+//! new output. Each is set to ignore output once (`ignore-pane-output` toggles: new panes,
+//! and panes `list-panes` shows not ignoring yet). A `list-panes` also tells which re-adopted
+//! entries still show an attention.
 //!
 //! **Seen.** The hub says when the user looks at a thread (`seen`, or a `Clear` signal):
 //! `mark-pane-seen` clears its entry. The core also tells the hub which viewer panes (Neovims)
@@ -30,7 +38,7 @@ use crate::events::{ClientId, PaneInfo, ZEvent};
 use crate::name::{pane_name, pane_tag};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use t3z_model::{State, ThreadKey};
-use t3z_signals::inbox::{InboxContext, InboxEntry, InboxEvent};
+use t3z_signals::inbox::{InboxContext, InboxEntry, InboxEvent, READOPT_GRACE_SECS};
 use t3z_signals::Attention;
 
 /// Milliseconds on the caller's monotonic clock.
@@ -46,14 +54,15 @@ pub struct Config {
     /// Seen, quiet entries go after this long.
     pub idle_retire: Ms,
     /// How long after the session is first known the orphan check runs (reconnecting panes
-    /// get this long to say hello).
+    /// get this long to say hello): longer than the hub's re-adoption grace.
     pub orphan_grace: Ms,
 }
 
 impl Default for Config {
-    /// 120 ms, 40 panes, 30 min, 10 s.
+    /// 120 ms, 40 panes, 30 min, the re-adoption grace plus 5 s.
     fn default() -> Self {
-        Config { debounce: 120, cap: 40, idle_retire: 30 * 60 * 1000, orphan_grace: 10_000 }
+        let orphan_grace = (READOPT_GRACE_SECS as Ms + 5) * 1000;
+        Config { debounce: 120, cap: 40, idle_retire: 30 * 60 * 1000, orphan_grace }
     }
 }
 
@@ -112,6 +121,8 @@ pub enum Action {
     Focus(u32),
     /// `close-pane -p <pane>`.
     Close(u32),
+    /// `ignore-pane-output -p <pane>` (a toggle: only for panes known not to ignore yet).
+    IgnoreOutput(u32),
     /// `list-panes -a -j`, answered with [`Input::Panes`].
     ListPanes,
     /// Tell the hub.
@@ -156,8 +167,14 @@ pub struct Core {
     synced: bool,
     /// The visibility last reported per viewer pane.
     visible: HashMap<u32, bool>,
-    /// A focus being debounced: the pane and when the window closes.
-    focus: Option<(Option<u32>, Ms)>,
+    /// A focus being debounced: the last pane, when the window closes, how many events.
+    focus: Option<(Option<u32>, Ms, u32)>,
+    /// Panes set to ignore output (by us, or found so).
+    ignoring: BTreeSet<u32>,
+    /// `list-panes` asked for and not answered yet, in order: `true` for the orphan check.
+    lists: std::collections::VecDeque<bool>,
+    /// The session's panes were listed since it became known.
+    listed: bool,
     /// When the orphan check is due (`None`: done, or the session not known yet).
     orphan_at: Option<Ms>,
     orphans_checked: bool,
@@ -187,7 +204,7 @@ impl Core {
             Input::Spawned(k, pane) => self.spawned(k, pane),
             Input::Event(ev) => self.event(ev),
             Input::StreamLost => self.synced = false,
-            Input::Panes(p) => self.orphans(p),
+            Input::Panes(p) => self.panes(p),
             Input::Tick => {}
         }
         self.due();
@@ -239,6 +256,8 @@ impl Core {
                 self.visible.clear();
                 self.synced = false;
                 self.focus = None;
+                self.listed = false;
+                self.ignoring.clear();
             }
             self.out.push(Action::Session(c.session.clone()));
             if c.session.is_some() && !self.orphans_checked && self.orphan_at.is_none() {
@@ -266,6 +285,10 @@ impl Core {
                 slot.pane = Some(first);
                 slot.named = None;
                 self.unclaim(&key, first);
+                if !self.ignoring.contains(&first) {
+                    // a pane made before (a restart): is it ignoring output, does it still ask?
+                    self.list(false);
+                }
             }
             for p in extra {
                 if self.closing.insert(p) {
@@ -414,6 +437,9 @@ impl Core {
                 _ => {
                     slot.pane = Some(p);
                     self.unclaim(&key, p);
+                    if self.ignoring.insert(p) {
+                        self.out.push(Action::IgnoreOutput(p));
+                    }
                     if let Some(tab) = self.inbox_tab() {
                         self.pane_tab.insert(p, tab);
                     }
@@ -457,6 +483,10 @@ impl Core {
                 // panes we were closing that are already gone
                 let alive: BTreeSet<u32> = panes.iter().map(|p| p.id).collect();
                 self.closing.retain(|p| alive.contains(p));
+                if !self.listed {
+                    self.listed = true;
+                    self.list(false);
+                }
                 self.spawn_waiting();
             }
             ZEvent::TabFocused { client, tab } => drop(self.clients.insert(client, Some(tab))),
@@ -467,8 +497,8 @@ impl Core {
                         self.pane_tab.insert(p, t);
                     }
                 }
-                let deadline = self.focus.map(|f| f.1).unwrap_or(self.now + self.cfg.debounce);
-                self.focus = Some((pane, deadline));
+                let (deadline, n) = self.focus.map(|f| (f.1, f.2)).unwrap_or((self.now + self.cfg.debounce, 0));
+                self.focus = Some((pane, deadline, n + 1));
             }
             ZEvent::PaneClosed { pane: Some(p) } => {
                 self.pane_tab.remove(&p);
@@ -507,18 +537,22 @@ impl Core {
 
     /// Whatever is due: the debounced focus, the orphan check, idle entries.
     fn due(&mut self) {
-        if let Some((pane, at)) = self.focus {
+        if let Some((pane, at, n)) = self.focus {
             if at <= self.now {
                 self.focus = None;
                 if let Some(key) = pane.and_then(|p| self.key_of(p)).cloned() {
-                    self.activate(key);
+                    // a jump moves focus twice (or lands on an entry that asks); a tab opened
+                    // by hand focuses its last pane once
+                    if n >= 2 || self.slots[&key].alert {
+                        self.activate(key);
+                    }
                 }
             }
         }
         if self.orphan_at.is_some_and(|t| t <= self.now) && self.ctx.session.is_some() {
             self.orphan_at = None;
             self.orphans_checked = true;
-            self.out.push(Action::ListPanes);
+            self.list(true);
         }
         let idle: Vec<ThreadKey> =
             self.slots.iter().filter(|(_, s)| self.idle_deadline(s).is_some_and(|t| t <= self.now)).map(|(k, _)| k.clone()).collect();
@@ -555,12 +589,43 @@ impl Core {
         }
     }
 
-    /// The startup check: `[tag]` panes in the inbox tab that no thread claims are closed.
-    fn orphans(&mut self, panes: Option<Vec<PaneInfo>>) {
+    /// Ask for `list-panes` (`orphans`: the startup check). One plain listing at a time.
+    fn list(&mut self, orphans: bool) {
+        if !orphans && self.lists.contains(&false) {
+            return;
+        }
+        self.lists.push_back(orphans);
+        self.out.push(Action::ListPanes);
+    }
+
+    /// A `list-panes` answer: tabs, which entries still ask, which panes still need their
+    /// output ignored; on the startup check, orphans too.
+    fn panes(&mut self, panes: Option<Vec<PaneInfo>>) {
+        let orphans = self.lists.pop_front().unwrap_or(false);
         let Some(panes) = panes else { return };
         for p in &panes {
             self.pane_tab.insert(p.id, p.tab);
+            if p.ignore_output == Some(true) {
+                self.ignoring.insert(p.id);
+            }
+            let ours = self.ctx.home_pane == Some(p.id) || self.key_of(p.id).is_some();
+            if ours && p.ignore_output == Some(false) && self.ignoring.insert(p.id) {
+                self.out.push(Action::IgnoreOutput(p.id));
+            }
+            if let Some(key) = self.key_of(p.id).cloned() {
+                if let Some(s) = self.slots.get_mut(&key) {
+                    s.alert = matches!(p.status.as_str(), "NeedsYou" | "Failed" | "Done");
+                }
+            }
         }
+        if orphans {
+            self.orphans(&panes);
+        }
+        self.spawn_waiting();
+    }
+
+    /// The startup check: `[tag]` panes in the inbox tab that no thread claims are closed.
+    fn orphans(&mut self, panes: &[PaneInfo]) {
         let Some(tab) = self.inbox_tab() else { return };
         let claimed: BTreeSet<u32> = self
             .slots
@@ -579,7 +644,6 @@ impl Core {
                 self.close(p.id);
             }
         }
-        self.spawn_waiting();
     }
 }
 

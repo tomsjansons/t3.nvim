@@ -109,6 +109,10 @@ pub fn cmd_up(a: UpArgs) -> R<()> {
         Err(e) => return Err(e),
     }
     let sess = session();
+    let here = std::env::var("ZELLIJ_SESSION_NAME").ok().filter(|_| in_zellij());
+    if a.fresh && here.as_deref() == Some(sess.as_str()) {
+        return err(format!("`t3z up --fresh` would kill the session it runs in: run it from outside Zellij (or another session than {sess})"));
+    }
     let layout = layout.to_string_lossy().into_owned();
     let mut sessions: Vec<String> = zj(&["list-sessions", "--short", "--no-formatting"]).split_whitespace().map(String::from).collect();
     if a.fresh && sessions.contains(&sess) {
@@ -118,7 +122,14 @@ pub fn cmd_up(a: UpArgs) -> R<()> {
     }
     let have = sessions.contains(&sess);
     if in_zellij() {
-        if have {
+        let has_t3_tab = || {
+            let tabs: serde_json::Value = serde_json::from_str(&zj(&["action", "list-tabs", "-j"])).unwrap_or_default();
+            tabs.as_array().is_some_and(|t| t.iter().any(|t| t.get("name").and_then(|n| n.as_str()) == Some("T3")))
+        };
+        if here.as_deref() == Some(sess.as_str()) || (!have && has_t3_tab()) {
+            // already here: go to the T3 tab rather than adding a second pair
+            zj(&["action", "go-to-tab-name", "T3"]);
+        } else if have {
             zj(&["action", "switch-session", &sess]);
         } else {
             // the T3 tabs join the session we're in (its inbox lives there)

@@ -1,6 +1,6 @@
 //! Which threads the list shows, and in what order.
 use crate::json::{Get, Obj};
-use crate::state::{state_order, style};
+use crate::state::state_order;
 use crate::time::parse_iso;
 use chrono::{DateTime, Utc};
 
@@ -31,21 +31,6 @@ pub fn shows(t: &Obj, show_all: bool, now: DateTime<Utc>) -> bool {
 pub fn visible(threads: Vec<Obj>, show_all: bool, now: DateTime<Utc>) -> Vec<Obj> {
     let mut out: Vec<Obj> = threads.into_iter().filter(|t| shows(t, show_all, now)).collect();
     out.sort_by_key(|t| (state_order(t.st("state")), -(parse_iso(t.s("updatedAt")).unwrap_or(now).timestamp_millis())));
-    out
-}
-
-// The nvim list (nvim/lua/t3/list.lua) groups the same way in Lua, by these labels; the old
-// board groups inline in `Board::draw` until chunk 07 deletes it.
-/// The list's groups: (label, index range into `rows`) for each run of rows sharing a style label.
-pub fn groups(rows: &[Obj]) -> Vec<(&'static str, std::ops::Range<usize>)> {
-    let mut out: Vec<(&'static str, std::ops::Range<usize>)> = vec![];
-    for (i, t) in rows.iter().enumerate() {
-        let label = style(t.st("state")).label;
-        match out.last_mut() {
-            Some((l, r)) if *l == label => r.end = i + 1,
-            _ => out.push((label, i..i + 1)),
-        }
-    }
     out
 }
 
@@ -89,8 +74,6 @@ mod tests {
         assert_eq!(titles(vis.clone()), ["needs_you", "done", "done", "running", "idle"]);
         assert_eq!(vis[1].st("updatedAt"), "2026-01-10T00:00:00Z");
         assert_eq!(visible(rows, true, now()).len(), 8);
-        let g = groups(&vis);
-        assert_eq!(g.iter().map(|(l, r)| (*l, r.len())).collect::<Vec<_>>(), [("needs you", 1), ("done", 2), ("working", 1), ("idle", 1)]);
     }
 
     proptest! {
