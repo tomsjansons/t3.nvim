@@ -19,6 +19,7 @@ L.GROUP = {
   needs_you = "NEEDS YOU", limited = "LIMITED", failed = "FAILED", done = "DONE",
   running = "WORKING", waiting = "WORKING", idle = "IDLE", settled = "SETTLED",
 }
+L.DRAFT_GLYPH = "✎"
 L.GLYPH = { needs_you = "◆", limited = "!", failed = "✗", done = "✓", running = "●", waiting = "◌", idle = "○", settled = "·" }
 --- Highlight per state (headers, and the glyph of a thread open in the app).
 L.HL = {
@@ -110,11 +111,38 @@ function L.fit(s, w)
 end
 
 --- The list's lines. state: { rows (key -> row), now, width, multi (several machines),
---- open (key -> true: followed in the app), envs, need_login, show_all }. Returns
+--- open (key -> true: followed in the app), envs, need_login, show_all, drafts ({key, title,
+--- project, env_label, env_local, updatedAt}: new threads not started yet, listed first) }. Returns
 --- { lines, keys (line -> key), hls ({line, col_start, col_end, group}), footer ({text, hl}) }.
 function L.render(st)
   local width = math.max(20, st.width or 40) - 1
   local lines, keys, hls = {}, {}, {}
+  local function where_of(r)
+    local where = r.project or ""
+    if st.multi and not r.env_local then
+      local m = r.env_label or r.env or ""
+      where = where == "" and m or (m .. "/" .. where)
+    end
+    return where
+  end
+  local function row_line(glyph, title, meta)
+    title = L.fit(title, math.max(8, width - width_of(meta) - 4))
+    local head = " " .. glyph .. " " .. title
+    local pad = math.max(1, width - width_of(head) - width_of(meta))
+    return head .. string.rep(" ", pad) .. meta
+  end
+  if st.drafts and #st.drafts > 0 then
+    lines[#lines + 1] = " DRAFTS"
+    hls[#hls + 1] = { #lines, 0, -1, "T3Draft" }
+    for _, d in ipairs(st.drafts) do
+      local meta = L.fit(where_of(d), math.max(8, math.floor(width / 3))) .. " · " .. L.ago(d.updatedAt, st.now)
+      local line = row_line(L.DRAFT_GLYPH, d.title or "", meta)
+      lines[#lines + 1] = line
+      keys[#lines] = d.key
+      hls[#hls + 1] = { #lines, 1, 1 + #L.DRAFT_GLYPH, st.open and st.open[d.key] and "T3Draft" or "T3Dim" }
+      hls[#hls + 1] = { #lines, #line - #meta, -1, "T3Meta" }
+    end
+  end
   local last
   for _, e in ipairs(L.sorted(st.rows or {})) do
     local r, state = e.row, state_of(e.row)
@@ -125,19 +153,10 @@ function L.render(st)
       hls[#hls + 1] = { #lines, 0, -1, L.HL[state] }
       last = group
     end
-    local where = r.project or ""
-    if st.multi and not r.env_local then
-      local m = r.env_label or r.env or ""
-      where = where == "" and m or (m .. "/" .. where)
-    end
     local snoozed = L.is_snoozed(r, st.now)
-    local meta = (snoozed and "zz " or "") .. L.fit(where, math.max(8, math.floor(width / 3))) .. " · " .. L.ago(r.updatedAt, st.now)
+    local meta = (snoozed and "zz " or "") .. L.fit(where_of(r), math.max(8, math.floor(width / 3))) .. " · " .. L.ago(r.updatedAt, st.now)
     local glyph = L.GLYPH[state]
-    local title = L.fit(r.title ~= nil and r.title ~= vim.NIL and r.title or "untitled",
-      math.max(8, width - width_of(meta) - 4))
-    local head = " " .. glyph .. " " .. title
-    local pad = math.max(1, width - width_of(head) - width_of(meta))
-    local line = head .. string.rep(" ", pad) .. meta
+    local line = row_line(glyph, r.title ~= nil and r.title ~= vim.NIL and r.title or "untitled", meta)
     lines[#lines + 1] = line
     keys[#lines] = e.key
     hls[#hls + 1] = { #lines, 1, 1 + #glyph, st.open and st.open[e.key] and L.HL[state] or "T3Dim" }
@@ -172,7 +191,7 @@ local function define_highlights()
   for group, link in pairs({
     T3NeedsYou = "DiagnosticWarn", T3Limited = "DiagnosticWarn", T3Failed = "DiagnosticError",
     T3Done = "DiagnosticOk", T3Working = "DiagnosticInfo", T3Idle = "Comment", T3Settled = "Comment",
-    T3Meta = "Comment", T3Dim = "Comment",
+    T3Meta = "Comment", T3Dim = "Comment", T3Draft = "Special",
   }) do
     vim.api.nvim_set_hl(0, group, { link = link, default = true })
   end
@@ -219,8 +238,9 @@ function L.redraw()
   local open = {}
   if L.ctx and L.ctx.open_keys then open = L.ctx.open_keys() end
   local multi = #L.envs > 1
+  local drafts = L.ctx and L.ctx.drafts and L.ctx.drafts() or nil
   local out = L.render({ rows = L.rows, now = L.now(), width = width, multi = multi, open = open,
-                         envs = L.envs, need_login = L.need_login, show_all = L.show_all })
+                         envs = L.envs, need_login = L.need_login, show_all = L.show_all, drafts = drafts })
   -- row order before, to find where a removed key's neighbour is
   local old_keys = L.keys
   L.keys = out.keys
@@ -391,9 +411,15 @@ end
 
 -- ── actions ─────────────────────────────────────────────────────────────────
 
+--- Whether a list key is a draft's (a new thread not started yet), not a thread's.
+function L.is_draft(key) return type(key) == "string" and key:match("^t3%-new://") ~= nil end
+
 local function with_row(fn)
   return function()
     local row, key = L.current_row()
+    if L.is_draft(key) then
+      return vim.notify("t3: that's a draft: <CR> to write it (:w starts the thread), d to discard it", vim.log.levels.WARN)
+    end
     if not row then return vim.notify("t3: no thread here", vim.log.levels.WARN) end
     fn(row, key)
   end
@@ -401,7 +427,21 @@ end
 
 L.actions = {}
 
-L.actions.open = with_row(function(_, key) L.ctx.open(key, { focus = true, insert = true }) end)
+local open_thread = with_row(function(_, key) L.ctx.open(key, { focus = true, insert = true }) end)
+L.actions.open = function()
+  local key = L.current_key()
+  if L.is_draft(key) then return L.ctx.open(key, { focus = true, insert = true }) end
+  open_thread()
+end
+
+--- d on a draft: discard it, after asking.
+L.actions.discard = function()
+  local key = L.current_key()
+  if not L.is_draft(key) then return vim.notify("t3: d discards a draft; this isn't one", vim.log.levels.WARN) end
+  vim.ui.select({ "Discard", "Keep" }, { prompt = "Discard this draft?" }, function(choice)
+    if choice == "Discard" and L.ctx.discard then L.ctx.discard(key) end
+  end)
+end
 
 L.actions.settle = with_row(function(row, key)
   local settled = row.state == "settled" or row.settled == true
@@ -537,7 +577,8 @@ L.HELP = {
   " s                settle / unsettle",
   " z                snooze (T3's presets)",
   " a                show all (settled, snoozed, subagents)",
-  " n                new thread",
+  " n                new thread (kept under DRAFTS until :w starts it)",
+  " d                discard the draft under the cursor",
   " o                open in the browser",
   " A                answer its questions",
   " S                stop the running turn",
@@ -570,7 +611,7 @@ end
 
 L.KEYS = {
   ["<CR>"] = "open", l = "open", s = "settle", z = "snooze", a = "toggle_all", n = "new", o = "web",
-  A = "answer", S = "stop", t = "term", R = "refetch", ["g?"] = "help",
+  A = "answer", S = "stop", t = "term", R = "refetch", ["g?"] = "help", d = "discard",
 }
 
 --- The list buffer (made once).

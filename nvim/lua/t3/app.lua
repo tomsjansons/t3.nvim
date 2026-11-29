@@ -22,7 +22,7 @@ local proto = require("t3.proto")
 local A = {}
 
 A.lru = {}    -- followed keys, most recently shown first
-A.drafts = {} -- "t3-new://…" -> draft {ibuf, env, project}
+A.drafts = {} -- "t3-new://…" -> draft {name, ibuf, env, project, request_id, updated}
 
 local function t3() return require("t3") end
 local function conn() return t3().conn() end
@@ -110,6 +110,7 @@ function A.max_followed() return tonumber(vim.g.t3_max_followed) or 6 end
 function A.open_keys()
   local s = {}
   for _, k in ipairs(A.lru) do s[k] = true end
+  if A.current_draft then s[A.current_draft] = true end
   return s
 end
 
@@ -146,7 +147,7 @@ function A.show(key, opts)
   if not tab_ok() then A.start() end
   A.layout()
   local chat = t3().chat_for(key)
-  A.current = key
+  A.current, A.current_draft = key, nil
   set_buf(A.chat_win, chat.tbuf)
   chat_mod.setup_win(A.chat_win)
   set_buf(A.reply_win, chat.ibuf)
@@ -165,11 +166,19 @@ end
 
 --- Open a thread: shown, the reply focused (in insert with opts.insert).
 function A.open(key, opts)
+  if A.is_draft_key(key) then
+    local d = A.drafts[key]
+    return d and A.show_draft(d, { focus = true })
+  end
   return A.show(key, vim.tbl_extend("force", { focus = true }, opts or {}))
 end
 
 --- Preview a thread (focus stays where it is).
 function A.preview(key)
+  if A.is_draft_key(key) then
+    local d = A.drafts[key]
+    return d and A.show_draft(d, { focus = false })
+  end
   return A.show(key, { focus = false })
 end
 
@@ -244,36 +253,175 @@ function A.viewing()
 end
 
 -- ── a new thread ────────────────────────────────────────────────────────────
+--
+-- A new thread's first message is a draft: a `t3-new://<env>/<project>` buffer (one per
+-- machine and project). Drafts with text are listed under DRAFTS in the thread list and kept
+-- on disk (`vim.g.t3_drafts_dir`, default stdpath("state")/t3code-nvim/drafts, one JSON file each),
+-- so they survive closing Neovim; a draft goes once its thread starts or you discard it.
 
---- Write a new thread's first message: a `t3-new://<env>/<project>` buffer in the reply
---- window; :w launches it (attachment lines as in a reply) and then shows the new thread.
-function A.draft(env, project)
+A.SAVE_MS = 400
+
+function A.is_draft_key(key) return type(key) == "string" and key:match("^t3%-new://") ~= nil end
+
+function A.drafts_dir() return vim.g.t3_drafts_dir or (vim.fn.stdpath("state") .. "/t3code-nvim/drafts") end
+
+local function draft_file(name)
+  local base = name:gsub("^t3%-new://", ""):gsub("[^%w%-.]", function(ch) return string.format("%%%02X", ch:byte()) end)
+  return A.drafts_dir() .. "/" .. base .. ".json"
+end
+
+local function draft_lines(d)
+  if not (d.ibuf and vim.api.nvim_buf_is_valid(d.ibuf)) then return {} end
+  return vim.api.nvim_buf_get_lines(d.ibuf, 0, -1, false)
+end
+
+local function draft_empty(d) return vim.trim(table.concat(draft_lines(d), "\n")) == "" end
+
+local function iso_now() return os.date("!%Y-%m-%dT%H:%M:%SZ") end
+
+--- Write a draft to disk (an empty one's file goes).
+function A.save_draft(d)
+  if d.save_timer then d.save_timer:stop() end
+  local file = draft_file(d.name)
+  if draft_empty(d) then return os.remove(file) end
+  vim.fn.mkdir(A.drafts_dir(), "p")
+  local env, project = d.env, d.project
+  local ok, json = pcall(vim.json.encode, {
+    name = d.name, request_id = d.request_id, updated = d.updated, lines = draft_lines(d),
+    env = { id = env.id, label = env.label, ["local"] = env["local"] == true },
+    project = { id = project.id, title = project.title, workspaceRoot = project.workspaceRoot },
+  })
+  if ok then pcall(vim.fn.writefile, { json }, file) end
+end
+
+local function save_soon(d)
+  d.updated = iso_now()
+  d.save_timer = d.save_timer or vim.uv.new_timer()
+  d.save_timer:stop()
+  d.save_timer:start(A.SAVE_MS, 0, vim.schedule_wrap(function()
+    if A.drafts[d.name] ~= d then return end
+    A.save_draft(d)
+    list.redraw()
+  end))
+end
+
+--- A draft's holder and buffer (`lines`, `request_id`, `updated` when restored).
+local function new_draft(env, project, o)
+  o = o or {}
+  local name = "t3-new://" .. env.id .. "/" .. project.id
+  -- the id T3 dedupes launches by: kept until it starts, so a retry can't start a second one
+  local d = { name = name, env = env, project = project, draft = true, updated = o.updated or iso_now(),
+              request_id = o.request_id or string.format("t3code-nvim-%d-%x-%04x", vim.uv.os_getpid(), vim.uv.hrtime(), math.random(0, 0xffff)) }
+  reply.make_buffer(d, name, function() A.launch(d) end)
+  if o.lines then
+    vim.api.nvim_buf_set_lines(d.ibuf, 0, -1, false, o.lines)
+    vim.bo[d.ibuf].modified = false
+  end
+  d.tick = vim.b[d.ibuf].changedtick
+  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, { buffer = d.ibuf, callback = function()
+    local tick = vim.b[d.ibuf].changedtick
+    if tick == d.tick then return end
+    d.tick = tick
+    save_soon(d)
+  end })
+  A.drafts[name] = d
+  return d
+end
+
+local function drop_draft(d)
+  if d.save_timer then pcall(d.save_timer.stop, d.save_timer); pcall(d.save_timer.close, d.save_timer); d.save_timer = nil end
+  if A.drafts[d.name] == d then A.drafts[d.name] = nil end
+  os.remove(draft_file(d.name))
+end
+
+--- Load the drafts left on disk (once per app).
+function A.restore_drafts()
+  if A.restored then return end
+  A.restored = true
+  for _, file in ipairs(vim.fn.glob(A.drafts_dir() .. "/*.json", true, true)) do
+    local ok, x = pcall(function() return vim.json.decode(table.concat(vim.fn.readfile(file), "\n")) end)
+    if ok and type(x) == "table" and type(x.env) == "table" and type(x.project) == "table"
+        and type(x.env.id) == "string" and type(x.project.id) == "string" and type(x.lines) == "table" then
+      local name = "t3-new://" .. x.env.id .. "/" .. x.project.id
+      if not A.drafts[name] then
+        x.env.label = x.env.label or x.env.id
+        new_draft(x.env, x.project, { lines = x.lines, request_id = x.request_id, updated = x.updated })
+      end
+    end
+  end
+end
+
+--- Drafts with text, newest first, as the list shows them: { key, title, where, env_local, updated }.
+function A.draft_rows()
+  local out = {}
+  for name, d in pairs(A.drafts) do
+    if vim.api.nvim_buf_is_valid(d.ibuf) and not draft_empty(d) then
+      local text = reply.split(draft_lines(d))
+      local first = vim.split(text, "\n", { plain = true })[1] or ""
+      out[#out + 1] = { key = name, title = first ~= "" and first or "(attachments)", project = d.project.title or d.project.id,
+                        env_label = d.env.label, env_local = d.env["local"] == true, updatedAt = d.updated }
+    end
+  end
+  table.sort(out, function(a, b)
+    if a.updatedAt ~= b.updatedAt then return a.updatedAt > b.updatedAt end
+    return a.key < b.key
+  end)
+  return out
+end
+
+--- Show a draft in the right-hand windows. opts: { focus (the reply, in insert) }.
+function A.show_draft(d, opts)
+  opts = opts or {}
   if not tab_ok() then A.start() end
   A.layout()
-  local name = "t3-new://" .. env.id .. "/" .. project.id
-  local d = A.drafts[name]
-  if not (d and vim.api.nvim_buf_is_valid(d.ibuf)) then
-    -- the id T3 dedupes launches by: kept until it starts, so a retry can't start a second one
-    d = { env = env, project = project, draft = true,
-          request_id = string.format("t3code-nvim-%d-%x-%04x", vim.uv.os_getpid(), vim.uv.hrtime(), math.random(0, 0xffff)) }
-    reply.make_buffer(d, name, function() A.launch(d) end)
-    A.drafts[name] = d
-  end
+  local env, project = d.env, d.project
   local title = project.title or project.id
-  d.info = d.info or scratch({ "", "  New thread on " .. env.label .. " · " .. title, "",
-    "  Write the first message below; :w starts it.",
-    "  ![name](path) lines attach files; Ctrl+V pastes an image." }, name .. " (about)")
-  A.current = nil
+  if not (d.info and vim.api.nvim_buf_is_valid(d.info)) then
+    d.info = scratch({ "", "  New thread on " .. env.label .. " · " .. title, "",
+      "  Write the first message below; :w starts it.",
+      "  ![name](path) lines attach files; Ctrl+V pastes an image.",
+      "  It's kept under DRAFTS in the list until it starts (d there discards it)." }, d.name .. " (about)")
+  end
+  A.current, A.current_draft = nil, d.name
   set_buf(A.chat_win, d.info)
   set_buf(A.reply_win, d.ibuf)
   reply.setup_win(A.reply_win)
   vim.wo[A.chat_win].winbar = "%#Title# new thread %*%#Comment#" .. env.label .. " · " .. title .. "%*"
   vim.wo[A.reply_win].winbar = "%#Comment# first message · :w starts the thread%*"
-  vim.api.nvim_set_current_tabpage(A.tab)
-  vim.api.nvim_set_current_win(A.reply_win)
-  vim.cmd("startinsert")
+  list.redraw()
+  if opts.focus then
+    vim.api.nvim_set_current_tabpage(A.tab)
+    vim.api.nvim_set_current_win(A.reply_win)
+    vim.cmd("startinsert")
+  end
   A.viewing()
   return d
+end
+
+--- Write a new thread's first message: its draft (made if there is none for this machine and
+--- project) in the reply window, focused; :w launches it (attachment lines as in a reply) and
+--- then shows the new thread.
+function A.draft(env, project)
+  A.restore_drafts()
+  local d = A.drafts["t3-new://" .. env.id .. "/" .. project.id]
+  if not (d and vim.api.nvim_buf_is_valid(d.ibuf)) then d = new_draft(env, project) end
+  return A.show_draft(d, { focus = true })
+end
+
+--- Throw a draft away (its buffers and its file).
+function A.discard(name)
+  local d = A.drafts[name]
+  if not d then return end
+  drop_draft(d)
+  if A.current_draft == name then
+    A.current_draft = nil
+    if win_ok(A.chat_win) then set_buf(A.chat_win, blank_chat()); vim.wo[A.chat_win].winbar = "" end
+    if win_ok(A.reply_win) then set_buf(A.reply_win, blank_chat()); vim.wo[A.reply_win].winbar = "" end
+  end
+  for _, b in ipairs({ d.ibuf, d.info }) do
+    if b and vim.api.nvim_buf_is_valid(b) then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
+  end
+  list.redraw()
 end
 
 --- :w in a draft: `launch`, then show the new thread.
@@ -283,6 +431,7 @@ function A.launch(d)
   if text == "" and #files == 0 then return vim.notify("t3: write the first message first", vim.log.levels.WARN) end
   if d.launching then return end
   d.launching = true
+  A.save_draft(d)
   vim.notify("t3: starting the thread…", vim.log.levels.INFO)
   local params = { env = d.env.id, project = d.project.id, message = text, files = #files > 0 and files or nil,
                    client_request_id = d.request_id }
@@ -295,13 +444,13 @@ function A.launch(d)
     local key = res and res.key
     require("t3.recent").add(d.env, d.project)
     if not proto.split_key(key) then return vim.notify("t3: started, but no thread came back", vim.log.levels.WARN) end
-    for name, x in pairs(A.drafts) do
-      if x == d then A.drafts[name] = nil end
-    end
+    drop_draft(d)
+    if A.current_draft == d.name then A.current_draft = nil end
     A.open(key, { insert = false })
     for _, b in ipairs({ d.ibuf, d.info }) do
       if b and vim.api.nvim_buf_is_valid(b) then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
     end
+    list.redraw()
   end, { timeout_ms = timeout })
 end
 
@@ -345,7 +494,9 @@ function A.start(opts)
   local c = conn()
   if main then c:set_role("main") end
   listen(c)
-  list.ctx = { client = conn, open = A.open, preview = A.preview, open_keys = A.open_keys, draft = A.draft }
+  A.restore_drafts()
+  list.ctx = { client = conn, open = A.open, preview = A.preview, open_keys = A.open_keys, draft = A.draft,
+               drafts = A.draft_rows, discard = A.discard }
   if not hooked then
     hooked = true
     table.insert(chat_mod.hooks, on_chat_event)
@@ -358,6 +509,9 @@ function A.start(opts)
     vim.api.nvim_create_autocmd("FocusGained", { group = g, callback = function()
       A.focus_lost = false
       A.viewing()
+    end })
+    vim.api.nvim_create_autocmd("VimLeavePre", { group = g, callback = function()
+      for _, d in pairs(A.drafts) do pcall(A.save_draft, d) end
     end })
   end
   if tab_ok() then
@@ -395,7 +549,10 @@ function A.is_open() return tab_ok() end
 function A.reset()
   if tab_ok() and #vim.api.nvim_list_tabpages() > 1 then pcall(vim.cmd, "tabclose! " .. vim.api.nvim_tabpage_get_number(A.tab)) end
   A.tab, A.list_win, A.chat_win, A.reply_win, A.current = nil, nil, nil, nil, nil
-  A.lru, A.drafts, A.last_viewing, A.focus_lost = {}, {}, nil, nil
+  for _, d in pairs(A.drafts) do
+    if d.save_timer then pcall(d.save_timer.stop, d.save_timer); pcall(d.save_timer.close, d.save_timer) end
+  end
+  A.lru, A.drafts, A.last_viewing, A.focus_lost, A.restored, A.current_draft = {}, {}, nil, nil, nil, nil
   listening = nil
   list.reset()
 end

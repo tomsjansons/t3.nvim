@@ -32,6 +32,7 @@ local live, notes, real_select, real_input, real_open = {}, nil, vim.ui.select, 
 local function setup(rows, envs, fake_opts)
   local dir = T.tmpdir()
   local fake = Fake.start(dir .. "/sock", fake_opts)
+  vim.g.t3_drafts_dir = dir .. "/drafts"
   fake.rows, fake.envs = rows or {}, envs or { LOCAL }
   fake:on("list.sub", function(_, conn)
     vim.schedule(function()
@@ -60,6 +61,7 @@ T.after_each = function()
   live = {}
   vim.ui.select, vim.ui.input, vim.ui.open = real_select, real_input, real_open
   vim.g.t3_max_followed = nil
+  vim.g.t3_drafts_dir = nil
   vim.fn.delete(require("t3.recent").path())
   pcall(vim.cmd, "silent! tabonly!")
 end
@@ -407,6 +409,62 @@ T.test("n with several machines: unreachable ones are listed with why and can't 
   vim.cmd("stopinsert")
   vim.cmd("write")
   T.eq(#fake:got("launch"), 0)
+end)
+
+T.test("drafts: a new thread's text is listed under DRAFTS, kept on disk, reopened from the list, discarded with d", function()
+  local fake = start_app({ row("a", "idle") })
+  fake:on("projects", function() return { projects = { { id = "p1", title = "web" } } } end)
+  vim.ui.select = function(items, _, cb) cb(items[1]) end
+  press("n")
+  T.wait(function() return vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()):match("t3%-new://L/p1$") end, "the draft")
+  vim.cmd("stopinsert")
+  local draft = vim.api.nvim_get_current_buf()
+  T.ok(not vim.tbl_contains(lines(), " DRAFTS"), "an empty draft isn't listed")
+  vim.api.nvim_buf_set_lines(draft, 0, -1, false, { "refactor the parser", "carefully" })
+  vim.api.nvim_exec_autocmds("TextChanged", { buffer = draft })
+  T.wait(function() return list.line_of("t3-new://L/p1") ~= nil end, "the DRAFTS row")
+  T.eq(lines()[1], " DRAFTS")
+  T.match(lines()[2], "^ ✎ refactor.*web · %d+s$")
+  T.eq(lines()[4], " IDLE")
+  local file = vim.g.t3_drafts_dir .. "/L%2Fp1.json"
+  T.wait(function() return vim.fn.filereadable(file) == 1 end, "the draft on disk")
+  local saved = vim.json.decode(table.concat(vim.fn.readfile(file), "\n"))
+  T.eq(saved.lines, { "refactor the parser", "carefully" })
+  -- away to a thread, back to the draft from the list
+  app.open("L:a")
+  T.eq(app.current, "L:a")
+  goto_key("t3-new://L/p1")
+  press("<CR>")
+  vim.cmd("stopinsert")
+  T.eq(vim.api.nvim_get_current_win(), app.reply_win)
+  T.eq(vim.api.nvim_win_get_buf(app.reply_win), draft)
+  -- thread keys on a draft say what it is
+  goto_key("t3-new://L/p1")
+  press("s")
+  T.ok(T.notified(notes, "that's a draft"))
+  T.eq(#fake:got("settle"), 0)
+  -- a new Neovim: the draft comes back from disk, with its launch id
+  app.reset()
+  pcall(vim.api.nvim_buf_delete, draft, { force = true })
+  app.start()
+  T.wait(function() return list.line_of("t3-new://L/p1") ~= nil end, "the restored draft")
+  T.wait(function() return #list.envs > 0 end, "the envs")
+  local d = app.drafts["t3-new://L/p1"]
+  T.eq(T.lines(d.ibuf), { "refactor the parser", "carefully" })
+  T.eq(d.request_id, saved.request_id)
+  -- n on the same project goes back to it
+  press("n")
+  T.wait(function() return vim.api.nvim_get_current_buf() == d.ibuf end, "the same draft")
+  vim.cmd("stopinsert")
+  -- d discards it, after asking
+  goto_key("t3-new://L/p1")
+  local asked
+  vim.ui.select = function(items, o, cb) asked = o.prompt; cb(items[1]) end
+  press("d")
+  T.eq(asked, "Discard this draft?")
+  T.ok(list.line_of("t3-new://L/p1") == nil, "gone from the list")
+  T.ok(vim.fn.filereadable(file) == 0, "gone from disk")
+  T.ok(not vim.api.nvim_buf_is_valid(d.ibuf))
 end)
 
 T.test("n offers the last 3 machine + project pairs started, then the machines", function()
