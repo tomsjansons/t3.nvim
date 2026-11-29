@@ -256,9 +256,16 @@ local function current()
   return chat
 end
 
+--- The chat, or the new thread's draft, the current buffer belongs to (for attachments).
+local function current_or_draft()
+  local app = package.loaded["t3.app"]
+  local d = app and app.draft_of(vim.api.nvim_get_current_buf())
+  return d or current()
+end
+
 --- :T3Attach <file>
 function M.attach(path)
-  local chat = current()
+  local chat = current_or_draft()
   if not chat then return end
   path = vim.fn.fnamemodify(vim.fn.expand(path), ":p")
   if vim.fn.filereadable(path) == 0 then
@@ -269,7 +276,7 @@ end
 
 --- :T3Paste (the clipboard's image)
 function M.paste()
-  local chat = current()
+  local chat = current_or_draft()
   if chat and not reply.paste_image(chat) then vim.notify("t3: no image on the clipboard", vim.log.levels.WARN) end
 end
 

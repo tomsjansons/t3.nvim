@@ -27,7 +27,8 @@ pub struct Welcome {
 /// One choice in `snooze.presets`' result.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SnoozeChoice {
-    /// What to pass as `snooze{preset_id}`; `"unsnooze"` and `"custom"` are the two extras.
+    /// What to pass as `snooze{preset_id}`; [`UNSNOOZE`] and [`CUSTOM`] are t3z's two extras
+    /// (namespaced, so no T3 preset id can clash with them).
     pub id: String,
     /// What to show (`"1 hour"`, `"Tomorrow 09:00"`, …).
     pub label: String,
@@ -35,6 +36,11 @@ pub struct SnoozeChoice {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<DateTime<Utc>>,
 }
+
+/// The `snooze.presets` choice that unsnoozes.
+pub const UNSNOOZE: &str = "t3z:unsnooze";
+/// The `snooze.presets` choice that asks for a span (`snooze{span}`).
+pub const CUSTOM: &str = "t3z:custom";
 
 /// `snooze.presets`' result.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

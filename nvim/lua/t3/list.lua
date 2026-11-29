@@ -156,6 +156,8 @@ function L.render(st)
       footer[#footer + 1] = { L.fit(" ✗ " .. e.label .. ": " .. e.error, width), "T3Failed" }
     elseif (tonumber(e.skipped) or 0) > 0 then
       footer[#footer + 1] = { L.fit(" ! " .. e.label .. ": " .. e.skipped .. " threads unreadable (old T3), run `t3 update` there", width), "T3Limited" }
+    elseif e.loading then
+      footer[#footer + 1] = { L.fit(" … " .. e.label .. ": loading", width), "T3Dim" }
     end
   end
   footer[#footer + 1] = { " g? help" .. (st.show_all and " · all" or ""), "T3Dim" }
@@ -184,6 +186,10 @@ L.need_login = false
 L.keys = {}       -- line -> key, as drawn
 L.ctx = nil       -- the app: { client(), open(key, opts), preview(key), is_open(key), draft(env, project, label) }
 L.preview_ms = 250
+L.tick_ms = 30000 -- redraw this often while shown: ages, snoozes that end
+
+--- t3z's own `snooze.presets` choices (t3z_proto::response::{UNSNOOZE, CUSTOM}).
+L.UNSNOOZE, L.CUSTOM = "t3z:unsnooze", "t3z:custom"
 
 --- For tests: the current time in Unix seconds.
 L.now = function() return os.time() end
@@ -411,12 +417,12 @@ L.actions.snooze = with_row(function(_, key)
     local choices = (res and res.choices) or {}
     vim.ui.select(choices, {
       prompt = "Snooze until",
-      format_item = function(c) return c.id == "custom" and "Custom: hours from now…" or c.label end,
+      format_item = function(c) return c.id == L.CUSTOM and "Custom: hours from now…" or c.label end,
     }, function(choice)
       if not choice then return end
-      if choice.id == "unsnooze" then
+      if choice.id == L.UNSNOOZE then
         client():request("unsnooze", { key = key }, report("unsnooze"))
-      elseif choice.id == "custom" then
+      elseif choice.id == L.CUSTOM then
         vim.ui.input({ prompt = "Snooze for (hours, or 90m / 2d): " }, function(v)
           if not v or vim.trim(v) == "" then return end
           client():request("snooze", { key = key, span = vim.trim(v) }, report("snooze"))
@@ -436,9 +442,18 @@ end
 
 L.actions.refetch = function() L.subscribe() end
 
+--- The http(s) URL in a link T3 gives: plain, or markdown `[title](url)`.
+function L.url_of(link)
+  if type(link) ~= "string" then return nil end
+  link = vim.trim(link)
+  local md = link:match("%[[^%]]*%]%((https?://[^%s%)]+)%)")
+  if md then return md end
+  return link:match("^https?://%S+$")
+end
+
 L.actions.web = with_row(function(row)
-  local link = row.link
-  if type(link) == "string" and link:match("^https?://") then vim.ui.open(link) else vim.notify("t3: no web link", vim.log.levels.WARN) end
+  local url = L.url_of(row.link)
+  if url then vim.ui.open(url) else vim.notify("t3: no web link for this thread", vim.log.levels.WARN) end
 end)
 
 L.actions.answer = with_row(function(_, key) client():request("questions", { key = key }, report("questions")) end)
@@ -453,7 +468,7 @@ L.actions.term = function() vim.notify("t3: terminals arrive in chunk 08", vim.l
 L.actions.new = function()
   local reachable, items = {}, {}
   for _, e in ipairs(L.envs) do
-    local bad = e.error ~= nil and e.error ~= vim.NIL
+    local bad = (e.error ~= nil and e.error ~= vim.NIL) and ("unreachable: " .. e.error) or (e.loading and "loading" or nil)
     if not bad then reachable[#reachable + 1] = e end
     items[#items + 1] = { env = e, bad = bad }
   end
@@ -463,7 +478,12 @@ L.actions.new = function()
   local function pick_project(env)
     client():request("projects", { env = env.id }, function(err, res)
       if err then return report("projects")(err) end
-      local projects = (res and res.projects) or {}
+      local projects = vim.list_slice((res and res.projects) or {}, 1)
+      local function title(p) return tostring(p.title or p.id or ""):lower() end
+      table.sort(projects, function(a, b)
+        if title(a) ~= title(b) then return title(a) < title(b) end
+        return tostring(a.id) < tostring(b.id)
+      end)
       if #projects == 0 then return vim.notify("t3: no projects on " .. env.label, vim.log.levels.WARN) end
       vim.ui.select(projects, {
         prompt = "Project on " .. env.label,
@@ -478,12 +498,12 @@ L.actions.new = function()
     vim.ui.select(items, {
       prompt = "Machine",
       format_item = function(it)
-        return it.env.label .. (it.env["local"] and " (this machine)" or "") .. (it.bad and ("  — unreachable: " .. it.env.error) or "")
+        return it.env.label .. (it.env["local"] and " (this machine)" or "") .. (it.bad and ("  — " .. it.bad) or "")
       end,
     }, function(it)
       if not it then return end
       if it.bad then
-        vim.notify("t3: " .. it.env.label .. " can't be reached: " .. it.env.error, vim.log.levels.WARN)
+        vim.notify("t3: " .. it.env.label .. " can't be used now: " .. it.bad, vim.log.levels.WARN)
         return vim.schedule(pick_machine)
       end
       pick_project(it.env)
@@ -557,6 +577,10 @@ function L.buffer()
   end
   local g = vim.api.nvim_create_augroup("t3.list", { clear = true })
   vim.api.nvim_create_autocmd("CursorMoved", { group = g, buffer = buf, callback = L.on_cursor })
+  vim.api.nvim_create_autocmd("BufWinEnter", { group = g, buffer = buf, callback = L.start_ticking })
+  vim.api.nvim_create_autocmd("BufWinLeave", { group = g, buffer = buf, callback = function()
+    vim.schedule(function() if #wins() == 0 then L.stop_ticking() end end)
+  end })
   vim.api.nvim_create_autocmd({ "WinResized", "VimResized" }, { group = g, callback = function()
     if #wins() > 0 then L.redraw() end
   end })
@@ -564,8 +588,33 @@ function L.buffer()
   return buf
 end
 
+local tick
+
+--- While the list is shown, redraw it every `tick_ms` ("5m" ages, snoozes that end); the
+--- timer stops once no window shows it.
+function L.start_ticking()
+  if tick then return end
+  tick = vim.uv.new_timer()
+  tick:start(L.tick_ms, L.tick_ms, vim.schedule_wrap(function()
+    if #wins() == 0 then return L.stop_ticking() end
+    L.redraw()
+  end))
+end
+
+function L.stop_ticking()
+  if tick then
+    pcall(tick.stop, tick)
+    pcall(tick.close, tick)
+    tick = nil
+  end
+end
+
+--- Whether the redraw timer runs (tests).
+function L.ticking() return tick ~= nil end
+
 --- The list window's options.
 function L.setup_win(win)
+  L.start_ticking()
   for opt, v in pairs({ cursorline = true, winfixwidth = true, number = false, relativenumber = false,
                          signcolumn = "no", wrap = false, list = false, foldenable = false, spell = false }) do
     vim.wo[win][opt] = v
@@ -575,6 +624,7 @@ end
 
 --- Forget everything (tests).
 function L.reset()
+  L.stop_ticking()
   if valid(L.buf) then pcall(vim.api.nvim_buf_delete, L.buf, { force = true }) end
   L.buf, L.rows, L.envs, L.keys, L.show_all, L.need_login = nil, {}, {}, {}, false, false
   L.attached, L.subscribed, L.last_key, L.ctx = nil, nil, nil, nil

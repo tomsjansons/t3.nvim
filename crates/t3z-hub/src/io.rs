@@ -205,7 +205,8 @@ pub enum Op {
     },
     /// `t3z_ops::launch_with_files`: start a thread whose first message carries files (T3
     /// attachments on this machine, SSH copies named in the message on linked ones). Answers
-    /// with the new thread's id; `files` as for `SendWithFiles`.
+    /// with `{"threadId": …, "note": …}` as JSON text (the note says where the files went);
+    /// `files` as for `SendWithFiles`.
     LaunchWithFiles {
         /// Where.
         env: Env,

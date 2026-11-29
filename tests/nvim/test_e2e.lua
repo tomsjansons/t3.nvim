@@ -166,6 +166,16 @@ T.test(":T3 shows the fake T3's threads, and s settles through the real daemon",
   T.eq(lines[1], " DONE")
   T.match(lines[2], "^ ✓ e2e thr.* proj · %d+s$")
   T.eq(vim.api.nvim_get_current_win(), app.list_win)
+  -- <CR> opens it: the chat shows the transcript, the reply has focus
+  vim.api.nvim_win_set_cursor(app.list_win, { list.line_of("L:t1"), 0 })
+  vim.api.nvim_feedkeys(vim.keycode("<CR>"), "mx", false)
+  T.wait(function() return t3._chats()["L:t1"] ~= nil end, "the chat")
+  local chat = t3._chats()["L:t1"]
+  T.wait(function() return count(chat, "hi there") > 0 end, "the transcript", 15000)
+  T.eq(vim.api.nvim_get_current_win(), app.reply_win)
+  vim.cmd("stopinsert")
+  -- s in the list settles through the real daemon
+  vim.api.nvim_set_current_win(app.list_win)
   vim.api.nvim_win_set_cursor(app.list_win, { list.line_of("L:t1"), 0 })
   vim.api.nvim_feedkeys("s", "mx", false)
   T.wait(function()
@@ -176,15 +186,6 @@ T.test(":T3 shows the fake T3's threads, and s settles through the real daemon",
   local c = fake_calls(env)[1]
   T.eq({ c.tool, c.args.action, c.args.threadId }, { "t3_thread_organize", "settle", "t1" })
   T.wait(function() return T.notified(notes, "settled: e2e thread") end, "the daemon's note")
-  -- <CR> opens it: the chat shows the transcript, the reply has focus
-  vim.api.nvim_set_current_win(app.list_win)
-  if list.line_of("L:t1") then
-    vim.api.nvim_win_set_cursor(app.list_win, { list.line_of("L:t1"), 0 })
-    vim.api.nvim_feedkeys(vim.keycode("<CR>"), "mx", false)
-    local chat = t3._chats()["L:t1"]
-    T.wait(function() return chat and count(chat, "hi there") > 0 end, "the transcript", 15000)
-    T.eq(vim.api.nvim_get_current_win(), app.reply_win)
-  end
   no_errors(notes)
 end)
 

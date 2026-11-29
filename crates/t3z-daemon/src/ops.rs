@@ -103,10 +103,12 @@ impl OpsCtx {
         self.with_files(env, thread_id, files, |ctx, specs| send_with_files(ctx, text, specs))
     }
 
-    /// `launch_with_files`, after spooling inline bytes. Returns the new thread's id and the
-    /// local paths.
+    /// `launch_with_files`, after spooling inline bytes. Returns `{"threadId", "note"}` as JSON
+    /// text and the local paths.
     fn launch(&self, env: &t3z_model::Env, args: serde_json::Value, files: &[FileRef]) -> R<(String, Vec<String>)> {
-        self.with_files(env, "", files, |ctx, specs| launch_with_files(ctx, args, specs).map(|(tid, _note)| tid))
+        self.with_files(env, "", files, |ctx, specs| {
+            launch_with_files(ctx, args, specs).map(|(tid, note)| serde_json::json!({"threadId": tid, "note": note}).to_string())
+        })
     }
 
     /// Spool `files`, build the send context, run `f`; the image map is re-read afterwards.

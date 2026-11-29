@@ -164,7 +164,14 @@ impl<Tz: TimeZone> Hub<Tz> {
                 Err(e) => self.reply_err(&reply, e.to_proto()),
             },
             Call::LaunchFiles { reply, env, message } => match result {
-                Ok(tid) => self.launched(reply, env, tid, Some((message, files))),
+                Ok(out) => {
+                    // `{"threadId", "note"}` (see Op::LaunchWithFiles)
+                    let v: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
+                    let tid = v.get("threadId").and_then(Value::as_str).unwrap_or(&out).to_string();
+                    let note = v.get("note").and_then(Value::as_str).map(String::from)
+                        .unwrap_or_else(|| format!("started with {} file(s)", files.len()));
+                    self.launched(reply, env, tid, Some((message, files, note)))
+                }
                 Err(e) => self.reply_err(&reply, e.to_proto()),
             },
             Call::Fetch { env, remote } => self.fetch_done(&env, &remote, result),

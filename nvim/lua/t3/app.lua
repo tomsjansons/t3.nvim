@@ -181,9 +181,16 @@ function A.typing(chat)
   return mode:sub(1, 1) == "i" and vim.api.nvim_get_current_buf() == chat.ibuf
 end
 
---- Ask the thread's questions now, or, while you type in its reply, say so in its bar.
+--- Whether the current window shows the chat or its reply.
+local function looking_at(chat)
+  local b = vim.api.nvim_get_current_buf()
+  return b == chat.tbuf or b == chat.ibuf
+end
+
+--- Ask the thread's questions now if you are looking at it (its chat or reply window has
+--- focus) and not typing in its reply; otherwise say so in its reply's bar.
 function A.maybe_ask(chat)
-  if A.typing(chat) or (tab_ok() and vim.api.nvim_get_current_tabpage() ~= A.tab) then
+  if A.typing(chat) or not looking_at(chat) then
     chat.ask_hint = true
     chat_mod.redraw_bars(chat)
     return
@@ -225,16 +232,15 @@ end
 -- ── viewing ─────────────────────────────────────────────────────────────────
 
 --- Tell the daemon which chat has focus (only when that changes).
+--- When Neovim itself loses focus, the chat stays the one on screen, unfocused.
 function A.viewing()
-  local key
-  if not A.focus_lost then
-    local chat = t3().chat_of(vim.api.nvim_get_current_buf())
-    key = chat and not chat.unfollowed and chat.key or nil
-  end
-  local sig = (key or "") .. "|" .. tostring(key ~= nil)
+  local chat = t3().chat_of(vim.api.nvim_get_current_buf())
+  local key = chat and not chat.unfollowed and chat.key or nil
+  local focused = key ~= nil and not A.focus_lost
+  local sig = (key or "") .. "|" .. tostring(focused)
   if sig == A.last_viewing then return end
   A.last_viewing = sig
-  conn():request("viewing", { key = key, focused = key ~= nil }, function() end)
+  conn():request("viewing", { key = key, focused = focused }, function() end)
 end
 
 -- ── a new thread ────────────────────────────────────────────────────────────
@@ -247,7 +253,9 @@ function A.draft(env, project)
   local name = "t3-new://" .. env.id .. "/" .. project.id
   local d = A.drafts[name]
   if not (d and vim.api.nvim_buf_is_valid(d.ibuf)) then
-    d = { env = env, project = project }
+    -- the id T3 dedupes launches by: kept until it starts, so a retry can't start a second one
+    d = { env = env, project = project, draft = true,
+          request_id = string.format("t3z-nvim-%d-%x-%04x", vim.uv.os_getpid(), vim.uv.hrtime(), math.random(0, 0xffff)) }
     reply.make_buffer(d, name, function() A.launch(d) end)
     A.drafts[name] = d
   end
@@ -272,15 +280,18 @@ end
 function A.launch(d)
   local lines = vim.api.nvim_buf_get_lines(d.ibuf, 0, -1, false)
   local text, files = reply.split(lines)
-  vim.bo[d.ibuf].modified = false
   if text == "" and #files == 0 then return vim.notify("t3: write the first message first", vim.log.levels.WARN) end
   if d.launching then return end
   d.launching = true
   vim.notify("t3: starting the thread…", vim.log.levels.INFO)
-  local params = { env = d.env.id, project = d.project.id, message = text, files = #files > 0 and files or nil }
+  local params = { env = d.env.id, project = d.project.id, message = text, files = #files > 0 and files or nil,
+                   client_request_id = d.request_id }
+  -- past the daemon's own deadline (an op with files: 300 s + 10 s grace; a launch: 120 + 10)
+  local timeout = #files > 0 and A.LAUNCH_FILES_TIMEOUT_MS or A.LAUNCH_TIMEOUT_MS
   conn():request("launch", params, function(err, res)
     d.launching = false
     if err then return vim.notify("t3: not started: " .. proto.message_for(err), vim.log.levels.ERROR) end
+    if vim.api.nvim_buf_is_valid(d.ibuf) then vim.bo[d.ibuf].modified = false end
     local key = res and res.key
     if not proto.split_key(key) then return vim.notify("t3: started, but no thread came back", vim.log.levels.WARN) end
     for name, x in pairs(A.drafts) do
@@ -290,7 +301,17 @@ function A.launch(d)
     for _, b in ipairs({ d.ibuf, d.info }) do
       if b and vim.api.nvim_buf_is_valid(b) then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
     end
-  end, { timeout_ms = 150000 })
+  end, { timeout_ms = timeout })
+end
+
+A.LAUNCH_TIMEOUT_MS = 140 * 1000
+A.LAUNCH_FILES_TIMEOUT_MS = 330 * 1000
+
+--- The new thread's draft a buffer is, if any (:T3Attach / :T3Paste work there too).
+function A.draft_of(buf)
+  for _, d in pairs(A.drafts) do
+    if d.ibuf == buf then return d end
+  end
 end
 
 -- ── start ───────────────────────────────────────────────────────────────────

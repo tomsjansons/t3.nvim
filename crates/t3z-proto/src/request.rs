@@ -206,10 +206,17 @@ pub struct Launch {
     pub project: String,
     /// The first message.
     pub message: String,
-    /// Attachments.
+    /// Attachments (at most [`MAX_FILES`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub files: Vec<FileRef>,
+    /// The client's id for this launch, passed to T3 as `clientRequestId`: a retry with the same
+    /// id (after a timeout or a lost answer) starts the thread only once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_request_id: Option<String>,
 }
+
+/// The most attachments one message (a send or a launch) carries: T3's limit.
+pub const MAX_FILES: usize = 8;
 
 /// `viewing`: what this client shows, for the inbox's "seen" logic.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

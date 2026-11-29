@@ -242,6 +242,16 @@ T.test("keys map to requests: s settles or unsettles, a lists all, S stops, A as
   vim.ui.open = function(u) opened = u end
   press("o")
   T.eq(opened, "https://t3.example/t/a")
+  -- T3's links can be markdown; anything without an http(s) URL is refused
+  T.eq(list.url_of("[fix it](https://t3.example/t/x)"), "https://t3.example/t/x")
+  T.eq(list.url_of("file:///etc/passwd"), nil)
+  T.eq(list.url_of("[x](javascript:alert(1))"), nil)
+  list.rows["L:a"].link = "[title a](https://t3.example/md/a)"
+  press("o")
+  T.eq(opened, "https://t3.example/md/a")
+  list.rows["L:a"].link = nil
+  press("o")
+  T.ok(T.notified(notes, "no web link"), "said so")
   press("a")
   T.wait(function() return #fake:got("list.sub") == 2 end, "a re-sub")
   T.eq(last(fake, "list.sub"), { all = true })
@@ -271,10 +281,10 @@ T.test("z: T3's presets from snooze.presets, Unsnooze, and Custom → a span", f
   fake:on("snooze.presets", function(p)
     T.eq(p, { key = "L:a" })
     return { choices = {
-      { id = "unsnooze", label = "Unsnooze" },
+      { id = "t3z:unsnooze", label = "Unsnooze" },
       { id = "after:60", label = "1 hour  13:00", ["until"] = "2026-11-29T13:00:00Z" },
       { id = "at:tomorrow:09:00", label = "Tomorrow  Mon 09:00", ["until"] = "2026-11-30T07:00:00Z" },
-      { id = "custom", label = "Custom: hours…" },
+      { id = "t3z:custom", label = "Custom: hours…" },
     } }
   end)
   local shown, pick
@@ -289,11 +299,11 @@ T.test("z: T3's presets from snooze.presets, Unsnooze, and Custom → a span", f
   T.wait(function() return last(fake, "snooze") end, "snooze")
   T.eq(shown, { "Unsnooze", "1 hour  13:00", "Tomorrow  Mon 09:00", "Custom: hours from now…" })
   T.eq(last(fake, "snooze"), { key = "L:a", preset_id = "at:tomorrow:09:00" })
-  pick = "unsnooze"
+  pick = "t3z:unsnooze"
   press("z")
   T.wait(function() return last(fake, "unsnooze") end, "unsnooze")
   T.eq(last(fake, "unsnooze"), { key = "L:a" })
-  pick = "custom"
+  pick = "t3z:custom"
   vim.ui.input = function(_, cb) cb(" 3 ") end
   press("z")
   T.wait(function() return #fake:got("snooze") == 2 end, "custom")
@@ -304,25 +314,37 @@ T.test("z: T3's presets from snooze.presets, Unsnooze, and Custom → a span", f
   T.sleep(50)
   T.eq(#fake:got("snooze"), 2)
   fake:on("snooze", function() return nil, { code = -32600, message = "not a duration: soon", data = { kind = "bad_request" } } end)
-  pick = "custom"
+  pick = "t3z:custom"
   vim.ui.input = function(_, cb) cb("soon") end
   press("z")
   T.wait(function() return T.notified(notes, "not a duration: soon") end, "the error")
 end)
 
 T.test("n with one reachable machine skips the machine picker; :w launches, then opens the thread", function()
-  local fake = start_app({ row("a", "idle") }, { LOCAL, { id = "far", label = "box", ["local"] = false, error = "offline" } })
+  local fake, c = start_app({ row("a", "idle") }, { LOCAL, { id = "far", label = "box", ["local"] = false, error = "offline" } })
+  local timeouts = {}
+  local real_request = c.request
+  c.request = function(self, method, params, cb, opts)
+    if method == "launch" then table.insert(timeouts, opts and opts.timeout_ms) end
+    return real_request(self, method, params, cb, opts)
+  end
   fake:on("projects", function(p)
     T.eq(p, { env = "L" })
-    return { projects = { { id = "p1", title = "web", workspaceRoot = "/w/web" }, { id = "p2", title = "api" } } }
+    return { projects = { { id = "p1", title = "web", workspaceRoot = "/w/web" }, { id = "p2", title = "Api" }, { id = "p3", title = "zeta" } } }
   end)
   local prompts = {}
   vim.ui.select = function(items, o, cb)
     table.insert(prompts, o.prompt)
-    T.eq(vim.tbl_map(o.format_item, items), { "web  /w/web", "api" })
-    cb(items[1])
+    T.eq(vim.tbl_map(o.format_item, items), { "Api", "web  /w/web", "zeta" }, "sorted by title, any case")
+    cb(items[2])
   end
-  fake:on("launch", function() return { key = "L:t-new" } end)
+  -- the first launch fails (a timeout, say): the draft stays, modified; the retry reuses its id
+  local launches = 0
+  fake:on("launch", function()
+    launches = launches + 1
+    if launches == 1 then return nil, { code = -32005, message = "timed out", data = { kind = "transport" } } end
+    return { key = "L:t-new" }
+  end)
   press("n")
   T.wait(function() return vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()):match("t3%-new://L/p1$") end, "the draft")
   T.eq(prompts, { "Project on here" })
@@ -330,11 +352,26 @@ T.test("n with one reachable machine skips the machine picker; :w launches, then
   local draft = vim.api.nvim_get_current_buf()
   local img = T.tmpdir() .. "/shot.png"
   vim.fn.writefile({ "png" }, img)
-  vim.api.nvim_buf_set_lines(draft, 0, -1, false, { "fix the bug", "![shot](" .. img .. ")" })
+  vim.api.nvim_buf_set_lines(draft, 0, -1, false, { "fix the bug" })
+  -- :T3Attach works in a draft too
   vim.cmd("stopinsert")
+  vim.api.nvim_win_set_cursor(app.reply_win, { 1, 0 })
+  vim.cmd("T3Attach " .. img)
+  T.eq(T.lines(draft), { "fix the bug", "![shot.png](" .. img .. ")", "" })
   vim.cmd("write")
-  T.wait(function() return last(fake, "launch") end, "launch")
-  T.eq(last(fake, "launch"), { env = "L", project = "p1", message = "fix the bug", files = { { path = img, name = "shot" } } })
+  T.wait(function() return T.notified(notes, "not started: timed out") end, "the failure")
+  T.eq(vim.bo[draft].modified, true, "still unsent")
+  T.ok(vim.api.nvim_buf_is_valid(draft))
+  local first = last(fake, "launch")
+  vim.cmd("write")
+  T.wait(function() return #fake:got("launch") == 2 end, "the retry")
+  local p = last(fake, "launch")
+  T.match(p.client_request_id, "^t3z%-nvim%-")
+  T.eq(p.client_request_id, first.client_request_id, "the retry reuses the id")
+  p.client_request_id = nil
+  T.eq(p, { env = "L", project = "p1", message = "fix the bug", files = { { path = img, name = "shot.png" } } })
+  T.eq(timeouts, { 330000, 330000 }, "with files: past the daemon's op deadline (300 s + grace)")
+  T.ok(app.LAUNCH_TIMEOUT_MS >= 130000, "without: past 120 s + grace")
   T.wait(function() return app.current == "L:t-new" end, "the new thread shown")
   T.wait(function() return last(fake, "thread.open") end, "followed")
   T.eq(last(fake, "thread.open").key, "L:t-new")
@@ -354,7 +391,7 @@ T.test("n with several machines: unreachable ones are listed with why and can't 
   press("n")
   T.wait(function() return #calls == 3 end, "machine, machine again, project")
   T.eq(calls[1].items, { "here (this machine)", "box", "old  — unreachable: no route" })
-  T.ok(T.notified(notes, "old can't be reached: no route"), "why")
+  T.ok(T.notified(notes, "old can't be used now: unreachable: no route"), "why")
   T.eq(calls[2].prompt, "Machine")
   T.eq(calls[3].prompt, "Project on box")
   T.eq(last(fake, "projects"), { env = "far" })
@@ -411,9 +448,11 @@ T.test("viewing follows focus: the chat's key in its windows, null elsewhere and
   vim.api.nvim_set_current_win(app.reply_win)
   T.wait(function() return views()[#views()].key == "L:a" end, "back")
   vim.api.nvim_exec_autocmds("FocusLost", {})
-  T.wait(function() return views()[#views()].key == nil end, "focus lost")
+  T.wait(function() return views()[#views()].focused == false end, "focus lost")
+  T.eq(views()[#views()], { key = "L:a", focused = false }, "still on screen, unfocused")
   vim.api.nvim_exec_autocmds("FocusGained", {})
-  T.wait(function() return views()[#views()].key == "L:a" end, "focus gained")
+  T.wait(function() return views()[#views()].focused == true end, "focus gained")
+  T.eq(views()[#views()], { key = "L:a", focused = true })
   -- no repeats while nothing changes
   n = #views()
   vim.api.nvim_exec_autocmds("BufEnter", {})
@@ -503,6 +542,53 @@ T.test("need_login: the list says so, and :T3Login signs in", function()
   T.wait(function() return #fake:got("list.sub") == 2 end, "signed in: the list subscribes again")
   T.wait(function() return list.line_of("L:a") end, "the rows")
   T.ok(not list.need_login, "cleared")
+end)
+
+T.test("machines still loading: shown in the footer, not offered for n", function()
+  local loading = { id = "far", label = "box", ["local"] = false, loading = true }
+  local fake = start_app({ row("a", "idle") }, { LOCAL, loading })
+  T.ok(vim.tbl_contains(vim.tbl_map(function(f) return f[1] end, list.footer), " … box: loading"), vim.inspect(list.footer))
+  fake:on("projects", function() return { projects = { { id = "p1", title = "web" } } } end)
+  local prompts = {}
+  vim.ui.select = function(items, o, cb) table.insert(prompts, o.prompt); cb(nil) end
+  press("n")
+  T.wait(function() return #prompts == 1 end, "a prompt")
+  T.eq(prompts, { "Project on here" }, "one machine usable: no machine picker")
+end)
+
+T.test("the list redraws on a timer while shown, and the timer stops when it isn't", function()
+  local old = list.tick_ms
+  list.tick_ms = 40
+  local ok, err = pcall(function()
+    start_app({ row("a", "idle", { extra = { snoozedUntil = iso(NOW + 60) } }) })
+    T.ok(list.ticking(), "ticking")
+    list.rows["L:a"].state = "idle"
+    T.match(T.lines(list.buf)[2], "zz")
+    -- time passes: the snooze ends and the age grows without any event
+    local real = list.now
+    list.now = function() return NOW + 120 end
+    T.wait(function() return not T.lines(list.buf)[2]:find("zz") end, "redrawn")
+    T.match(T.lines(list.buf)[2], "· 3m$")
+    list.now = real
+    vim.cmd("tabclose")
+    T.wait(function() return not list.ticking() end, "stopped")
+  end)
+  list.tick_ms = old
+  if not ok then error(err) end
+end)
+
+T.test("a needs_you thread you aren't looking at gets a hint, not a picker", function()
+  local fake = start_app({ row("a", "running") })
+  fake:on("thread.open", function(p, conn)
+    vim.schedule(function() conn:event("state", { key = p.key, seq = 1, state = "running", glyph = "●", label = "WORKING" }) end)
+  end)
+  local chat = app.preview("L:a")
+  T.wait(function() return chat.status and chat.status.state == "running" end, "running")
+  T.eq(vim.api.nvim_get_current_win(), app.list_win)
+  fake:last():event("state", { key = "L:a", seq = 2, state = "needs_you", glyph = "◆", label = "NEEDS YOU" })
+  T.wait(function() return chat.ask_hint end, "the hint")
+  T.eq(#fake:got("questions"), 0)
+  T.match(vim.wo[app.reply_win].winbar, "question")
 end)
 
 T.test("a reconnect subscribes the list again", function()

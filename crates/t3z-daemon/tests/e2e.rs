@@ -202,8 +202,10 @@ fn launch_with_a_file_uploads_it_and_launches_once_with_the_attachment() {
     let (d, _) = start(&fx);
     let mut c = client(&fx, Role::Main);
     let data = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG launch image");
-    let r = c.call("launch", json!({"env": "L", "project": "p1", "message": "look", "files": [{"data_b64": data, "name": "l.png"}]}), T);
+    let r = c.call("launch", json!({"env": "L", "project": "p1", "message": "look", "client_request_id": "nv-9", "files": [{"data_b64": data, "name": "l.png"}]}), T);
     assert_eq!(r.unwrap(), json!({"key": "L:t-new"}));
+    let info = c.wait_event(T, |m, p| m == "info" && p.st("key") == "L:t-new").expect("an info");
+    assert_eq!(note(&info).unwrap().1.st("msg"), "started with 1 attachment(s)");
     let ups = fx.fake.with(|s| s.uploads.clone());
     assert_eq!(ups.len(), 1);
     assert_eq!(ups[0].body, b"\x89PNG launch image");
@@ -214,6 +216,7 @@ fn launch_with_a_file_uploads_it_and_launches_once_with_the_attachment() {
     assert_eq!(args.st("message"), "look");
     assert_eq!(args.st("projectId"), "p1");
     assert_eq!(args.arr("attachments")[0].st("id"), "att-l.png");
+    assert_eq!(args.st("clientRequestId"), "nv-9");
     d.stop(true);
     d.join();
 }
