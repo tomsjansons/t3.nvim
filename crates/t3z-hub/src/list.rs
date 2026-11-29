@@ -360,7 +360,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             .map(|r| (id.to_string(), r.st("threadId").to_string(), r.st("updatedAt").to_string()))
             .collect();
         self.tails.retain(|k, _| k.0 != id || keep.contains(k));
-        self.lifecycle_listing(id, &j.rows, coverage);
+        self.lifecycle_listing(id, &j.rows, coverage, j.all);
         for r in &j.rows {
             if let Ok(k) = ThreadKey::of(r) {
                 self.observe_row(&k, r);

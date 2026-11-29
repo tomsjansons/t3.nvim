@@ -234,14 +234,14 @@ fn send_with_files_goes_through_ops() {
         .unwrap();
     assert!(matches!(&op, Op::SendWithFiles { env, thread_id, text, files } if env.local && thread_id == "t1" && text == "look" && files.len() == 1));
     assert!(replies_to(&eff, 1).is_empty(), "answered when done");
-    let eff = h.input(InputKind::OpsResult { corr, result: Ok("sent with 1 attachment(s)".into()) });
+    let eff = h.input(InputKind::OpsResult { corr, result: Ok("sent with 1 attachment(s)".into()), files: vec![] });
     let evs = events_to(&eff, 1);
     assert!(evs.iter().any(|e| matches!(e, Event::Info(m) if m.msg == "sent with 1 attachment(s)" && m.key == Some(key("L", "t1")))));
     assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
     // failures answer with the kind
     let eff = h.req_json(1, "send", json!({"key": "L:t1", "text": "x", "files": [{"path": "/nope"}]}));
     let corr = eff.iter().find_map(|e| if let Effect::Ops { corr, .. } = e { Some(*corr) } else { None }).unwrap();
-    let eff = h.input(InputKind::OpsResult { corr, result: Err(t3z_hub::ErrorInfo::new(ErrorKind::NotFound, "/nope: no such file")) });
+    let eff = h.input(InputKind::OpsResult { corr, result: Err(t3z_hub::ErrorInfo::new(ErrorKind::NotFound, "/nope: no such file")), files: vec![] });
     let r = replies_to(&eff, 1);
     assert_eq!(r[0].as_ref().unwrap_err().data.as_ref().unwrap()["kind"], "not_found");
 }
@@ -319,7 +319,7 @@ fn partial_listings_never_report_gone() {
     let envs: Vec<_> = events_to(&eff, 1).into_iter().filter_map(|e| if let Event::Envs(e) = e { Some(e) } else { None }).collect();
     let r = envs.last().unwrap().envs.iter().find(|e| e.id == "R").unwrap().clone();
     assert!(r.legacy && r.skipped == 1, "{r:?}");
-    // t1 vanishes (the page now fails as a whole... no: t1 is simply missing); still no Gone
+    // t1 goes missing from a listing that skipped a thread: proves nothing, so no Gone
     h.t3.threads.get_mut("R").unwrap().remove(0);
     h.advance(10);
     let eff = h.serve();
@@ -335,10 +335,31 @@ fn a_deleted_thread_is_gone_after_asking() {
     h.serve();
     h.t3.threads.get_mut("L").unwrap().clear();
     h.advance(3);
+    // one "not found" could be a hiccup: nothing yet
+    let eff = h.serve();
+    assert!(!eff.iter().any(|e| matches!(e, Effect::Lifecycle { .. })));
+    h.advance(3);
     let eff = h.serve();
     let life: Vec<_> = eff.iter().filter_map(|e| if let Effect::Lifecycle { actions, .. } = e { Some(actions.clone()) } else { None }).collect();
     assert_eq!(life, vec![vec![Action { resource: Resource::TermSession, verb: Verb::Kill }]]);
     assert!(inbox(&eff).contains(&"retire L:t1".to_string()));
+}
+
+#[test]
+fn a_failing_confirm_is_not_gone() {
+    let mut h = H::new();
+    h.t3.threads.insert("L".into(), vec![row("t1", "running", "r1", t0())]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.t3.threads.get_mut("L").unwrap().clear();
+    for _ in 0..4 {
+        h.advance(3);
+        let mut eff = h.serve_except("t3_thread_read");
+        let c = h.take("t3_thread_read");
+        let e = t3z_hub::ErrorInfo { kind: ErrorKind::T3, tool: Some("t3_thread_read".into()), message: "boom".into(), mismatch: false };
+        eff.extend(h.reply(c.corr, Err(e)));
+        assert!(!eff.iter().any(|e| matches!(e, Effect::Lifecycle { .. })));
+    }
 }
 
 #[test]
@@ -620,7 +641,7 @@ fn remote_images_are_fetched_and_announced() {
     assert!(appended(&events_to(&eff2, 1), &key("R", "t1")).contains(&format!("![shot]({local})")));
     let (corr, op) = h.ops.pop().unwrap();
     assert_eq!(op, Op::FetchImage { env: remote(), remote: "/remote/shot.png".into(), local: local.clone() });
-    let eff = h.input(InputKind::OpsResult { corr, result: Ok(local.clone()) });
+    let eff = h.input(InputKind::OpsResult { corr, result: Ok(local.clone()), files: vec![] });
     assert!(events_to(&eff, 1).iter().any(|e| matches!(e, Event::Image(i) if i.path == local)));
 }
 
@@ -700,7 +721,7 @@ fn login_reports_the_url() {
     assert_eq!(op, Op::Login);
     let eff = h.input(InputKind::OpsNote { corr, msg: "open https://x/auth".into() });
     assert!(matches!(&events_to(&eff, 1)[..], [Event::Info(m)] if m.msg.contains("https://x/auth")));
-    let eff = h.input(InputKind::OpsResult { corr, result: Ok("signed in".into()) });
+    let eff = h.input(InputKind::OpsResult { corr, result: Ok("signed in".into()), files: vec![] });
     assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
 }
 
@@ -725,4 +746,391 @@ fn an_older_listing_does_not_undo_a_followers_newer_state() {
     let old = obj(json!({"threads": [row("t1", "running", "r1", t0())]}));
     let eff = h.reply(list.corr, Ok(old));
     assert!(inbox(&eff).is_empty(), "{:?}", inbox(&eff));
+}
+
+fn reads_of(h: &H, tid: &str) -> usize {
+    h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, args, .. } if tool == "t3_thread_read" && args["threadId"] == tid && args["limit"] != 25)).count()
+}
+
+#[test]
+fn follower_and_list_recover_after_a_dropped_result() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    open(&mut h, 1, None, false);
+    h.connect(9, Role::Aux);
+    h.req_json(9, "list.sub", json!({}));
+    h.advance(3);
+    // the daemon loses both answers
+    let read = h.take("t3_thread_read");
+    let list = h.take("t3_thread_list");
+    h.serve();
+    let before = reads_of(&h, "t1");
+    h.advance(80); // past timeout + grace
+    assert!(h.log.iter().any(|e| matches!(e, Effect::Send { client: 1, frame } if frame.method() == Some("error"))), "the chat hears about it");
+    // late answers are ignored
+    let late = h.reply(read.corr, h.t3.answer(&read).unwrap());
+    assert!(frames_to(&late, 1).is_empty());
+    h.reply(list.corr, h.t3.answer(&list).unwrap());
+    // and polling goes on
+    h.t3.items.get_mut(&key("L", "t1")).unwrap().push(item("c", 2, "assistant_message", "back again"));
+    set_status(&mut h, "t1", "completed", "r1", 200);
+    h.advance(5);
+    let eff = h.serve();
+    assert!(reads_of(&h, "t1") > before);
+    assert!(appended(&events_to(&eff, 1), &key("L", "t1")).iter().any(|l| l.contains("back again")));
+    assert!(events_to(&eff, 9).iter().any(|e| matches!(e, Event::Threads(_))), "the list refreshed");
+}
+
+#[test]
+fn ops_time_out_too() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    h.req_json(1, "send", json!({"key": "L:t1", "text": "x", "files": [{"path": "/tmp/a.png"}]}));
+    let (corr, _) = h.ops.pop().unwrap();
+    let eff = h.advance(400);
+    let r = replies_to(&eff, 1);
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].as_ref().unwrap_err().data.as_ref().unwrap()["kind"], "transport");
+    // exactly one answer per request: the late result changes nothing
+    let eff = h.input(InputKind::OpsResult { corr, result: Ok("sent".into()), files: vec![] });
+    assert!(frames_to(&eff, 1).is_empty());
+}
+
+#[test]
+fn sent_images_show_with_the_message_and_map_changes_rerender() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "send", json!({"key": "L:t1", "text": "look", "files": [{"data_b64": "AA==", "name": "p.png"}]}));
+    let corr = eff.iter().find_map(|e| if let Effect::Ops { corr, .. } = e { Some(*corr) } else { None }).unwrap();
+    h.input(InputKind::OpsResult { corr, result: Ok("sent".into()), files: vec!["/spool/p.png".into()] });
+    // the message comes back in the transcript: its image shows right away
+    h.t3.items.get_mut(&key("L", "t1")).unwrap().push(item("u", 2, "user_message", "look"));
+    let mut eff = h.req_json(1, "thread.open", json!({"key": "L:t1"}));
+    eff.extend(h.serve());
+    assert!(appended(&events_to(&eff, 1), &key("L", "t1")).contains(&"![image](/spool/p.png)".to_string()));
+
+    // an older message rendered before the map knew its image is rendered again after a change
+    let k = t3z_render::text_key("t1", "hello");
+    h.input(InputKind::ImageMap { map: json!({"by_text": {k: ["/pics/h.png"]}, "by_remote": {}}) });
+    h.connect(2, Role::Aux);
+    let e2 = events_to(&open(&mut h, 2, None, false), 2);
+    assert!(appended(&e2, &key("L", "t1")).contains(&"![image](/pics/h.png)".to_string()), "{:?}", appended(&e2, &key("L", "t1")));
+}
+
+#[test]
+fn settled_rows_left_out_by_an_active_listing_are_not_asked_about() {
+    let mut h = H::new();
+    let mut s = row("s1", "completed", "r1", t0());
+    s.insert("settled".into(), true.into());
+    let mut rows = vec![row("t1", "completed", "r1", t0()), s.clone()];
+    for i in 0..10 {
+        let mut r = s.clone();
+        r.insert("threadId".into(), format!("s{}", i + 2).into());
+        rows.push(r);
+    }
+    h.t3.threads.insert("L".into(), rows);
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    h.req_json(1, "list.sub", json!({"all": true}));
+    h.serve();
+    h.req_json(1, "list.sub", json!({"all": false}));
+    let before = h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_read")).count();
+    for _ in 0..3 {
+        h.advance(3);
+        h.serve();
+    }
+    let after = h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_read")).count();
+    assert_eq!(before, after, "no confirm reads for settled threads");
+    assert!(!h.log.iter().any(|e| matches!(e, Effect::Lifecycle { .. })));
+}
+
+#[test]
+fn a_panes_osc_claim_survives_an_overflow() {
+    let mut h = H::with(|c| {
+        osc_cfg(c);
+        c.queue.frames = 3;
+    });
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect_with(1, Role::Pane, Some(key("L", "t1")), None);
+    assert_eq!(h.hub.osc_recipients(), vec![(key("L", "t1"), 1)]);
+    // it falls behind and overflows
+    h.req_json(1, "list.sub", json!({}));
+    assert!(h.log.iter().any(|e| matches!(e, Effect::Send { client: 1, frame } if frame.method() == Some("reset"))));
+    assert!(!h.log.iter().any(|e| matches!(e, Effect::Disconnect { .. })));
+    assert_eq!(h.hub.osc_recipients(), vec![(key("L", "t1"), 1)], "still the recipient");
+    h.input(InputKind::ClientDrained { client: 1, frames: 100, bytes: 1 << 30 });
+    set_status(&mut h, "t1", "running", "r2", 10);
+    h.advance(3);
+    assert_eq!(osc_to(&h.serve(), 1), ["TurnStart"]);
+}
+
+#[test]
+fn a_pane_rehello_after_restart_adopts_its_entry() {
+    let k = key("L", "t1");
+    let mut tr = Tracker::new();
+    let ctx = Ctx { seen: false, snoozed: false, done_mode: DoneMode::NeedsYou, now: t0() };
+    tr.observe(&k, Snapshot { state: State::Done, run_id: Some("r1".into()), title: None }, &ctx);
+    let mut h = H::new();
+    h.input(InputKind::Restore { baseline: tr.baseline(), journal: ActionJournal::new() });
+    h.connect_with(1, Role::Pane, Some(k.clone()), Some(3));
+    h.t3.threads.insert("L".into(), vec![row("t1", "failed", "r2", t0())]);
+    h.envs(vec![local()]);
+    let sig = inbox(&h.serve());
+    assert_eq!(sig, ["signal L:t1 TurnEnd(false)"], "no second InboxTrack");
+}
+
+#[test]
+fn a_failed_settle_is_taken_out_of_the_journal() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    h.req_json(1, "settle", json!({"key": "L:t1"}));
+    let c = h.take("t3_thread_organize");
+    let eff = h.reply(c.corr, Err(t3z_hub::ErrorInfo::new(ErrorKind::Transport, "down")));
+    assert!(eff.iter().any(|e| matches!(e, Effect::Persist(Persist::Journal(j)) if j.entries.is_empty())), "{eff:?}");
+    assert!(replies_to(&eff, 1)[0].is_err());
+}
+
+#[test]
+fn an_organize_shows_in_the_list_at_once() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    h.req_json(1, "list.sub", json!({}));
+    h.req_json(1, "snooze", json!({"key": "L:t1", "span": "2h"}));
+    let c = h.take("t3_thread_organize");
+    let eff = h.reply(c.corr, Ok(obj(json!({}))));
+    let evs = events_to(&eff, 1);
+    // snoozed and done: hidden from the list right away (the refetch confirms it later)
+    assert!(evs.iter().any(|e| matches!(e, Event::Threads(Threads::Delta(d)) if d.remove == vec![key("L", "t1")])), "{evs:?}");
+}
+
+#[test]
+fn shutting_down_refuses_requests_and_starts_nothing() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    h.connect(2, Role::Cli);
+    h.req_json(2, "shutdown", json!({}));
+    let eff = h.req_json(1, "status", json!({}));
+    let e = replies_to(&eff, 1).remove(0).unwrap_err();
+    assert_eq!(e.data.unwrap()["kind"], "transport");
+    h.serve();
+    let n = h.log.iter().filter(|e| matches!(e, Effect::CallT3 { .. })).count();
+    for _ in 0..5 {
+        h.advance(3);
+        h.serve();
+    }
+    assert_eq!(h.log.iter().filter(|e| matches!(e, Effect::CallT3 { .. })).count(), n);
+}
+
+#[test]
+fn only_greeted_clients_keep_the_daemon_alive() {
+    let mut h = H::new();
+    h.input(InputKind::ClientConnected { client: 1 }); // never says hello
+    assert!(h.advance(600).contains(&Effect::Shutdown { graceful: true }));
+}
+
+#[test]
+fn a_version_mismatch_can_still_shut_down() {
+    let mut h = H::new();
+    h.input(InputKind::ClientConnected { client: 1 });
+    let eff = h.req(1, t3z_proto::Request::Hello(t3z_proto::Hello {
+        role: Role::Cli,
+        version: "9.9.9".into(),
+        protocol: t3z_proto::PROTOCOL_VERSION,
+        pid: 1,
+        zellij: None,
+        key: None,
+    }));
+    assert_eq!(replies_to(&eff, 1).remove(0).unwrap_err().data.unwrap()["kind"], "version");
+    let eff = h.req_json(1, "list.sub", json!({}));
+    assert_eq!(replies_to(&eff, 1).remove(0).unwrap_err().data.unwrap()["kind"], "version");
+    let eff = h.req_json(1, "shutdown", json!({"graceful": true}));
+    assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
+    assert!(eff.contains(&Effect::Shutdown { graceful: true }));
+}
+
+#[test]
+fn legacy_tails_are_read_once_per_update() {
+    let mut h = H::new();
+    let mut r = row("t1", "completed", "r1", t0());
+    r.remove("pendingBackgroundTasks"); // an older server: no wait info in the row
+    h.t3.threads.insert("L".into(), vec![r.clone()]);
+    h.t3.items.insert(
+        key("L", "t1"),
+        vec![item("a", 0, "user_message", "x"), json!({"itemId": "e", "position": 1, "type": "error", "status": "completed", "text": "usage limit reached", "runId": "r1"})],
+    );
+    h.envs(vec![local()]);
+    h.connect(1, Role::Main);
+    h.req_json(1, "list.sub", json!({}));
+    let eff = h.serve();
+    let tails = |h: &H| h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, args, .. } if tool == "t3_thread_read" && args["limit"] == 25)).count();
+    assert_eq!(tails(&h), 1);
+    let c = h.log.iter().find_map(|e| match e {
+        Effect::CallT3 { args, .. } if args["limit"] == 25 => Some(args.clone()),
+        _ => None,
+    });
+    assert_eq!(c.unwrap()["maxCharsPerItem"], 400);
+    let limited = |evs: &[Event]| {
+        evs.iter().any(|e| match e {
+            Event::Threads(Threads::Full { full }) => full.iter().any(|r| r["state"] == "limited"),
+            Event::Threads(Threads::Delta(d)) => d.upsert.iter().any(|r| r["state"] == "limited"),
+            _ => false,
+        })
+    };
+    assert!(limited(&events_to(&eff, 1)) || limited(&events_to(&h.log, 1)));
+    // same updatedAt: cached
+    for _ in 0..3 {
+        h.advance(3);
+        h.serve();
+    }
+    assert_eq!(tails(&h), 1);
+    // a newer updatedAt: read again
+    r.insert("updatedAt".into(), (t0() + chrono::Duration::seconds(60)).to_rfc3339().into());
+    h.t3.threads.insert("L".into(), vec![r]);
+    h.advance(3);
+    h.serve();
+    assert_eq!(tails(&h), 2);
+}
+
+#[test]
+fn legacy_pages_split_around_a_bad_thread() {
+    let mut h = H::new();
+    h.t3.legacy.push("R".into());
+    let mut rows: Vec<_> = (0..5).map(|i| row(&format!("t{i}"), "completed", "r1", t0())).collect();
+    rows[3].insert("bad".into(), true.into());
+    h.t3.threads.insert("R".into(), rows);
+    h.envs(vec![remote()]);
+    h.connect(1, Role::Main);
+    h.req_json(1, "list.sub", json!({}));
+    h.serve();
+    let pages: Vec<(i64, i64)> = h
+        .log
+        .iter()
+        .filter_map(|e| match e {
+            Effect::CallT3 { tool, args, .. } if tool == "t3_thread_list" && args.get("projectId").is_some() => {
+                Some((args["cursor"].as_i64().unwrap(), args["limit"].as_i64().unwrap()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(pages[0], (0, 30));
+    assert!(pages.contains(&(3, 1)), "split down to the bad thread: {pages:?}");
+    let full: Vec<String> = events_to(&h.log, 1)
+        .into_iter()
+        .filter_map(|e| if let Event::Threads(Threads::Delta(d)) = e { Some(d.upsert) } else { None })
+        .flatten()
+        .map(|r| r["threadId"].as_str().unwrap().to_string())
+        .collect();
+    let mut full = full;
+    full.sort();
+    assert_eq!(full, ["t0", "t1", "t2", "t4"]);
+}
+
+#[test]
+fn verbose_is_per_client() {
+    let mut h = H::new();
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
+    h.t3.items.insert(key("L", "t1"), vec![json!({"itemId": "r", "position": 0, "type": "reasoning", "status": "completed", "text": "deep thoughts"})]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    h.connect(2, Role::Aux);
+    open(&mut h, 1, None, false);
+    open(&mut h, 2, None, false);
+    let eff = h.req_json(2, "verbose", json!({"key": "L:t1", "on": true}));
+    assert!(events_to(&eff, 2).iter().any(|e| matches!(e, Event::Info(m) if m.msg == "verbose on")));
+    // reopening replays at each client's own verbosity
+    let e1 = events_to(&open(&mut h, 1, None, false), 1);
+    let e2 = events_to(&open(&mut h, 2, None, false), 2);
+    assert!(!appended(&e1, &key("L", "t1")).iter().any(|l| l.contains("deep thoughts")));
+    assert!(appended(&e2, &key("L", "t1")).iter().any(|l| l.contains("deep thoughts")), "{e2:?}");
+}
+
+#[test]
+fn settled_once_then_unsettle_clears_it() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    open(&mut h, 1, None, false);
+    let settled = |h: &H| h.log.iter().filter(|e| matches!(e, Effect::Send { client: 1, frame } if frame.method() == Some("settled"))).count();
+    {
+        let r = &mut h.t3.threads.get_mut("L").unwrap()[0];
+        r.insert("settled".into(), true.into());
+    }
+    for _ in 0..3 {
+        h.advance(4);
+        h.serve();
+    }
+    assert_eq!(settled(&h), 1, "once, not every poll");
+    h.t3.threads.get_mut("L").unwrap()[0].insert("settled".into(), false.into());
+    for _ in 0..3 {
+        h.advance(4);
+        h.serve();
+    }
+    h.t3.threads.get_mut("L").unwrap()[0].insert("settled".into(), true.into());
+    for _ in 0..3 {
+        h.advance(4);
+        h.serve();
+    }
+    assert_eq!(settled(&h), 2, "settled again after an unsettle");
+}
+
+#[test]
+fn a_send_polls_fast_and_idle_chats_slowly() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    open(&mut h, 1, None, false);
+    let base = reads_of(&h, "t1");
+    for _ in 0..9 {
+        h.advance(1);
+        h.serve();
+    }
+    assert_eq!(reads_of(&h, "t1") - base, 3, "a finished local chat: every 3 s");
+    h.req_json(1, "send", json!({"key": "L:t1", "text": "go"}));
+    h.serve();
+    let base = reads_of(&h, "t1");
+    for _ in 0..9 {
+        h.advance(1);
+        h.serve();
+    }
+    assert!(reads_of(&h, "t1") - base >= 8, "after a send: every second ({})", reads_of(&h, "t1") - base);
+}
+
+#[test]
+fn poll_errors_are_reported_first_and_every_twentieth() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    open(&mut h, 1, None, false);
+    h.t3.read_fail = Some(t3z_hub::ErrorInfo::new(ErrorKind::Transport, "relay down"));
+    let mut errors = 0;
+    for _ in 0..40 {
+        h.advance(3);
+        let eff = h.serve();
+        errors += events_to(&eff, 1).iter().filter(|e| matches!(e, Event::Error(m) if m.msg == "relay down")).count();
+    }
+    let polls = h.log.iter().filter(|e| matches!(e, Effect::CallT3 { args, .. } if args["threadId"] == "t1" && args["limit"] == 100)).count();
+    assert!(polls >= 40, "{polls}");
+    assert_eq!(errors, 3, "1st, 20th, 40th");
+}
+
+#[test]
+fn thread_more_on_an_older_server_goes_on_from_zero() {
+    let mut h = H::new();
+    h.t3.reject_minus_one = true;
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
+    h.t3.items.insert(key("L", "t1"), (0..6).map(|i| item(&format!("i{i}"), i, "assistant_message", &format!("msg {i}"))).collect());
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    let mut eff = h.req_json(1, "thread.open", json!({"key": "L:t1", "history": 2}));
+    eff.extend(h.serve());
+    h.req_json(1, "thread.more", json!({"key": "L:t1", "before": 0}));
+    let eff = h.serve();
+    let r = replies_to(&eff, 1).remove(0).unwrap();
+    let lines: Vec<&str> = r["lines"].as_array().unwrap().iter().map(|l| l.as_str().unwrap()).collect();
+    assert!(lines.contains(&"msg 1") && lines.contains(&"msg 3"), "{lines:?}");
+    assert_eq!(r["first"], 0, "nothing older left to read");
+    let minus: Vec<_> = h.log.iter().filter(|e| matches!(e, Effect::CallT3 { args, .. } if args["afterPosition"] == -1)).collect();
+    assert!(minus.len() <= 1, "tried -1 at most once: {minus:?}");
 }

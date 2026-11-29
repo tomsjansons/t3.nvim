@@ -30,6 +30,12 @@ enum Step {
     Activate(u8),
     Visible { pane: u8, active: bool },
     Change { k: u8, status: u8 },
+    /// The daemon loses a call's answer (the hub's timeout has to step in).
+    Drop(usize),
+    /// The environments change (one machine comes or goes).
+    Envs(bool),
+    /// A restore arrives late.
+    Restore,
 }
 
 fn step() -> impl Strategy<Value = Step> {
@@ -55,6 +61,9 @@ fn step() -> impl Strategy<Value = Step> {
         k.clone().prop_map(Step::Activate),
         (0u8..3, any::<bool>()).prop_map(|(pane, active)| Step::Visible { pane, active }),
         (k, 0u8..5).prop_map(|(k, status)| Step::Change { k, status }),
+        any::<usize>().prop_map(Step::Drop),
+        any::<bool>().prop_map(Step::Envs),
+        Just(Step::Restore),
     ]
 }
 
@@ -67,6 +76,10 @@ struct World {
     ever: HashSet<u64>,
     last: HashMap<(u64, String), u64>,
     clock: i64,
+    /// Request id → responses seen.
+    answered: HashMap<i64, u32>,
+    /// Clients the hub disconnected.
+    cut: HashSet<u64>,
 }
 
 impl World {
@@ -83,7 +96,15 @@ impl World {
             h.t3.items.insert(key("L", t), (0..4).map(|i| item(&format!("{t}{i}"), i, "assistant_message", "x")).collect());
         }
         let eff = h.envs(vec![local(), remote()]);
-        let mut w = World { h, live: HashSet::new(), ever: HashSet::new(), last: HashMap::new(), clock: 0 };
+        let mut w = World {
+            h,
+            live: HashSet::new(),
+            ever: HashSet::new(),
+            last: HashMap::new(),
+            clock: 0,
+            answered: HashMap::new(),
+            cut: HashSet::new(),
+        };
         w.check(&eff);
         w
     }
@@ -100,7 +121,14 @@ impl World {
                 _ => continue,
             };
             assert!(self.live.contains(&client), "effect for a gone client {client}: {e:?}");
-            let Some(frame) = frame else { continue };
+            let Some(frame) = frame else {
+                self.cut.insert(client);
+                continue;
+            };
+            if let t3z_proto::Frame::Response { id: Some(t3z_proto::Id::Num(id)), .. } = frame {
+                *self.answered.entry(*id).or_insert(0) += 1;
+                assert!(self.answered[id] == 1, "request {id} answered twice");
+            }
             let Ok(Some(ev)) = Event::from_frame(frame) else { continue };
             match &ev {
                 Event::Reset(r) => match &r.key {
@@ -156,10 +184,22 @@ impl World {
             Step::Settle { c, k } if live(&c) => self.h.req_json(c, "settle", json!({"key": World::key(k)})),
             Step::More { c, k } if live(&c) => self.h.req_json(c, "thread.more", json!({"key": World::key(k), "before": 0})),
             Step::Status(c) if live(&c) => self.h.req_json(c, "status", json!({})),
-            Step::Garbage(c) if live(&c) => {
-                let frame = t3z_proto::Frame::Request { id: t3z_proto::Id::Num(-1), method: "thread.open".into(), params: Some(json!({"key": 3})) };
-                self.h.input(InputKind::ClientFrame { client: c, frame })
+            Step::Garbage(c) if live(&c) => self.h.raw(c, "thread.open", json!({"key": 3})),
+            Step::Drop(idx) => {
+                if self.h.pending.is_empty() {
+                    return;
+                }
+                self.h.pending.remove(idx % self.h.pending.len());
+                return;
             }
+            Step::Envs(both) => {
+                let envs = if both { vec![local(), remote()] } else { vec![local()] };
+                self.h.envs(envs)
+            }
+            Step::Restore => self.h.input(InputKind::Restore {
+                baseline: t3z_signals::Baseline::default(),
+                journal: t3z_lifecycle::ActionJournal::new(),
+            }),
             Step::Advance(n) => {
                 self.clock += n as i64;
                 self.h.advance(n as i64)
@@ -181,7 +221,7 @@ impl World {
                 }
                 let (corr, _) = self.h.ops.remove(idx % self.h.ops.len());
                 let result = if ok { Ok("/cache/remote/x.png".into()) } else { Err(ErrorInfo::new(ErrorKind::Transport, "no")) };
-                self.h.input(InputKind::OpsResult { corr, result })
+                self.h.input(InputKind::OpsResult { corr, result, files: vec![] })
             }
             Step::Drain(c) if live(&c) => self.h.input(InputKind::ClientDrained { client: c, frames: 8, bytes: 4096 }),
             Step::Activate(k) => self.h.input(InputKind::Inbox(InboxEvent::Activated(key("L", &format!("t{k}"))))),
@@ -199,6 +239,49 @@ impl World {
             _ => return,
         };
         self.check(&eff);
+        self.check_state();
+    }
+
+    /// Invariants on the hub's state after every step.
+    fn check_state(&self) {
+        for k in 0..3 {
+            let k = key("L", &format!("t{k}"));
+            assert!(self.h.hub.follower_reads_in_flight(&k) <= 1, "two reads in flight for {k}");
+        }
+        let osc = self.h.hub.osc_recipients();
+        let keys: HashSet<_> = osc.iter().map(|(k, _)| k.clone()).collect();
+        assert_eq!(keys.len(), osc.len(), "one OSC recipient per key");
+        for (k, c) in &osc {
+            assert!(self.live.contains(c), "OSC recipient {c} of {k} is gone");
+        }
+    }
+
+    /// Answer or time out everything, then check every request got exactly one answer.
+    fn drain(&mut self) {
+        for _ in 0..200 {
+            let mut eff = vec![];
+            if let Some(c) = self.h.pending.first().cloned() {
+                self.h.pending.remove(0);
+                let r = self.h.t3.answer(&c).unwrap_or_else(|| Err(ErrorInfo::new(ErrorKind::Transport, "x")));
+                eff.extend(self.h.reply(c.corr, r));
+            } else if let Some((corr, _)) = self.h.ops.first().cloned() {
+                self.h.ops.remove(0);
+                eff.extend(self.h.input(InputKind::OpsResult { corr, result: Ok("ok".into()), files: vec![] }));
+            } else {
+                break;
+            }
+            self.check(&eff);
+        }
+        // anything still unanswered (dropped) times out
+        let eff = self.h.advance(2000);
+        self.check(&eff);
+        let asked: Vec<(i64, u64)> = self.h.asked.iter().map(|(id, (c, _))| (*id, *c)).collect();
+        for (id, c) in asked {
+            if !self.live.contains(&c) || self.cut.contains(&c) {
+                continue;
+            }
+            assert_eq!(self.answered.get(&id).copied().unwrap_or(0), 1, "request {id} of client {c}: {:?}", self.h.asked[&id]);
+        }
     }
 }
 
@@ -211,5 +294,6 @@ proptest! {
         for s in steps {
             w.run(s);
         }
+        w.drain();
     }
 }

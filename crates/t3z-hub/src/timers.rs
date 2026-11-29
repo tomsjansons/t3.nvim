@@ -2,9 +2,12 @@
 //! the baseline's save schedule.
 //!
 //! **Daemon lifetime (rev 3, C1).** The daemon exits `idle_exit` (10 min) after its last
-//! client left. Every connection counts, inbox and pane clients included, so in a `t3`
+//! client left. Every greeted connection counts, inbox and pane clients included, so in a `t3`
 //! session the inbox home pane keeps it alive for the session's whole life; the rule only
 //! bites when no inbox client is connected.
+//!
+//! **Shutting down.** Once `Shutdown` went out, requests are refused (`transport`, "shutting
+//! down"), no polls start and request chains stop; calls in flight still time out.
 use crate::io::Effect;
 use crate::{dur, Hub};
 use chrono::{DateTime, TimeZone, Utc};
@@ -34,6 +37,10 @@ impl<Tz: TimeZone> Hub<Tz> {
         if self.timers.scheduled.is_some_and(|t| t <= self.now) {
             self.timers.scheduled = None;
         }
+        self.expire_calls();
+        if self.timers.shutting_down {
+            return;
+        }
         self.env_tick();
         self.follow_tick();
         if self.persist_due().is_some_and(|t| t <= self.now) {
@@ -62,21 +69,32 @@ impl<Tz: TimeZone> Hub<Tz> {
     }
 
     fn idle_deadline(&self) -> Option<DateTime<Utc>> {
-        if self.timers.shutting_down || !self.clients.is_empty() {
+        if self.timers.shutting_down {
             return None;
         }
         self.timers.idle_since.map(|t| t + dur(self.cfg.idle_exit))
     }
 
+    /// Clients count once greeted: a connection that never says hello keeps nothing alive.
+    pub(crate) fn update_idle(&mut self) {
+        let greeted = self.clients.values().any(|c| c.hello().is_some() && !c.closing);
+        match (greeted, self.timers.idle_since) {
+            (true, _) => self.timers.idle_since = None,
+            (false, None) => self.timers.idle_since = Some(self.now),
+            (false, Some(_)) => {}
+        }
+    }
+
     /// Ask for the next tick when the earliest deadline moved.
     pub(crate) fn schedule(&mut self) {
-        if self.timers.shutting_down {
-            return;
-        }
-        let next = [self.env_deadline(), self.follow_deadline(), self.persist_due(), self.idle_deadline()]
-            .into_iter()
-            .flatten()
-            .min();
+        let next = if self.timers.shutting_down {
+            self.calls_deadline()
+        } else {
+            [self.env_deadline(), self.follow_deadline(), self.persist_due(), self.idle_deadline(), self.calls_deadline()]
+                .into_iter()
+                .flatten()
+                .min()
+        };
         let Some(at) = next else { return };
         if self.timers.scheduled != Some(at) {
             self.timers.scheduled = Some(at);

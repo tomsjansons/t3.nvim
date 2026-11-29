@@ -17,7 +17,7 @@ use crate::io::{ErrorInfo, Op};
 use crate::Hub;
 use chrono::TimeZone;
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use t3z_follow::Phase;
 use t3z_model::{Env, Get, ThreadKey};
 use t3z_proto::event::Image;
@@ -29,9 +29,12 @@ use t3z_render::{is_image_path, remote_cache_name, render_md, rewrite_images, te
 enum Fetch {
     /// Asked for; these chats wait on it.
     Inflight(BTreeSet<ThreadKey>),
-    /// On disk.
-    Done,
+    /// On disk since then.
+    Done(chrono::DateTime<chrono::Utc>),
 }
+
+/// How long a fetched image counts as on disk before a chat that shows it asks again.
+const FETCHED_FOR: chrono::Duration = chrono::Duration::minutes(10);
 
 /// The image state the hub keeps.
 #[derive(Debug)]
@@ -102,10 +105,14 @@ impl ImageResolver for Resolve<'_> {
 impl<Tz: TimeZone> Hub<Tz> {
     /// Ask for the images rendering wanted that aren't on their way yet.
     pub(crate) fn flush_fetches(&mut self) {
+        let now = self.now;
         for (env, remote, local, key) in std::mem::take(&mut self.images.wanted) {
             let id = (env.id.clone(), remote.clone());
+            if matches!(self.images.fetches.get(&id), Some(Fetch::Done(at)) if *at + FETCHED_FOR <= now) {
+                self.images.fetches.remove(&id);
+            }
             match self.images.fetches.get_mut(&id) {
-                Some(Fetch::Done) => {}
+                Some(Fetch::Done(_)) => {}
                 Some(Fetch::Inflight(keys)) => {
                     keys.insert(key);
                 }
@@ -123,7 +130,7 @@ impl<Tz: TimeZone> Hub<Tz> {
         let id = (env.to_string(), remote.to_string());
         let Some(Fetch::Inflight(keys)) = self.images.fetches.remove(&id) else { return };
         let Ok(path) = result else { return };
-        self.images.fetches.insert(id, Fetch::Done);
+        self.images.fetches.insert(id, Fetch::Done(self.now));
         for key in keys {
             if !self.follows.contains_key(&key) {
                 continue;
@@ -131,5 +138,63 @@ impl<Tz: TimeZone> Hub<Tz> {
             let seq = self.seq(&key);
             self.push(&key, Stored::Ev(Event::Image(Image { key: key.clone(), seq, path: path.clone() })));
         }
+    }
+}
+
+/// The string entries of one section of an image map.
+fn section(map: &Value, name: &str) -> HashMap<String, Value> {
+    map.get(name).and_then(|s| s.as_object()).map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default()
+}
+
+/// Keys whose value differs between two maps (added, changed or removed).
+fn changed(a: &HashMap<String, Value>, b: &HashMap<String, Value>) -> HashSet<String> {
+    a.keys().chain(b.keys()).filter(|k| a.get(*k) != b.get(*k)).cloned().collect()
+}
+
+impl<Tz: TimeZone> Hub<Tz> {
+    /// A new image map from the daemon. Chat lines rendered against the old one that it
+    /// changes are rendered again the next time they are sent (a replay, a reopen).
+    pub(crate) fn set_image_map(&mut self, map: Value) {
+        let texts = changed(&section(&self.images.map, "by_text"), &section(&map, "by_text"));
+        let remotes = changed(&section(&self.images.map, "by_remote"), &section(&map, "by_remote"));
+        self.images.map = map;
+        self.invalidate_renders(&texts, &remotes);
+    }
+
+    /// Forget the rendered lines of items whose images these map entries describe.
+    fn invalidate_renders(&mut self, texts: &HashSet<String>, remotes: &HashSet<String>) {
+        if texts.is_empty() && remotes.is_empty() {
+            return;
+        }
+        for (key, fl) in self.follows.iter_mut() {
+            for st in fl.backlog.iter_mut() {
+                let Stored::Item { item, cache, .. } = st else { continue };
+                let text = item.st("text");
+                let by_text = item.st("type") == "user_message" && texts.contains(&text_key(key.thread(), text));
+                let by_remote = remotes.iter().any(|r| text.contains(r.as_str()));
+                if by_text || by_remote {
+                    *cache = [None, None];
+                }
+            }
+        }
+    }
+
+    /// Remember the local images sent with a message (what the daemon's image map will say
+    /// once it has written it), so the chat shows them as soon as the message comes back.
+    /// Threads on linked machines get theirs through `by_remote`, from the daemon.
+    pub(crate) fn remember_sent(&mut self, key: &ThreadKey, text: &str, files: &[String]) {
+        if !self.env_of(key.env()).local {
+            return;
+        }
+        let imgs: Vec<Value> = files.iter().filter(|f| is_image_path(f)).map(|f| Value::from(f.as_str())).collect();
+        if imgs.is_empty() {
+            return;
+        }
+        let k = text_key(key.thread(), text);
+        if !self.images.map.get("by_text").is_some_and(|b| b.is_object()) {
+            self.images.map["by_text"] = json!({});
+        }
+        self.images.map["by_text"][&k] = Value::Array(imgs);
+        self.invalidate_renders(&HashSet::from([k]), &HashSet::new());
     }
 }

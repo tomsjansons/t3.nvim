@@ -28,12 +28,20 @@ use t3z_proto::event::Osc;
 use t3z_proto::Event;
 use t3z_signals::{Attention, Baseline, Ctx, Snapshot, Tracker};
 
+/// One claim on a key's OSC role.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct OscClaim {
+    client: ClientId,
+    /// From a pane's hello (kept across overflows), not a `thread.open`.
+    pane: bool,
+}
+
 /// The signal engine's state.
 #[derive(Debug, Default)]
 pub(crate) struct Signals {
     pub tracker: Tracker,
     /// The `updatedAt` of the last observation per key.
-    last_at: HashMap<ThreadKey, DateTime<Utc>>,
+    pub last_at: HashMap<ThreadKey, DateTime<Utc>>,
     /// Keys with an inbox entry.
     pub tracked: HashSet<ThreadKey>,
     /// Keys whose entry the user closed: only a new turn or a question brings it back.
@@ -41,7 +49,7 @@ pub(crate) struct Signals {
     /// Keys seen right now.
     pub seen: BTreeSet<ThreadKey>,
     /// OSC claimants per key, in claim order; the first one receives.
-    osc: HashMap<ThreadKey, Vec<ClientId>>,
+    osc: HashMap<ThreadKey, Vec<OscClaim>>,
     /// The baseline changed since it was last persisted.
     pub dirty: bool,
 }
@@ -111,35 +119,57 @@ impl<Tz: TimeZone> Hub<Tz> {
         self.signals.seen = now_seen;
     }
 
-    /// A client asks to be the key's OSC recipient.
+    /// A client asks to be the key's OSC recipient (`thread.open{osc: true}`).
     pub(crate) fn osc_claim(&mut self, key: &ThreadKey, client: ClientId) {
+        self.osc_add(key, OscClaim { client, pane: false });
+    }
+
+    /// A notifier pane said hello for the key: it claims the key's OSC role for as long as it
+    /// is connected (an overflow doesn't drop it).
+    pub(crate) fn osc_claim_pane(&mut self, key: &ThreadKey, client: ClientId) {
+        self.osc_add(key, OscClaim { client, pane: true });
+    }
+
+    fn osc_add(&mut self, key: &ThreadKey, claim: OscClaim) {
         let q = self.signals.osc.entry(key.clone()).or_default();
-        if !q.contains(&client) {
-            q.push(client);
+        match q.iter_mut().find(|c| c.client == claim.client) {
+            Some(c) => c.pane |= claim.pane,
+            None => q.push(claim),
         }
     }
 
-    /// A client gives up the key's OSC role (the next claimant takes over).
-    pub(crate) fn osc_release(&mut self, key: &ThreadKey, client: ClientId) {
-        if let Some(q) = self.signals.osc.get_mut(key) {
-            q.retain(|c| *c != client);
-            if q.is_empty() {
-                self.signals.osc.remove(key);
-            }
-        }
-    }
-
-    /// A client gives up every OSC role.
-    pub(crate) fn osc_forget_client(&mut self, client: ClientId) {
-        self.signals.osc.retain(|_, q| {
-            q.retain(|c| *c != client);
+    fn osc_retain(&mut self, keep: impl Fn(&ThreadKey, &OscClaim) -> bool) {
+        self.signals.osc.retain(|k, q| {
+            q.retain(|c| keep(k, c));
             !q.is_empty()
         });
     }
 
+    /// A client closed the key's chat: its `thread.open` claim goes (the next claimant takes
+    /// over); a pane's hello claim stays.
+    pub(crate) fn osc_release(&mut self, key: &ThreadKey, client: ClientId) {
+        self.osc_retain(|k, c| k != key || c.client != client || c.pane);
+    }
+
+    /// A client's streams were dropped: its `thread.open` claims go, hello claims stay.
+    pub(crate) fn osc_forget_opens(&mut self, client: ClientId) {
+        self.osc_retain(|_, c| c.client != client || c.pane);
+    }
+
+    /// A client is gone: every claim of it goes.
+    pub(crate) fn osc_forget_client(&mut self, client: ClientId) {
+        self.osc_retain(|_, c| c.client != client);
+    }
+
     /// The key's OSC recipient, if any.
     pub(crate) fn osc_recipient(&self, key: &ThreadKey) -> Option<ClientId> {
-        self.signals.osc.get(key).and_then(|q| q.first().copied())
+        self.signals.osc.get(key).and_then(|q| q.first()).map(|c| c.client)
+    }
+
+    /// Every key's OSC recipient (for checks).
+    #[doc(hidden)]
+    pub fn osc_recipients(&self) -> Vec<(ThreadKey, ClientId)> {
+        self.signals.osc.iter().filter_map(|(k, q)| Some((k.clone(), q.first()?.client))).collect()
     }
 
     fn osc_send(&mut self, key: &ThreadKey, a: &Attention) {

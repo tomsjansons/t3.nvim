@@ -103,7 +103,8 @@ pub struct ThreadMore {
     /// The thread.
     #[schemars(with = "String")]
     pub key: ThreadKey,
-    /// Load items before this T3 transcript position.
+    /// Load items before this T3 transcript position: the previous result's `first`, or `0`
+    /// for "before what this client shows".
     pub before: u64,
 }
 

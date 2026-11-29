@@ -74,7 +74,7 @@ impl<Tz: TimeZone> Hub<Tz> {
     pub(crate) fn client_connected(&mut self, client: ClientId) {
         let c = Client::new(&self.cfg.version);
         self.clients.insert(client, c);
-        self.timers.idle_since = None;
+        self.update_idle();
     }
 
     pub(crate) fn client_frame(&mut self, client: ClientId, frame: Frame) {
@@ -102,10 +102,13 @@ impl<Tz: TimeZone> Hub<Tz> {
             self.drop_streams(client);
         }
         self.clients.remove(&client);
+        self.osc_forget_client(client);
         // replies still in flight for it are dropped when they come back (send_frame)
-        if self.clients.is_empty() {
-            self.timers.idle_since = Some(self.now);
-        }
+        self.update_idle();
+        // its Zellij pane no longer needs a tab state, unless another client is in it
+        let panes: std::collections::HashSet<u32> =
+            self.clients.values().filter_map(|c| c.hello()?.zellij.as_ref().map(|z| z.pane_id)).collect();
+        self.pane_active.retain(|p, _| panes.contains(p));
         self.refresh_seen();
     }
 
@@ -117,7 +120,7 @@ impl<Tz: TimeZone> Hub<Tz> {
         for k in keys {
             self.unsubscribe(client, &k);
         }
-        self.osc_forget_client(client);
+        self.osc_forget_opens(client);
     }
 
     /// Queue a frame for a client. `force` frames (replies, resets) skip the soft limit.
@@ -140,6 +143,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             c.closing = true;
             self.drop_streams(client);
             self.out.push(Effect::Disconnect { client });
+            self.update_idle();
             return false;
         }
         c.queued_frames += 1;

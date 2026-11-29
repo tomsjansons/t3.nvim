@@ -14,7 +14,11 @@ use t3z_model::{obj, Get, Obj, ThreadKey};
 use t3z_proto::event::{PendingRequest, Questions};
 use t3z_proto::request::{Launch, Role, Send, Snooze, SnoozeWhen, Viewing};
 use t3z_proto::response::{Launched, Projects, SnoozeChoice, SnoozeChoices, Status, Welcome};
-use t3z_proto::{ErrorKind, Event, ProtoError, Request, PROTOCOL_VERSION};
+use t3z_proto::{ErrorKind, Event, FileRef, ProtoError, Request, PROTOCOL_VERSION};
+
+fn shutting_down() -> ProtoError {
+    ProtoError::new(ErrorKind::Transport, "the daemon is shutting down")
+}
 
 fn bad(msg: impl Into<String>) -> ProtoError {
     ProtoError::bad_request(msg)
@@ -29,14 +33,21 @@ const MODE_HINT: &str = " (t3z's sign-in allows less than this thread's mode: ru
 
 impl<Tz: TimeZone> Hub<Tz> {
     pub(crate) fn request(&mut self, reply: Reply, req: Request) {
+        if self.timers.shutting_down {
+            return self.reply_err(&reply, shutting_down());
+        }
         match req {
             Request::Hello(h) => {
                 if let (Role::Pane, Some(k)) = (h.role, h.key.clone()) {
-                    self.osc_claim(&k, reply.client);
+                    // a notifier pane (re)connecting: it is the key's entry and its OSC recipient
+                    self.osc_claim_pane(&k, reply.client);
+                    self.signals.tracked.insert(k.clone());
+                    self.signals.dismissed.remove(&k);
                 }
                 let w = Welcome { version: self.cfg.version.clone(), protocol: PROTOCOL_VERSION, pid: self.cfg.pid };
                 self.reply_with(&reply, &w);
                 self.refresh_seen();
+                self.update_idle();
             }
             Request::ListSub(p) => self.list_sub(reply, p.all),
             Request::ListUnsub(_) => self.list_unsub(reply),
@@ -51,8 +62,8 @@ impl<Tz: TimeZone> Hub<Tz> {
             }
             Request::Settle(p) => {
                 // journal first: the listing that shows the settle classifies it as ours
-                self.journal_settle(&p.key);
-                self.organize(reply, &p.key, "settle", None, "settled".into());
+                let at = self.journal_settle(&p.key);
+                self.organize_with(reply, &p.key, "settle", None, "settled".into(), Some(at));
             }
             Request::Unsettle(p) => self.organize(reply, &p.key, "unsettle", None, "unsettled".into()),
             Request::SnoozePresets(p) => self.snooze_presets(reply, &p.key),
@@ -101,8 +112,19 @@ impl<Tz: TimeZone> Hub<Tz> {
         let key = p.key;
         if !p.files.is_empty() {
             let env = self.env_of(key.env());
+            // the paths known now (spooled `data_b64` files come with the result)
+            let known: Vec<String> = p
+                .files
+                .iter()
+                .filter_map(|f| match f {
+                    FileRef::Path { path, .. } if path.starts_with('/') => Some(path.clone()),
+                    _ => None,
+                })
+                .collect();
+            self.remember_sent(&key, &p.text, &known);
+            let text = p.text.clone();
             let op = Op::SendWithFiles { env, thread_id: key.thread().to_string(), text: p.text, files: p.files };
-            self.op(op, crate::calls::Call::SendFiles { reply, key });
+            self.op(op, crate::calls::Call::SendFiles { reply, key, text });
             return;
         }
         if p.text.trim().is_empty() {
@@ -116,12 +138,40 @@ impl<Tz: TimeZone> Hub<Tz> {
 
     /// settle / unsettle / snooze / unsnooze. The list is fetched again afterwards.
     fn organize(&mut self, reply: Reply, key: &ThreadKey, action: &str, until: Option<DateTime<Utc>>, info: String) {
+        self.organize_with(reply, key, action, until, info, None)
+    }
+
+    fn organize_with(
+        &mut self,
+        reply: Reply,
+        key: &ThreadKey,
+        action: &str,
+        until: Option<DateTime<Utc>>,
+        info: String,
+        journaled: Option<DateTime<Utc>>,
+    ) {
+        let until = until.map(iso);
         let args = json!({"environmentId": key.env(), "threadId": key.thread(), "action": action,
-                          "snoozedUntil": until.map(iso)});
+                          "snoozedUntil": until});
         let title = self.row(key).and_then(|r| r.s("title").map(|t| one_line(t, 40))).unwrap_or_default();
         let info = if title.is_empty() { info } else { format!("{info}: {title}") };
-        let then = Then::Ack { key: Some(key.clone()), info: Some(info), refetch: Some(key.env().to_string()), bump: false };
+        let then = Then::Organized { key: key.clone(), action: action.to_string(), until, info, journaled };
         self.request_call(reply, key.env(), "t3_thread_organize", args, TIMEOUT, then);
+    }
+
+    /// Show an organize at once in the list (the refetch confirms it), as the board did. Only
+    /// the list's row changes; the lifecycle diff still compares T3's listings.
+    fn upsert_organized(&mut self, key: &ThreadKey, action: &str, until: Option<String>) {
+        let Some(e) = self.envs.iter_mut().find(|e| e.env.id == key.env()) else { return };
+        let Some(row) = e.rows.iter_mut().find(|r| r.st("threadId") == key.thread()) else { return };
+        match action {
+            "settle" => drop(row.insert("settled".into(), true.into())),
+            "unsettle" => drop(row.insert("settled".into(), false.into())),
+            "snooze" => drop(row.insert("snoozedUntil".into(), until.map(Value::from).unwrap_or(Value::Null))),
+            _ => drop(row.insert("snoozedUntil".into(), Value::Null)),
+        }
+        t3z_model::set_state(row);
+        self.list_broadcast();
     }
 
     /// The listed row of a thread, if any.
@@ -213,6 +263,10 @@ impl<Tz: TimeZone> Hub<Tz> {
         let d = match result {
             Ok(d) => d,
             Err(mut e) => {
+                if let Then::Organized { key, journaled: Some(at), .. } = &then {
+                    // the settle didn't happen: a later one by someone else isn't ours
+                    self.unjournal_settle(key, *at);
+                }
                 if e.tool.is_none() {
                     e.tool = Some(tool);
                 }
@@ -223,7 +277,17 @@ impl<Tz: TimeZone> Hub<Tz> {
                 return self.reply_err(&reply, pe);
             }
         };
+        let chained = matches!(then, Then::QuestionsList { .. } | Then::QuestionsRead { .. } | Then::Projects { .. });
+        if chained && self.timers.shutting_down {
+            return self.reply_err(&reply, shutting_down());
+        }
         match then {
+            Then::Organized { key, action, until, info, .. } => {
+                self.upsert_organized(&key, &action, until);
+                self.info(reply.client, Some(&key), info);
+                self.reply_ok(&reply, crate::io::empty());
+                self.refetch(key.env());
+            }
             Then::Ack { key, info, refetch, bump } => {
                 if let (Some(k), true) = (&key, bump) {
                     self.bump(k);

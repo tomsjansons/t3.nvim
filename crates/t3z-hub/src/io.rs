@@ -74,6 +74,9 @@ pub enum InputKind {
         corr: Corr,
         /// The outcome.
         result: Result<String, ErrorInfo>,
+        /// For `send_with_files`: the local paths of the files sent, in order, with `data_b64`
+        /// ones as the files the daemon spooled them to (`~/` expanded). Empty otherwise.
+        files: Vec<String>,
     },
     /// Something an op wants the user to see while it is still running (the OAuth URL).
     OpsNote {
@@ -91,7 +94,9 @@ pub enum InputKind {
         /// The machines.
         envs: Vec<Env>,
     },
-    /// The persisted signal baseline and action journal, read at startup.
+    /// The persisted signal baseline and action journal, read at startup. Send it before
+    /// [`InputKind::EnvsLoaded`]: the first listing is compared against it (a later restore
+    /// replaces the tracker, and transitions already observed are judged again).
     Restore {
         /// The last signal snapshots.
         baseline: Baseline,
@@ -184,7 +189,9 @@ pub enum Op {
         files: Vec<FileRef>,
     },
     /// Copy an image from a linked machine into the local cache (skip it when `local` is
-    /// already there). Answers with `local`.
+    /// already there, answering at once). Answers with `local`. A fetched image counts as
+    /// there for 10 minutes; a chat that shows it after that asks again, so a cache file that
+    /// was deleted comes back.
     FetchImage {
         /// The machine.
         env: Env,
@@ -210,7 +217,10 @@ pub enum Persist {
 /// Something for the daemon to do.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
-    /// Run a T3 tool on `env`'s client pool and answer with [`InputKind::T3Result`].
+    /// Run a T3 tool on `env`'s client pool and answer with [`InputKind::T3Result`]:
+    /// exactly one result per `corr`. A call the daemon never answers is given up on
+    /// `timeout` plus a grace period later (a `transport` "timed out" result, after which a
+    /// late answer is ignored).
     CallT3 {
         /// Correlation id.
         corr: Corr,
@@ -225,7 +235,8 @@ pub enum Effect {
         /// Which lane.
         lane: Lane,
     },
-    /// Run an op and answer with [`InputKind::OpsResult`].
+    /// Run an op and answer with [`InputKind::OpsResult`]: exactly one result per `corr`
+    /// (unanswered ops time out like calls, with per-op timeouts).
     Ops {
         /// Correlation id.
         corr: Corr,

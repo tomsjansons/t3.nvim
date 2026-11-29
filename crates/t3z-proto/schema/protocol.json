@@ -791,6 +791,29 @@
       ],
       "type": "object"
     },
+    "More": {
+      "description": "`thread.more`'s result: older chat lines, to put above what the client shows.",
+      "properties": {
+        "first": {
+          "description": "The T3 position of the oldest item read: pass it as the next `thread.more{before}`\n(`0`: nothing older is left).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lines": {
+          "description": "Markdown lines, oldest first.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "lines",
+        "first"
+      ],
+      "type": "object"
+    },
     "NoParams": {
       "description": "No params.",
       "type": "object"
@@ -1375,6 +1398,9 @@
         },
         "status": {
           "$ref": "#/$defs/Status"
+        },
+        "thread.more": {
+          "$ref": "#/$defs/More"
         }
       },
       "required": [
@@ -1382,6 +1408,7 @@
         "snooze.presets",
         "projects",
         "launch",
+        "thread.more",
         "status",
         "other"
       ],
@@ -1693,7 +1720,7 @@
       "description": "`thread.more`: scroll back past the initial history.",
       "properties": {
         "before": {
-          "description": "Load items before this T3 transcript position.",
+          "description": "Load items before this T3 transcript position: the previous result's `first`, or `0`\nfor \"before what this client shows\".",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"

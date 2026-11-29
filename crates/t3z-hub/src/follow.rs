@@ -23,6 +23,7 @@ use t3z_follow::{Config, Follower, Meta as FMeta, Next, Phase, ReadError, ReadRe
 use t3z_model::{Env, Get, Obj, ThreadKey};
 use t3z_proto::event::{Append, KeySeq, Meta, Reset, StateEvent};
 use t3z_proto::request::{ThreadMore, ThreadOpen};
+use t3z_proto::response::More;
 use t3z_proto::{Event, ProtoError};
 
 /// How many consecutive failed polls between two `error` events (the first always goes out).
@@ -194,10 +195,21 @@ impl<Tz: TimeZone> Hub<Tz> {
         // the follower started
         let before = if p.before > 0 { p.before as i64 } else { from_sub.or(start).unwrap_or(0) };
         if before <= 0 {
-            return self.reply_with(&reply, &json!({"lines": [], "first": 0}));
+            return self.reply_with(&reply, &More { lines: vec![], first: 0 });
         }
-        let after = (before - 1 - self.cfg.more_page).max(-1);
-        let limit = before - 1 - after;
+        // `-1` (from the very first item) only where the server is known to take it: older
+        // linked servers reject it, and then item 0 can't be read at all
+        let fell_back = self.follows.get(&key).map(|f| f.f.fell_back()).unwrap_or(true);
+        let floor = if fell_back { 0 } else { -1 };
+        let after = (before - 1 - self.cfg.more_page).max(floor);
+        self.more_read(reply, key, after, before);
+    }
+
+    fn more_read(&mut self, reply: Reply, key: ThreadKey, after: i64, before: i64) {
+        let limit = (before - 1 - after).max(0);
+        if limit == 0 {
+            return self.reply_with(&reply, &More { lines: vec![], first: 0 });
+        }
         let args = read_args(&key, after, limit);
         let call = Call::More { reply, key: key.clone(), after, before };
         self.call_t3(key.env(), "t3_thread_read", args, TIMEOUT, Lane::Interactive, call);
@@ -206,6 +218,10 @@ impl<Tz: TimeZone> Hub<Tz> {
     pub(crate) fn more_result(&mut self, reply: Reply, key: ThreadKey, after: i64, before: i64, result: Result<Obj, ErrorInfo>) {
         let d = match result {
             Ok(d) => d,
+            // a server that wasn't known to take -1 and doesn't: go on from 0 (as the follower does)
+            Err(_) if after < 0 && !self.follows.get(&key).is_some_and(|f| f.f.minus_one_ok()) => {
+                return self.more_read(reply, key, 0, before);
+            }
             Err(e) => return self.reply_err(&reply, e.to_proto()),
         };
         let verbose = self.clients.get(&reply.client).and_then(|c| c.threads.get(&key)).map(|s| s.verbose).unwrap_or(false);
@@ -222,10 +238,12 @@ impl<Tz: TimeZone> Hub<Tz> {
                 lines.extend(l);
             }
         }
+        // read down to the start: nothing older is left
+        let first = if after <= 0 { 0 } else { first };
         if let Some(s) = self.clients.get_mut(&reply.client).and_then(|c| c.threads.get_mut(&key)) {
             s.more_before = Some(first);
         }
-        self.reply_with(&reply, &json!({"lines": lines, "first": first}));
+        self.reply_with(&reply, &More { lines, first: first.max(0) as u64 });
         self.flush_fetches();
     }
 

@@ -57,6 +57,10 @@ pub struct FakeT3 {
     pub hold: Vec<String>,
     /// Envs running an older T3: no `allProjects`, and rows with `"bad": true` break pages.
     pub legacy: Vec<String>,
+    /// Chat reads (not the count probe) fail with this.
+    pub read_fail: Option<ErrorInfo>,
+    /// An older server: `afterPosition: -1` is refused.
+    pub reject_minus_one: bool,
 }
 
 pub fn mismatch(tool: &str) -> ErrorInfo {
@@ -109,8 +113,14 @@ impl FakeT3 {
                 let k = key(&env, tid);
                 let thread = self.threads.get(&env).and_then(|r| r.iter().find(|r| r.st("threadId") == tid)).cloned();
                 let Some(thread) = thread else {
-                    return Some(Err(ErrorInfo { kind: ErrorKind::T3, tool: Some("t3_thread_read".into()), message: "no such thread".into(), mismatch: false }));
+                    return Some(Err(ErrorInfo { kind: ErrorKind::NotFound, tool: None, message: format!("Thread '{tid}' was not found."), mismatch: false }));
                 };
+                if let (Some(e), false) = (&self.read_fail, c.args.i("limit") == 1) {
+                    return Some(Err(e.clone()));
+                }
+                if self.reject_minus_one && c.args.i("afterPosition") < 0 {
+                    return Some(Err(ErrorInfo { kind: ErrorKind::T3, tool: Some("t3_thread_read".into()), message: "Expected a non-negative number".into(), mismatch: false }));
+                }
                 let items = self.items.get(&k).cloned().unwrap_or_default();
                 let mut thread = thread;
                 thread.insert("itemCount".into(), (items.len() as i64).into());
@@ -143,7 +153,7 @@ pub struct H {
     pub log: Vec<Effect>,
     next_id: i64,
     /// Request id → (client, method), to read replies.
-    asked: HashMap<i64, (ClientId, String)>,
+    pub asked: HashMap<i64, (ClientId, String)>,
 }
 
 impl H {
@@ -201,6 +211,14 @@ impl H {
         }
     }
 
+    /// [`H::serve`], leaving calls to `tool` pending.
+    pub fn serve_except(&mut self, tool: &str) -> Vec<Effect> {
+        self.t3.hold.push(tool.to_string());
+        let out = self.serve();
+        self.t3.hold.retain(|t| t != tool);
+        out
+    }
+
     /// Take the first pending call to `tool`.
     pub fn take(&mut self, tool: &str) -> Call {
         let i = self.pending.iter().position(|c| c.tool == tool).unwrap_or_else(|| panic!("no pending {tool}: {:?}", self.pending));
@@ -237,6 +255,15 @@ impl H {
         self.next_id += 1;
         self.asked.insert(id, (client, r.method().to_string()));
         let frame = r.to_frame(Id::Num(id));
+        self.input(InputKind::ClientFrame { client, frame })
+    }
+
+    /// A raw request frame (any method and params), with a fresh id.
+    pub fn raw(&mut self, client: ClientId, method: &str, params: Value) -> Vec<Effect> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.asked.insert(id, (client, method.to_string()));
+        let frame = Frame::Request { id: Id::Num(id), method: method.into(), params: Some(params) };
         self.input(InputKind::ClientFrame { client, frame })
     }
 

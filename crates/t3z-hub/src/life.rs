@@ -4,7 +4,9 @@
 //! - A thread missing from a listing proves nothing unless the listing was complete. When the
 //!   listing covered every thread (all states, under the row limit), a missing thread is
 //!   `Gone`. When it was complete but only active threads (or hit the limit), the hub asks
-//!   for the thread itself (`t3_thread_read`, one item) to tell a settle from a deletion.
+//!   for the thread itself (`t3_thread_read`, one item) to tell a settle from a deletion:
+//!   two `not_found` answers in a row make it `Gone`. A row that was already settled and
+//!   missing from an active-only listing is explained by the filter and simply forgotten.
 //!   A partial listing (a fetch error, or threads an older server couldn't return) changes
 //!   nothing.
 //! - Settles t3z sent are in the [`ActionJournal`], so they classify as `ByUs`.
@@ -28,7 +30,13 @@ pub(crate) struct Life {
     pub known: HashMap<String, HashMap<ThreadKey, Obj>>,
     /// Rows missing from a listing whose fate is being asked for.
     pub confirming: HashSet<ThreadKey>,
+    /// How many confirms in a row said "not found" (two make it gone).
+    pub not_found: HashMap<ThreadKey, u32>,
 }
+
+/// Consecutive "not found" answers before a missing thread counts as gone (one could be a
+/// server mid-restart or a relay hiccup).
+const NOT_FOUND_TWICE: u32 = 2;
 
 /// How a listing relates to the env's threads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,7 +51,8 @@ pub(crate) enum Coverage {
 
 impl<Tz: TimeZone> Hub<Tz> {
     /// A fresh listing of `env`: diff it against the last one.
-    pub(crate) fn lifecycle_listing(&mut self, env: &str, rows: &[Obj], coverage: Coverage) {
+    /// `all`: the listing included settled threads.
+    pub(crate) fn lifecycle_listing(&mut self, env: &str, rows: &[Obj], coverage: Coverage, all: bool) {
         let prev = self.life.known.remove(env).unwrap_or_default();
         let mut next: HashMap<ThreadKey, Obj> = HashMap::new();
         for r in rows {
@@ -65,6 +74,8 @@ impl<Tz: TimeZone> Hub<Tz> {
                     let evs = self.diff_one(&k, Some(&p), None, true);
                     self.apply_lifecycle(&k, evs);
                 }
+                // settled before, and the listing leaves settled threads out: nothing to ask
+                Coverage::Filtered if !all && p.b("settled") => {}
                 Coverage::Filtered => {
                     if self.life.confirming.insert(k.clone()) {
                         let args = json!({"environmentId": k.env(), "threadId": k.thread(), "view": "activity",
@@ -93,6 +104,7 @@ impl<Tz: TimeZone> Hub<Tz> {
                 if row.s("threadId").is_none() {
                     return;
                 }
+                self.life.not_found.remove(&key);
                 self.observe_row(&key, &row);
                 let evs = self.diff_one(&key, Some(&prev), Some(&row), true);
                 self.apply_lifecycle(&key, evs);
@@ -101,14 +113,20 @@ impl<Tz: TimeZone> Hub<Tz> {
                     m.remove(&key);
                 }
             }
-            Err(e) if matches!(e.kind, ErrorKind::T3 | ErrorKind::NotFound) && !e.mismatch => {
+            Err(e) if e.kind == ErrorKind::NotFound => {
+                let n = self.life.not_found.entry(key.clone()).or_insert(0);
+                *n += 1;
+                if *n < NOT_FOUND_TWICE {
+                    return; // ask again after the next listing
+                }
+                self.life.not_found.remove(&key);
                 let evs = self.diff_one(&key, Some(&prev), None, true);
                 self.apply_lifecycle(&key, evs);
                 if let Some(m) = self.life.known.get_mut(env) {
                     m.remove(&key);
                 }
             }
-            Err(_) => {} // couldn't tell: ask again after the next listing
+            Err(_) => {} // couldn't tell (transport, a tool failure): ask again after the next listing
         }
     }
 
@@ -147,19 +165,43 @@ impl<Tz: TimeZone> Hub<Tz> {
             }
         }
         if evs.contains(&LifecycleEvent::Gone) {
-            self.signals.tracker.forget(key);
-            self.signals.dirty = true;
+            self.forget_thread(key);
         }
         if !theirs.is_empty() {
             self.out.push(Effect::Lifecycle { key: key.clone(), actions: theirs });
         }
     }
 
-    /// Record a settle t3z is about to send.
-    pub(crate) fn journal_settle(&mut self, key: &ThreadKey) {
+    /// A thread is gone: drop what the hub kept about it. Its `seq` stays while a follower or a
+    /// client still knows the key (a seq must never go back for them).
+    fn forget_thread(&mut self, key: &ThreadKey) {
+        self.signals.tracker.forget(key);
+        self.signals.dirty = true;
+        self.signals.dismissed.remove(key);
+        self.signals.last_at.remove(key);
+        self.life.not_found.remove(key);
+        let ks = key.to_string();
+        let known = self.follows.contains_key(key) || self.clients.values().any(|c| c.last_seq.contains_key(&ks) || c.threads.contains_key(key));
+        if !known {
+            self.seqs.remove(key);
+        }
+    }
+
+    /// Record a settle t3z is about to send; returns its time.
+    pub(crate) fn journal_settle(&mut self, key: &ThreadKey) -> chrono::DateTime<chrono::Utc> {
         let now = self.now;
         self.life.journal.prune(now - chrono::Duration::days(1));
         self.life.journal.settled(key.clone(), now);
         self.out.push(Effect::Persist(Persist::Journal(self.life.journal.clone())));
+        now
+    }
+
+    /// Take back a settle that failed.
+    pub(crate) fn unjournal_settle(&mut self, key: &ThreadKey, at: chrono::DateTime<chrono::Utc>) {
+        let before = self.life.journal.entries.len();
+        self.life.journal.entries.retain(|e| !(&e.key == key && e.at == at && e.action == t3z_lifecycle::Issued::Settle));
+        if self.life.journal.entries.len() != before {
+            self.out.push(Effect::Persist(Persist::Journal(self.life.journal.clone())));
+        }
     }
 }
