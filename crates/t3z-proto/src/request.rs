@@ -293,6 +293,7 @@ pub enum Request {
     #[serde(rename = "viewing")]
     Viewing(Viewing),
     /// A terminal for the thread's environment.
+    // TODO(chunk 08): also allow an env-only / cwd target once TermTarget is settled.
     #[serde(rename = "term.open")]
     TermOpen(KeyParams),
     /// Run T3's OAuth; the URL comes back as an `info` event.

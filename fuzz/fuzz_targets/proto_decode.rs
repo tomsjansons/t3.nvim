@@ -1,5 +1,6 @@
 //! The JSON-lines decoder on arbitrary bytes in arbitrary chunks: never panics, never buffers
-//! past the limit, and every frame it yields encodes back within the limit and decodes the same.
+//! past the limit, and every frame it yields encodes back and decodes the same. (Re-encoding
+//! can be longer than the input, numbers are reformatted, so its size isn't checked.)
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 use t3z_proto::codec::{decode_line, encode_max, Decoder};
@@ -22,7 +23,7 @@ fuzz_target!(|data: &[u8]| {
     }
     let _ = d.finish();
     for f in frames {
-        let line = encode_max(&f, MAX).expect("a decoded frame re-encodes within the limit");
+        let line = encode_max(&f, usize::MAX).expect("no limit");
         assert_eq!(line.iter().filter(|b| **b == b'\n').count(), 1);
         let back = decode_line(&line[..line.len() - 1]).expect("not blank").expect("decodes");
         assert_eq!(back, f);

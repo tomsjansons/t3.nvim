@@ -26,48 +26,80 @@ pub enum Accept {
     Ignore,
 }
 
+/// Where a connection is in the handshake.
+#[derive(Clone, Debug)]
+enum Stage {
+    /// No hello yet.
+    Fresh,
+    /// The hello was refused for a protocol or version mismatch. The client may still ask for
+    /// `status` and send `shutdown`, so a newer client can replace an older daemon (rev 3 I5).
+    Mismatched(Hello),
+    /// Greeted.
+    Ready(Hello),
+}
+
 /// One connection's handshake state.
 #[derive(Clone, Debug)]
 pub struct Session {
     version: String,
-    hello: Option<Hello>,
+    stage: Stage,
 }
 
 impl Session {
     /// A new connection to a daemon of this t3z version.
     pub fn new(daemon_version: impl Into<String>) -> Session {
-        Session { version: daemon_version.into(), hello: None }
+        Session { version: daemon_version.into(), stage: Stage::Fresh }
     }
 
-    /// The client's hello, once it has said it.
+    /// The client's hello, once it has been accepted.
     pub fn hello(&self) -> Option<&Hello> {
-        self.hello.as_ref()
+        match &self.stage {
+            Stage::Ready(h) => Some(h),
+            _ => None,
+        }
     }
 
-    /// Check a frame against the rules: the first frame must be a valid `hello` (anything else
-    /// is `bad_request`; a protocol or version mismatch is `version` and the client stays
-    /// un-greeted); a second `hello` is `bad_request`; unknown methods and bad params are
-    /// `bad_request`.
+    /// The client's hello, when it was refused for a version mismatch.
+    pub fn mismatched(&self) -> Option<&Hello> {
+        match &self.stage {
+            Stage::Mismatched(h) => Some(h),
+            _ => None,
+        }
+    }
+
+    /// Check a frame against the rules:
+    /// - the first frame must be a valid `hello`; anything else is `bad_request`;
+    /// - a protocol or version mismatch is `version`, and the connection becomes *mismatched*:
+    ///   only `status`, `shutdown` and another `hello` are accepted, anything else is `version`;
+    /// - a second `hello` once greeted is `bad_request`;
+    /// - unknown methods and bad params are `bad_request` (the connection stays open).
     pub fn accept(&mut self, f: Frame) -> Accept {
         let Frame::Request { id, method, params } = f else { return Accept::Ignore };
         let refuse = |e: ProtoError| Accept::Reply(Frame::err(Some(id.clone()), e));
+        let first = || ProtoError::bad_request("hello must be the first frame");
         let req = match Request::parse(&method, params) {
             Ok(r) => r,
-            Err(_) if self.hello.is_none() && method != "hello" => {
-                return refuse(ProtoError::bad_request("hello must be the first frame"))
-            }
+            Err(_) if matches!(self.stage, Stage::Fresh) && method != "hello" => return refuse(first()),
             Err(e) => return refuse(e),
         };
-        match (&req, &self.hello) {
-            (Request::Hello(h), None) => {
-                if let Err(e) = check_hello(h, &self.version) {
+        match (&req, &self.stage) {
+            (Request::Hello(h), Stage::Fresh | Stage::Mismatched(_)) => match check_hello(h, &self.version) {
+                Ok(()) => self.stage = Stage::Ready(h.clone()),
+                Err(e) => {
+                    self.stage = Stage::Mismatched(h.clone());
                     return refuse(e);
                 }
-                self.hello = Some(h.clone());
+            },
+            (Request::Hello(_), Stage::Ready(_)) => return refuse(ProtoError::bad_request("hello was already said")),
+            (_, Stage::Fresh) => return refuse(first()),
+            (Request::Shutdown(_) | Request::Status(_), Stage::Mismatched(_)) => {}
+            (_, Stage::Mismatched(_)) => {
+                return refuse(ProtoError::new(
+                    ErrorKind::Version,
+                    "client and daemon versions differ: only status and shutdown are allowed",
+                ))
             }
-            (Request::Hello(_), Some(_)) => return refuse(ProtoError::bad_request("hello was already said")),
-            (_, None) => return refuse(ProtoError::bad_request("hello must be the first frame")),
-            _ => {}
+            (_, Stage::Ready(_)) => {}
         }
         Accept::Call { id, req }
     }
@@ -130,6 +162,16 @@ impl<T> Pending<T> {
         let Frame::Response { id: Some(id), outcome } = f else { return None };
         let t = self.waiting.remove(id)?;
         Some((t, outcome.clone().map_err(|e| ProtoError::from_rpc(&e))))
+    }
+
+    /// An error response with `id: null`: the daemon couldn't read one of our frames (bad
+    /// JSON, oversize) and can't say which. Not matched to any call; callers usually log it or
+    /// fail every call in flight.
+    pub fn unaddressed(f: &Frame) -> Option<ProtoError> {
+        match f {
+            Frame::Response { id: None, outcome: Err(e) } => Some(ProtoError::from_rpc(e)),
+            _ => None,
+        }
     }
 
     /// Calls in flight.

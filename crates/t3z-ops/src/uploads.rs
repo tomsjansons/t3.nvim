@@ -21,8 +21,8 @@ pub trait Uploads: Send + Sync {
     fn post(&self, url: &str, mime: &str, data: &[u8]) -> R<()>;
     /// Send a message with uploaded attachments (`{type, id, name, mimeType, sizeBytes}`).
     fn send_attachments(&self, thread_id: &str, message: &str, attachments: &[Value]) -> R<()>;
-    /// Send a plain message.
-    fn send_text(&self, env: &str, thread_id: &str, message: &str) -> R<()>;
+    /// Send a plain message; `env` is `None` for this machine's threads (no `environmentId`).
+    fn send_text(&self, env: Option<&str>, thread_id: &str, message: &str) -> R<()>;
 }
 
 /// [`Uploads`] over a [`T3Api`] plus plain HTTP for the bytes.
@@ -64,7 +64,7 @@ impl<A: T3Api> Uploads for T3Uploads<A> {
             .map(|_| ())
     }
 
-    fn send_text(&self, env: &str, thread_id: &str, message: &str) -> R<()> {
+    fn send_text(&self, env: Option<&str>, thread_id: &str, message: &str) -> R<()> {
         self.api
             .tool("t3_thread_send", json!({"environmentId": env, "threadId": thread_id, "message": message, "mode": "auto"}))
             .map(|_| ())

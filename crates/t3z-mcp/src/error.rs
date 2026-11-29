@@ -5,9 +5,21 @@ use t3z_proto::{ErrorKind, ProtoError};
 /// row ("… did not match this version …").
 pub const VERSION_MISMATCH_TEXT: &str = "did not match this version";
 
-/// What T3 says when t3z's sign-in allows less than a thread's mode (the refusal mentions the
-/// access "limit").
-pub const MODE_DENIED_TEXT: &str = "limit";
+/// The tools whose refusals can mean "t3z's sign-in allows less than this thread's mode":
+/// the ones that make a thread run a turn. Only their errors are checked for
+/// [`MODE_DENIED_TEXTS`].
+pub const MODE_GATED_TOOLS: [&str; 3] = ["t3_thread_send", "t3_thread_send_attachments", "t3_thread_launch"];
+
+/// T3 0.1.13's wording for a mode refusal (from its server bundle):
+/// - `OrchestratorThreadAboveModeLimitError`: "Thread … now runs in <mode> mode, above what this
+///   caller may change."
+/// - `OrchestratorMcpFailure{code: "capability_denied"}`: "… This caller is limited to <mode>."
+/// - `OrchestratorRuntimeModeAboveCeilingError`: "<org> limits threads to <mode>. …"
+pub const MODE_DENIED_TEXTS: [&str; 4] =
+    ["above what this caller may change", "This caller is limited to", "limits threads to", "AboveModeLimit"];
+
+/// The MCP failure code T3 uses for a refused capability.
+pub const CAPABILITY_DENIED: &str = "capability_denied";
 
 /// A failed T3 call (or a local step around one).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,7 +51,7 @@ pub enum T3Error {
     },
     /// A local file isn't there.
     NotFound(String),
-    /// Anything else on this side (a file that can't be read, the server isn't running, …).
+    /// Anything else on this side (a file that can't be read, a token that can't be saved, …).
     Local(String),
 }
 
@@ -52,13 +64,20 @@ pub fn err<T>(m: impl Into<String>) -> R<T> {
 }
 
 impl T3Error {
-    /// A tool's failure, typed by its text: version mismatches and mode refusals are told
-    /// apart the way t3z always has, by what T3 says.
+    /// A tool's failure, typed by its text: version mismatches by T3's wording on any tool;
+    /// mode refusals by T3's wording, on the [`MODE_GATED_TOOLS`] only.
     pub fn from_tool(tool: &str, message: impl Into<String>) -> T3Error {
+        T3Error::from_tool_code(tool, None, message)
+    }
+
+    /// [`T3Error::from_tool`], with the failure's `code` when T3 sent one: `capability_denied`
+    /// is a mode refusal on any tool.
+    pub fn from_tool_code(tool: &str, code: Option<&str>, message: impl Into<String>) -> T3Error {
         let (tool, message) = (tool.to_string(), message.into());
+        let gated = MODE_GATED_TOOLS.contains(&tool.as_str());
         if message.contains(VERSION_MISMATCH_TEXT) {
             T3Error::VersionMismatch { tool, message }
-        } else if message.contains(MODE_DENIED_TEXT) {
+        } else if code == Some(CAPABILITY_DENIED) || (gated && MODE_DENIED_TEXTS.iter().any(|t| message.contains(t))) {
             T3Error::ModeDenied { tool, message }
         } else {
             T3Error::Tool { tool, message }
@@ -85,7 +104,8 @@ impl T3Error {
         }
     }
 
-    /// The protocol error kind. A [`T3Error::VersionMismatch`] is the *linked server's* version,
+    /// The protocol error kind. Local failures count as `transport` (the call couldn't be
+    /// made); `bad_request` is kept for malformed client requests, which never reach here. A [`T3Error::VersionMismatch`] is the *linked server's* version,
     /// not the client's, so it is a `t3` failure, not `version` (which tells a client to
     /// replace the daemon).
     pub fn kind(&self) -> ErrorKind {
@@ -93,9 +113,8 @@ impl T3Error {
             T3Error::NeedLogin(_) => ErrorKind::NeedLogin,
             T3Error::ModeDenied { .. } => ErrorKind::ModeDenied,
             T3Error::VersionMismatch { .. } | T3Error::Tool { .. } => ErrorKind::T3,
-            T3Error::Transport(_) => ErrorKind::Transport,
+            T3Error::Transport(_) | T3Error::Local(_) => ErrorKind::Transport,
             T3Error::NotFound(_) => ErrorKind::NotFound,
-            T3Error::Local(_) => ErrorKind::BadRequest,
         }
     }
 

@@ -77,6 +77,6 @@ pub fn send_with_files(ctx: &SendCtx, text: &str, files: &[FileSpec]) -> R<Strin
         if text.trim().is_empty() { String::new() } else { format!("{}\n\n", text.trim_end()) },
         notes.join("\n")
     );
-    ctx.uploads.send_text(&ctx.env.id, ctx.thread_id, &message)?;
+    ctx.uploads.send_text(Some(&ctx.env.id), ctx.thread_id, &message)?;
     Ok(format!("sent; {} file(s) copied to {host}:/tmp/t3z", notes.len()))
 }

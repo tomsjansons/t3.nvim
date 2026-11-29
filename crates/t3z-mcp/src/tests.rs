@@ -81,9 +81,14 @@ fn tool_errors_are_typed() {
     srv.on("plain", |_| ToolReply::ToolError("thread not found".into()));
     srv.on("wrapped", |_| ToolReply::ToolError(r#"{"message": "inner text", "code": 3}"#.into()));
     srv.on("rpc", |_| ToolReply::RpcError("bad args".into()));
-    srv.on("mode", |_| {
-        ToolReply::ToolError("This thread runs in full-access mode, beyond this client's access limit".into())
+    srv.on("t3_thread_send", |_| {
+        ToolReply::ToolError("Thread t1 now runs in full-access/default mode, above what this caller may change.".into())
     });
+    srv.on("t3_thread_organize", |_| {
+        ToolReply::ToolError(r#"{"code": "capability_denied", "message": "Only a caller with full-access/default access can do that. This caller is limited to approval-required/default."}"#.into())
+    });
+    srv.on("t3_thread_list", |_| ToolReply::ToolError("rate limit exceeded".into()));
+    srv.on("t3_thread_launch", |_| ToolReply::ToolError("project limit reached".into()));
     srv.on("old", |_| ToolReply::ToolError("Decoding failed: Expected X, the value did not match this version".into()));
     let api = srv.client();
     let e = api.tool("plain", json!({})).unwrap_err();
@@ -93,9 +98,23 @@ fn tool_errors_are_typed() {
     let e = api.tool("rpc", json!({})).unwrap_err();
     assert_eq!(e.msg(), "rpc: bad args");
     assert_eq!(e.tool(), Some("rpc"));
-    let e = api.tool("mode", json!({})).unwrap_err();
+    let e = api.tool("t3_thread_send", json!({})).unwrap_err();
     assert!(matches!(e, T3Error::ModeDenied { .. }), "{e:?}");
     assert_eq!(e.kind(), ErrorKind::ModeDenied);
+    // capability_denied is a mode refusal on any tool; its message is unwrapped as before
+    let e = api.tool("t3_thread_organize", json!({})).unwrap_err();
+    assert!(matches!(e, T3Error::ModeDenied { .. }), "{e:?}");
+    assert!(e.msg().starts_with("Only a caller"));
+    // "limit" alone is not a mode refusal
+    let e = api.tool("t3_thread_list", json!({})).unwrap_err();
+    assert!(matches!(e, T3Error::Tool { .. }), "{e:?}");
+    let e = api.tool("t3_thread_launch", json!({})).unwrap_err();
+    assert!(matches!(e, T3Error::Tool { .. }), "{e:?}");
+    // the wording on a tool that can't be mode-gated stays a plain failure
+    assert!(matches!(
+        T3Error::from_tool("t3_thread_read", "above what this caller may change"),
+        T3Error::Tool { .. }
+    ));
     let e = api.tool("old", json!({})).unwrap_err();
     assert!(matches!(e, T3Error::VersionMismatch { .. }), "{e:?}");
     assert_eq!(e.kind(), ErrorKind::T3);
@@ -270,7 +289,7 @@ fn error_kinds_map_to_proto() {
         (T3Error::Transport("x".into()), ErrorKind::Transport),
         (T3Error::Tool { tool: "t".into(), message: "m".into() }, ErrorKind::T3),
         (T3Error::NotFound("x".into()), ErrorKind::NotFound),
-        (T3Error::Local("x".into()), ErrorKind::BadRequest),
+        (T3Error::Local("x".into()), ErrorKind::Transport),
     ];
     for (e, k) in cases {
         let p: t3z_proto::ProtoError = e.clone().into();

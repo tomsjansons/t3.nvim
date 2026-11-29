@@ -88,6 +88,7 @@ struct Protocol {
 pub fn protocol_schema() -> Value {
     let mut v = serde_json::to_value(schemars::schema_for!(Protocol)).expect("schemas serialize");
     v["x-protocol-version"] = PROTOCOL_VERSION.into();
+    v["x-compatibility"] = "Unknown params fields are ignored; unknown methods get a bad_request reply and the connection stays open; clients must ignore unknown events; JSON-RPC batches are not supported.".into();
     v["x-error-codes"] = ErrorKind::ALL.iter().map(|k| (k.as_str().to_string(), Value::from(k.code()))).collect::<serde_json::Map<_, _>>().into();
     v
 }

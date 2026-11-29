@@ -12,6 +12,12 @@
 //! - [`codec`]: the JSON-lines decoder and encoder, 1 MiB per frame.
 //! - [`session`]: the `hello` rules and request-id correlation.
 //!
+//! **Compatibility.** Unknown fields in params are ignored, so newer clients can add optional
+//! fields. Unknown request methods get a `bad_request` reply (JSON-RPC "method not found") and
+//! the connection stays open. Clients must ignore events they don't know
+//! ([`Event::parse`] returns `Ok(None)` for them). JSON-RPC batches (arrays) are not supported
+//! and are refused as bad frames.
+//!
 //! Pure: no IO.
 pub mod codec;
 pub mod error;

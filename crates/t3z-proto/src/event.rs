@@ -23,15 +23,21 @@ pub enum Threads {
         full: Vec<Row>,
     },
     /// Rows that changed or appeared, and keys that went away.
-    Delta {
-        /// New or changed rows.
-        #[serde(default)]
-        upsert: Vec<Row>,
-        /// Gone.
-        #[serde(default)]
-        #[schemars(with = "Vec<String>")]
-        remove: Vec<ThreadKey>,
-    },
+    Delta(ThreadsDelta),
+}
+
+/// `threads` as changes. Unknown fields are refused, so a malformed `{full}` can't read as an
+/// empty delta.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ThreadsDelta {
+    /// New or changed rows.
+    #[serde(default)]
+    pub upsert: Vec<Row>,
+    /// Gone.
+    #[serde(default)]
+    #[schemars(with = "Vec<String>")]
+    pub remove: Vec<ThreadKey>,
 }
 
 /// One environment's status in `envs`.
@@ -61,7 +67,21 @@ pub struct Envs {
     pub envs: Vec<EnvStatus>,
 }
 
-/// An event with only its key and seq (`reset`, `settled`, `focus`).
+/// `reset`: clear and replay. With a key: that chat (its `seq` restarts the replay). Without
+/// one: the whole connection (after an overflow or a daemon restart): every open chat is
+/// replayed and the list resends `{full}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Reset {
+    /// The chat, or none for everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    pub key: Option<ThreadKey>,
+    /// The key's sequence number (with `key`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seq: Option<u64>,
+}
+
+/// An event with only its key and seq (`settled`, `focus`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct KeySeq {
     /// The thread.
@@ -196,6 +216,9 @@ pub struct Message {
     /// For `error`: its kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<ErrorKind>,
+    /// For `error`: the T3 tool that failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
 }
 
 /// `osc`: an escape sequence for the pane that shows this thread.
@@ -206,8 +229,8 @@ pub struct Osc {
     pub key: ThreadKey,
     /// Sequence number.
     pub seq: u64,
-    /// The sequence to write, as is.
-    pub seq_str: String,
+    /// The escape sequence to write to the terminal, as is.
+    pub data: String,
 }
 
 /// The daemon connection's state, as a client sees it.
@@ -245,7 +268,7 @@ pub enum Event {
     Envs(Envs),
     /// Clear this chat; a replay follows.
     #[serde(rename = "reset")]
-    Reset(KeySeq),
+    Reset(Reset),
     /// Chat lines.
     #[serde(rename = "append")]
     Append(Append),
@@ -291,7 +314,7 @@ impl Event {
     /// An `error` event from a typed error.
     pub fn error(key: Option<(ThreadKey, u64)>, e: &ProtoError) -> Event {
         let (key, seq) = key.map(|(k, s)| (Some(k), Some(s))).unwrap_or((None, None));
-        Event::Error(Message { key, seq, msg: e.message.clone(), code: Some(e.kind) })
+        Event::Error(Message { key, seq, msg: e.message.clone(), code: Some(e.kind), tool: e.tool.clone() })
     }
 
     /// This event's name.
@@ -318,7 +341,8 @@ impl Event {
     /// The thread and seq, for per-thread events.
     pub fn key_seq(&self) -> Option<(&ThreadKey, u64)> {
         match self {
-            Event::Reset(e) | Event::Settled(e) | Event::Focus(e) => Some((&e.key, e.seq)),
+            Event::Reset(e) => e.key.as_ref().zip(e.seq),
+            Event::Settled(e) | Event::Focus(e) => Some((&e.key, e.seq)),
             Event::Append(e) => Some((&e.key, e.seq)),
             Event::Meta(e) => Some((&e.key, e.seq)),
             Event::State(e) => Some((&e.key, e.seq)),
@@ -330,19 +354,21 @@ impl Event {
         }
     }
 
-    /// Parse a notification's method and params (unknown events are `bad_request`).
-    pub fn parse(method: &str, params: Option<Value>) -> Result<Event, ProtoError> {
+    /// Parse a notification's method and params. `Ok(None)` for an event this version doesn't
+    /// know: clients must ignore those (a newer daemon may send more). Known events with bad
+    /// params are `bad_request`.
+    pub fn parse(method: &str, params: Option<Value>) -> Result<Option<Event>, ProtoError> {
         if !Event::METHODS.contains(&method) {
-            return Err(ProtoError::unknown_method(method));
+            return Ok(None);
         }
         let mut m = Map::new();
         m.insert("method".into(), method.into());
         m.insert("params".into(), params.unwrap_or_else(|| Value::Object(Map::new())));
-        serde_json::from_value(Value::Object(m)).map_err(|e| ProtoError::invalid_params(method, e))
+        serde_json::from_value(Value::Object(m)).map(Some).map_err(|e| ProtoError::invalid_params(method, e))
     }
 
-    /// Parse a notification frame.
-    pub fn from_frame(f: &Frame) -> Result<Event, ProtoError> {
+    /// Parse a notification frame (`Ok(None)`: an unknown event, to ignore).
+    pub fn from_frame(f: &Frame) -> Result<Option<Event>, ProtoError> {
         match f {
             Frame::Notification { method, params } => Event::parse(method, params.clone()),
             _ => Err(ProtoError::bad_request("expected a notification")),

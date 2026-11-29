@@ -54,8 +54,8 @@ fn event_wire_shape() {
     );
     assert_eq!(ev.method(), "append");
     assert_eq!(ev.key_seq(), Some((&key("e:t"), 3)));
-    let osc = Event::Osc(Osc { key: key("e:t"), seq: 4, seq_str: "\x1b]133;A\x07".into() });
-    assert_eq!(osc.to_frame().to_value()["params"]["seq_str"], "\x1b]133;A\x07");
+    let osc = Event::Osc(Osc { key: key("e:t"), seq: 4, data: "\x1b]133;A\x07".into() });
+    assert_eq!(osc.to_frame().to_value()["params"]["data"], "\x1b]133;A\x07");
     let st = Event::State(StateEvent {
         key: key("e:t"),
         seq: 5,
@@ -73,15 +73,31 @@ fn threads_full_and_delta() {
     let row: Row = serde_json::from_value(json!({"env": "e", "threadId": "t"})).unwrap();
     let full = Event::Threads(Threads::Full { full: vec![row.clone()] });
     assert_eq!(full.to_frame().to_value()["params"], json!({"full": [{"env": "e", "threadId": "t"}]}));
-    let delta = Event::Threads(Threads::Delta { upsert: vec![], remove: vec![key("e:t")] });
+    let delta = Event::Threads(Threads::Delta(ThreadsDelta { upsert: vec![], remove: vec![key("e:t")] }));
     let f = delta.to_frame();
     assert_eq!(f.to_value()["params"], json!({"upsert": [], "remove": ["e:t"]}));
-    assert_eq!(Event::from_frame(&f).unwrap(), delta);
+    assert_eq!(Event::from_frame(&f).unwrap(), Some(delta));
     // a bare remove list still reads as a delta
     assert_eq!(
         Event::parse("threads", Some(json!({"remove": ["e:t"]}))).unwrap(),
-        Event::Threads(Threads::Delta { upsert: vec![], remove: vec![key("e:t")] })
+        Some(Event::Threads(Threads::Delta(ThreadsDelta { upsert: vec![], remove: vec![key("e:t")] })))
     );
+    // a malformed full list doesn't read as an empty delta
+    assert!(Event::parse("threads", Some(json!({"full": "oops"}))).is_err());
+}
+
+#[test]
+fn unknown_events_are_ignorable_and_resets() {
+    assert_eq!(Event::parse("future.thing", Some(json!({"x": 1}))).unwrap(), None);
+    assert!(Event::parse("append", Some(json!({}))).is_err(), "known event, bad params");
+    let all = Event::Reset(Reset { key: None, seq: None });
+    assert_eq!(all.to_frame().to_value()["params"], json!({}));
+    assert_eq!(all.key_seq(), None);
+    let one = Event::Reset(Reset { key: Some(key("e:t")), seq: Some(9) });
+    assert_eq!(one.key_seq(), Some((&key("e:t"), 9)));
+    let e = Event::error(Some((key("e:t"), 2)), &ProtoError::t3("t3_thread_send", "nope"));
+    let v = e.to_frame().to_value();
+    assert_eq!(v["params"], json!({"key": "e:t", "seq": 2, "msg": "nope", "code": "t3", "tool": "t3_thread_send"}));
 }
 
 #[test]
@@ -186,8 +202,25 @@ fn hello_must_come_first() {
         h.protocol = 0;
     }
     assert_eq!(reply_kind(&s.accept(old.to_frame(Id::Num(4)))).0, ErrorKind::Version);
-    // ok
+    // mismatched: only status and shutdown get through, so the client can replace the daemon
+    assert!(s.mismatched().is_some());
+    assert!(matches!(s.accept(Request::Status(NoParams {}).to_frame(Id::Num(40))), Accept::Call { req: Request::Status(_), .. }));
+    let stop = Request::Settle(KeyParams { key: key("e:t") }).to_frame(Id::Num(41));
+    assert_eq!(reply_kind(&s.accept(stop)).0, ErrorKind::Version);
+    let unknown_m = Frame::Request { id: Id::Num(42), method: "zap".into(), params: None };
+    assert_eq!(reply_kind(&s.accept(unknown_m)), (ErrorKind::BadRequest, METHOD_NOT_FOUND));
+    assert!(matches!(
+        s.accept(Request::Shutdown(Shutdown { graceful: true }).to_frame(Id::Num(43))),
+        Accept::Call { req: Request::Shutdown(Shutdown { graceful: true }), .. }
+    ));
+    assert!(s.hello().is_none());
+    // a fresh connection that never said hello can't shut down
+    let mut fresh = Session::new("0.2.0");
+    let sd = Request::Shutdown(Shutdown { graceful: true }).to_frame(Id::Num(1));
+    assert_eq!(reply_kind(&fresh.accept(sd)).0, ErrorKind::BadRequest);
+    // ok: a matching hello still greets a mismatched connection
     assert!(matches!(s.accept(hello("0.2.0").to_frame(Id::Num(5))), Accept::Call { req: Request::Hello(_), .. }));
+    assert!(s.mismatched().is_none());
     assert_eq!(s.hello().unwrap().pid, 42);
     assert!(matches!(s.accept(status), Accept::Call { req: Request::Status(_), .. }));
     // after hello: unknown method → method-not-found reply, session stays usable
@@ -218,6 +251,11 @@ fn pending_correlates() {
     assert!(p.is_empty());
     p.start("a");
     assert_eq!(p.drain(), vec!["a"]);
+    // id:null errors aren't matched, but can be surfaced
+    let orphan = Frame::err(None, ProtoError::bad_request("bad frame"));
+    assert!(p.resolve(&orphan).is_none());
+    assert_eq!(Pending::<()>::unaddressed(&orphan).unwrap().kind, ErrorKind::BadRequest);
+    assert!(Pending::<()>::unaddressed(&Frame::ok(Id::Num(1), json!(1))).is_none());
 }
 
 // ── codec ──────────────────────────────────────────────────────────────────
@@ -433,15 +471,16 @@ fn message() -> impl Strategy<Value = Message> {
         prop::option::of(any::<u64>()),
         s(),
         prop::option::of(prop::sample::select(ErrorKind::ALL.to_vec())),
+        prop::option::of(s()),
     )
-        .prop_map(|(key, seq, msg, code)| Message { key, seq, msg, code })
+        .prop_map(|(key, seq, msg, code, tool)| Message { key, seq, msg, code, tool })
 }
 
 pub(crate) fn event() -> impl Strategy<Value = Event> {
     prop_oneof![
         prop::collection::vec(obj(), 0..3).prop_map(|full| Event::Threads(Threads::Full { full })),
         (prop::collection::vec(obj(), 0..3), prop::collection::vec(k(), 0..3))
-            .prop_map(|(upsert, remove)| Event::Threads(Threads::Delta { upsert, remove })),
+            .prop_map(|(upsert, remove)| Event::Threads(Threads::Delta(ThreadsDelta { upsert, remove }))),
         prop::collection::vec((s(), s(), any::<bool>(), prop::option::of(s()), any::<u64>(), any::<bool>()), 0..3)
             .prop_map(|v| Event::Envs(Envs {
                 envs: v
@@ -449,7 +488,7 @@ pub(crate) fn event() -> impl Strategy<Value = Event> {
                     .map(|(id, label, local, error, skipped, legacy)| EnvStatus { id, label, local, error, skipped, legacy })
                     .collect()
             })),
-        ks().prop_map(Event::Reset),
+        (prop::option::of(k()), prop::option::of(any::<u64>())).prop_map(|(key, seq)| Event::Reset(Reset { key, seq })),
         (k(), any::<u64>(), prop::collection::vec(s(), 0..4))
             .prop_map(|(key, seq, lines)| Event::Append(Append { key, seq, lines })),
         (ks(), prop::option::of(s()), s(), any::<bool>(), prop::option::of(s()), prop::option::of(s()), prop::option::of(s()))
@@ -486,7 +525,7 @@ pub(crate) fn event() -> impl Strategy<Value = Event> {
         message().prop_map(Event::Error),
         ks().prop_map(Event::Settled),
         ks().prop_map(Event::Focus),
-        (ks(), s()).prop_map(|(ks, seq_str)| Event::Osc(Osc { key: ks.key, seq: ks.seq, seq_str })),
+        (ks(), s()).prop_map(|(ks, data)| Event::Osc(Osc { key: ks.key, seq: ks.seq, data })),
         (
             prop_oneof![Just(ConnState::Up), Just(ConnState::Reconnecting), Just(ConnState::Down)],
             prop::option::of(s())
@@ -533,7 +572,7 @@ proptest! {
         let out = decode_all(&bytes, cut);
         prop_assert_eq!(out.len(), 1);
         let f = out[0].clone().unwrap();
-        prop_assert_eq!(Event::from_frame(&f).unwrap(), e.clone());
+        prop_assert_eq!(Event::from_frame(&f).unwrap(), Some(e.clone()));
         prop_assert_eq!(f.method(), Some(e.method()));
     }
 
@@ -549,8 +588,9 @@ proptest! {
         let mut d = Decoder::with_max(100);
         for c in bytes.chunks(cut) {
             for f in d.feed(c).into_iter().flatten() {
-                // anything that decodes re-encodes within the limit and decodes the same
-                let again = encode_max(&f, 100).unwrap();
+                // anything that decodes re-encodes and decodes the same (re-encoding may be longer:
+                // numbers are reformatted, so the limit isn't checked here)
+                let again = encode_max(&f, usize::MAX).unwrap();
                 prop_assert_eq!(decode_line(&again[..again.len() - 1]).unwrap().unwrap(), f);
             }
             prop_assert!(d.buffered() <= 100);

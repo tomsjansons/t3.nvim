@@ -33,8 +33,8 @@ impl Uploads for FakeUploads {
         self.attachments.lock().unwrap().push((thread_id.into(), message.into(), attachments.to_vec()));
         Ok(())
     }
-    fn send_text(&self, env: &str, thread_id: &str, message: &str) -> R<()> {
-        self.texts.lock().unwrap().push((env.into(), thread_id.into(), message.into()));
+    fn send_text(&self, env: Option<&str>, thread_id: &str, message: &str) -> R<()> {
+        self.texts.lock().unwrap().push((env.unwrap_or("").into(), thread_id.into(), message.into()));
         Ok(())
     }
 }
@@ -388,7 +388,10 @@ fn t3_uploads_over_fake_mcp() {
     assert_eq!(up.prepare_upload("file", "n", "text/plain", 1).unwrap().url, format!("{}/abs/A2", srv.origin()));
     // send_text's arguments
     srv.reply("t3_thread_send", json!({}));
-    up.send_text("e1", "th9", "yo").unwrap();
+    up.send_text(Some("e1"), "th9", "yo").unwrap();
     let a = &srv.calls_of("t3_thread_send")[0].args;
     assert_eq!(Value::Object(a.clone()), json!({"environmentId": "e1", "threadId": "th9", "message": "yo", "mode": "auto"}));
+    up.send_text(None, "th9", "local").unwrap();
+    let a = &srv.calls_of("t3_thread_send")[1].args;
+    assert_eq!(Value::Object(a.clone()), json!({"threadId": "th9", "message": "local", "mode": "auto"}));
 }

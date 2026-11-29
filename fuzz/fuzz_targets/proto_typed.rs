@@ -17,9 +17,9 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
             Frame::Notification { .. } => {
-                if let Ok(ev) = Event::from_frame(&f) {
+                if let Ok(Some(ev)) = Event::from_frame(&f) {
                     let again = ev.to_frame();
-                    assert_eq!(Event::from_frame(&again).unwrap(), ev);
+                    assert_eq!(Event::from_frame(&again).unwrap(), Some(ev));
                 }
             }
             Frame::Response { .. } => {}

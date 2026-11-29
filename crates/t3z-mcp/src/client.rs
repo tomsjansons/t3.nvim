@@ -180,12 +180,14 @@ fn tool_result(tool: &str, r: Option<Value>) -> R<Obj> {
     if res.b("isError") {
         let mut text =
             res.arr("content").iter().find_map(|p| p.s("text").map(String::from)).unwrap_or_else(|| "failed".into());
+        let mut code = None;
         if let Ok(v) = serde_json::from_str::<Value>(&text) {
+            code = v.get("code").and_then(|c| c.as_str()).map(String::from);
             if let Some(m) = v.get("message").and_then(|m| m.as_str()) {
                 text = m.to_string();
             }
         }
-        return Err(T3Error::from_tool(tool, text));
+        return Err(T3Error::from_tool_code(tool, code.as_deref(), text));
     }
     Ok(match res.get("structuredContent") {
         Some(Value::Object(m)) if !m.is_empty() => m.clone(),

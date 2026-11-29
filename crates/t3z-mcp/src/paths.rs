@@ -52,7 +52,7 @@ pub fn save_token(tok: &str) -> std::io::Result<()> {
 /// The local T3 server's origin, from its `userdata/server-runtime.json`.
 pub fn server_origin() -> R<String> {
     let missing = || {
-        T3Error::Local("T3 server is not running here (start the T3 app, or `t3 up` for the background service)".into())
+        T3Error::Transport("T3 server is not running here (start the T3 app, or `t3 up` for the background service)".into())
     };
     let raw = std::fs::read_to_string(t3_home().join("userdata/server-runtime.json")).map_err(|_| missing())?;
     let rt: serde_json::Value = serde_json::from_str(&raw).map_err(|_| missing())?;

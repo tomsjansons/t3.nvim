@@ -282,7 +282,7 @@ fn route(req: &HttpReq, addr: SocketAddr, st: &Mutex<FakeState>) -> HttpResp {
                 HttpResp { status: 400, ..HttpResp::json(&json!({"error": "invalid_grant"})) }
             }
         }
-        ("POST", "/mcp") => mcp(req, &mut lock()),
+        ("POST", "/mcp") => mcp(req, st),
         ("POST", path) => {
             let mut s = lock();
             if req.header("authorization") != format!("Bearer {}", s.token) {
@@ -300,7 +300,9 @@ fn route(req: &HttpReq, addr: SocketAddr, st: &Mutex<FakeState>) -> HttpResp {
     }
 }
 
-fn mcp(req: &HttpReq, s: &mut FakeState) -> HttpResp {
+fn mcp(req: &HttpReq, st: &Mutex<FakeState>) -> HttpResp {
+    let mut guard = st.lock().unwrap_or_else(|p| p.into_inner());
+    let s = &mut *guard;
     if let Some(code) = s.fail_next.pop_front() {
         return HttpResp::status(code);
     }
@@ -343,10 +345,15 @@ fn mcp(req: &HttpReq, s: &mut FakeState) -> HttpResp {
             let tool = p.st("name").to_string();
             let args = p.get("arguments").and_then(|a| a.as_object()).cloned().unwrap_or_default();
             s.calls.push(Call { tool: tool.clone(), args: args.clone(), session });
-            let reply = match s.tools.get(&tool) {
+            // the handler runs unlocked, so it may use FakeMcp::with itself
+            let handler = s.tools.get(&tool).cloned();
+            drop(guard);
+            let reply = match handler {
                 Some(f) => f(&args),
                 None => ToolReply::ToolError(format!("unknown tool {tool}")),
             };
+            let guard = st.lock().unwrap_or_else(|p| p.into_inner());
+            let s = &*guard;
             let body = match reply {
                 ToolReply::Ok(v) => json!({"jsonrpc": "2.0", "id": id, "result": {
                     "structuredContent": v, "content": [{"type": "text", "text": v.to_string()}]}}),

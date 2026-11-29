@@ -252,7 +252,7 @@
               "type": "string"
             },
             "params": {
-              "$ref": "#/$defs/KeySeq"
+              "$ref": "#/$defs/Reset"
             }
           },
           "required": [
@@ -613,7 +613,7 @@
       "type": "object"
     },
     "KeySeq": {
-      "description": "An event with only its key and seq (`reset`, `settled`, `focus`).",
+      "description": "An event with only its key and seq (`settled`, `focus`).",
       "properties": {
         "key": {
           "description": "The thread.",
@@ -719,6 +719,13 @@
             "integer",
             "null"
           ]
+        },
+        "tool": {
+          "description": "For `error`: the T3 tool that failed.",
+          "type": [
+            "string",
+            "null"
+          ]
         }
       },
       "required": [
@@ -791,6 +798,10 @@
     "Osc": {
       "description": "`osc`: an escape sequence for the pane that shows this thread.",
       "properties": {
+        "data": {
+          "description": "The escape sequence to write to the terminal, as is.",
+          "type": "string"
+        },
         "key": {
           "description": "The thread.",
           "type": "string"
@@ -800,16 +811,12 @@
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
-        },
-        "seq_str": {
-          "description": "The sequence to write, as is.",
-          "type": "string"
         }
       },
       "required": [
         "key",
         "seq",
-        "seq_str"
+        "data"
       ],
       "type": "object"
     },
@@ -1288,6 +1295,28 @@
       ],
       "type": "object"
     },
+    "Reset": {
+      "description": "`reset`: clear and replay. With a key: that chat (its `seq` restarts the replay). Without\none: the whole connection (after an overflow or a daemon restart): every open chat is\nreplayed and the list resends `{full}`.",
+      "properties": {
+        "key": {
+          "description": "The chat, or none for everything.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "seq": {
+          "description": "The key's sequence number (with `key`).",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
     "ResponseFrame": {
       "description": "Schema-only: a response frame.",
       "properties": {
@@ -1736,30 +1765,35 @@
           "type": "object"
         },
         {
-          "description": "Rows that changed or appeared, and keys that went away.",
-          "properties": {
-            "remove": {
-              "default": [],
-              "description": "Gone.",
-              "items": {
-                "type": "string"
-              },
-              "type": "array"
-            },
-            "upsert": {
-              "default": [],
-              "description": "New or changed rows.",
-              "items": {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              "type": "array"
-            }
-          },
-          "type": "object"
+          "$ref": "#/$defs/ThreadsDelta",
+          "description": "Rows that changed or appeared, and keys that went away."
         }
       ],
       "description": "`threads`: the list, once in full, then as changes."
+    },
+    "ThreadsDelta": {
+      "additionalProperties": false,
+      "description": "`threads` as changes. Unknown fields are refused, so a malformed `{full}` can't read as an\nempty delta.",
+      "properties": {
+        "remove": {
+          "default": [],
+          "description": "Gone.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "upsert": {
+          "default": [],
+          "description": "New or changed rows.",
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
     },
     "Verbose": {
       "description": "`verbose`: show or hide reasoning in a chat.",
@@ -1880,6 +1914,7 @@
   ],
   "title": "t3z protocol",
   "type": "object",
+  "x-compatibility": "Unknown params fields are ignored; unknown methods get a bad_request reply and the connection stays open; clients must ignore unknown events; JSON-RPC batches are not supported.",
   "x-error-codes": {
     "bad_request": -32600,
     "mode_denied": -32004,

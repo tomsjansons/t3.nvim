@@ -126,7 +126,7 @@ impl Frame {
     /// Read a frame from JSON, checking the JSON-RPC 2.0 shape.
     pub fn from_value(v: Value) -> Result<Frame, ShapeError> {
         let Value::Object(mut m) = v else {
-            return Err(ShapeError { why: "not an object".into(), id: None });
+            return Err(ShapeError { why: "not an object (batches are not supported)".into(), id: None });
         };
         let id = match m.remove("id") {
             None => None,
