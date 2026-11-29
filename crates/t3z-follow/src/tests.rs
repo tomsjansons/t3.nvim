@@ -27,6 +27,22 @@ fn item(id: &str, pos: i64, typ: &str, status: &str) -> Value {
     json!({"itemId": id, "position": pos, "type": typ, "status": status, "text": format!("{id} text")})
 }
 
+fn feed(f: &mut Follower, res: Result<&Obj, ReadError>) -> Step {
+    let req = f.next_read();
+    f.on_read(req, res, now())
+}
+
+fn pl(r: ReadRequest) -> (i64, i64) {
+    (r.after_position, r.limit)
+}
+
+fn read_of(s: &Step) -> Option<(i64, i64)> {
+    match s.next {
+        Next::Read(r) => Some(pl(r)),
+        _ => None,
+    }
+}
+
 fn items_of(events: &[ThreadEvent]) -> Vec<(String, Phase)> {
     events
         .iter()
@@ -40,53 +56,82 @@ fn items_of(events: &[ThreadEvent]) -> Vec<(String, Phase)> {
 #[test]
 fn initial_poll_probes_then_reads_history() {
     let mut f = follower(10);
-    assert_eq!(f.start_poll(), ReadRequest { after_position: 0, limit: 1 });
-    let s = f.on_read(Ok(&probe(50)), now());
-    assert_eq!(s.next, Next::Read(ReadRequest { after_position: 39, limit: 100 }));
+    assert_eq!(pl(f.start_poll()), (0, 1));
+    let s = feed(&mut f, Ok(&probe(50)));
+    assert_eq!(read_of(&s), Some((39, 100)));
     // short threads read from the very first item
     let mut f = follower(10);
     f.start_poll();
-    let s = f.on_read(Ok(&probe(3)), now());
-    assert_eq!(s.next, Next::Read(ReadRequest { after_position: -1, limit: 100 }));
+    let s = feed(&mut f, Ok(&probe(3)));
+    assert_eq!(read_of(&s), Some((-1, 100)));
 }
 
 #[test]
 fn older_servers_fall_back_from_minus_one_to_zero() {
     let mut f = follower(10);
     f.start_poll();
-    f.on_read(Ok(&probe(3)), now());
-    let s = f.on_read(Err(()), now());
-    assert_eq!(s.next, Next::Read(ReadRequest { after_position: 0, limit: 100 }));
-    assert_eq!(f.on_read(Err(()), now()).next, Next::Failed);
+    feed(&mut f, Ok(&probe(3)));
+    let s = feed(&mut f, Err(ReadError::Rejected));
+    assert_eq!(read_of(&s), Some((0, 100)));
+    assert_eq!(feed(&mut f, Err(ReadError::Rejected)).next, Next::Failed);
     // a failed probe fails the poll
     let mut f = follower(10);
     f.start_poll();
-    assert_eq!(f.on_read(Err(()), now()).next, Next::Failed);
+    assert_eq!(feed(&mut f, Err(ReadError::Rejected)).next, Next::Failed);
 }
 
 #[test]
 fn a_server_that_took_minus_one_is_not_treated_as_old() {
     let mut f = follower(10);
     f.start_poll();
-    f.on_read(Ok(&probe(0)), now());
-    f.on_read(Ok(&page(json!([item("a", 0, "command", "running")]), json!({}), false)), now());
+    feed(&mut f, Ok(&probe(0)));
+    feed(&mut f, Ok(&page(json!([item("a", 0, "command", "running")]), json!({}), false)));
     assert_eq!(f.start_poll().after_position, -1);
-    assert_eq!(f.on_read(Err(()), now()).next, Next::Failed, "a hiccup, not an old server");
+    assert_eq!(feed(&mut f, Err(ReadError::Rejected)).next, Next::Failed, "it took -1 before: a hiccup, not an old server");
     assert!(!f.fell_back());
     assert_eq!(f.start_poll().after_position, -1);
+}
+
+#[test]
+fn transient_errors_never_fall_back() {
+    let mut f = follower(10);
+    f.start_poll();
+    feed(&mut f, Ok(&probe(3)));
+    assert_eq!(feed(&mut f, Err(ReadError::Transient)).next, Next::Failed);
+    assert!(!f.fell_back());
+    assert_eq!(pl(f.start_poll()), (-1, 100));
+}
+
+#[test]
+fn stale_results_are_ignored() {
+    let mut f = follower(10);
+    let old = f.start_poll();
+    feed(&mut f, Ok(&probe(1)));
+    let stale_page = f.next_read();
+    // a /redraw while that page was in flight
+    f.reset();
+    let probe_req = f.start_poll();
+    let d = page(json!([item("a", 0, "x", "completed")]), json!({"status": "completed"}), false);
+    let s = f.on_read(stale_page, Ok(&d), now());
+    assert_eq!(s, Step { events: vec![], next: Next::Stale });
+    assert_eq!(f.on_read(old, Ok(&probe(1)), now()).next, Next::Stale);
+    // the current request still goes through
+    assert_eq!(read_of(&f.on_read(probe_req, Ok(&probe(1)), now())), Some((-1, 100)));
+    // and a result can't be fed twice
+    assert_eq!(f.on_read(probe_req, Ok(&probe(1)), now()).next, Next::Stale);
 }
 
 #[test]
 fn header_items_transition_state_in_order() {
     let mut f = follower(10);
     f.start_poll();
-    f.on_read(Ok(&probe(2)), now());
+    feed(&mut f, Ok(&probe(2)));
     let d = page(
         json!([item("a", 0, "user_message", "completed"), item("b", 1, "assistant_message", "completed")]),
         json!({"threadId": "t1", "title": "Hello", "status": "completed", "latestRunId": "r1", "model": "m", "settled": true}),
         false,
     );
-    let s = f.on_read(Ok(&d), now());
+    let s = feed(&mut f, Ok(&d));
     assert_eq!(s.next, Next::Done);
     assert!(matches!(&s.events[0], ThreadEvent::Header(m) if m.title.as_deref() == Some("Hello") && m.model.as_deref() == Some("m")));
     assert_eq!(items_of(&s.events), vec![("a".into(), Phase::Final), ("b".into(), Phase::Final)]);
@@ -95,8 +140,8 @@ fn header_items_transition_state_in_order() {
     assert_eq!(s.events[5], ThreadEvent::Settled);
     assert_eq!(f.cursor(), 1);
     // the next poll emits nothing new, but says settled again
-    assert_eq!(f.start_poll(), ReadRequest { after_position: 1, limit: 100 });
-    let s = f.on_read(Ok(&page(json!([]), json!({"threadId": "t1", "title": "Hello", "status": "completed", "settled": true, "latestRunId": "r1"}), false)), now());
+    assert_eq!(pl(f.start_poll()), (1, 100));
+    let s = feed(&mut f, Ok(&page(json!([]), json!({"threadId": "t1", "title": "Hello", "status": "completed", "settled": true, "latestRunId": "r1"}), false)));
     assert_eq!(s.events, vec![ThreadEvent::Settled]);
 }
 
@@ -104,14 +149,14 @@ fn header_items_transition_state_in_order() {
 fn open_items_are_reread_and_asks_shown_early() {
     let mut f = follower(10);
     f.start_poll();
-    f.on_read(Ok(&probe(0)), now());
+    feed(&mut f, Ok(&probe(0)));
     let running = json!({"title": "T", "status": "running", "latestRunId": "r1"});
     let d = page(
         json!([item("a", 0, "assistant_message", "completed"), item("q", 1, "user_input_request", "pending"), item("c", 2, "command", "running")]),
         running.clone(),
         false,
     );
-    let s = f.on_read(Ok(&d), now());
+    let s = feed(&mut f, Ok(&d));
     assert_eq!(items_of(&s.events), vec![("a".into(), Phase::Final), ("q".into(), Phase::Ask)]);
     assert_eq!(f.cursor(), 0, "re-read from the first open item");
     assert!(s.events.iter().any(|e| matches!(e, ThreadEvent::State { state: State::Running, detail, .. } if detail == "c text")));
@@ -119,21 +164,22 @@ fn open_items_are_reread_and_asks_shown_early() {
     // the question gets answered, the command finishes
     assert_eq!(f.start_poll().after_position, 0);
     let d = page(json!([item("q", 1, "user_input_request", "completed"), item("c", 2, "command", "completed")]), running, false);
-    let s = f.on_read(Ok(&d), now());
+    let s = feed(&mut f, Ok(&d));
     assert_eq!(items_of(&s.events), vec![("q".into(), Phase::AnsweredAsk), ("c".into(), Phase::Final)]);
     assert_eq!(f.cursor(), 2);
 }
 
 #[test]
-fn short_turn_between_polls_reads_as_from_running() {
+fn a_new_run_with_the_same_state_is_a_transition() {
     let mut f = follower(10);
     f.start_poll();
-    f.on_read(Ok(&probe(0)), now());
-    f.on_read(Ok(&page(json!([]), json!({"status": "completed", "latestRunId": "r1"}), false)), now());
+    feed(&mut f, Ok(&probe(0)));
+    feed(&mut f, Ok(&page(json!([]), json!({"status": "completed", "latestRunId": "r1"}), false)));
     f.start_poll();
-    let s = f.on_read(Ok(&page(json!([]), json!({"status": "completed", "latestRunId": "r2"}), false)), now());
+    let s = feed(&mut f, Ok(&page(json!([]), json!({"status": "completed", "latestRunId": "r2"}), false)));
     let t = s.events.iter().find(|e| matches!(e, ThreadEvent::Transition { .. })).unwrap();
-    assert!(matches!(t, ThreadEvent::Transition { old: Some(State::Running), seen_old: Some(State::Done), new: State::Done, initial: false, .. }));
+    // reported raw; t3z_signals reads it as a short turn
+    assert!(matches!(t, ThreadEvent::Transition { old: Some(State::Done), new: State::Done, initial: false, .. }));
 }
 
 #[test]
@@ -141,10 +187,10 @@ fn paging_continues_after_open_items_without_looping() {
     // the old watcher re-read the same full page forever when it started with an open item
     let mut f = follower(10);
     f.start_poll();
-    f.on_read(Ok(&probe(0)), now());
-    let s = f.on_read(Ok(&page(json!([item("a", 0, "command", "running"), item("b", 1, "x", "completed")]), json!({}), true)), now());
-    assert_eq!(s.next, Next::Read(ReadRequest { after_position: 1, limit: 100 }));
-    let s = f.on_read(Ok(&page(json!([item("c", 2, "x", "completed")]), json!({}), false)), now());
+    feed(&mut f, Ok(&probe(0)));
+    let s = feed(&mut f, Ok(&page(json!([item("a", 0, "command", "running"), item("b", 1, "x", "completed")]), json!({}), true)));
+    assert_eq!(read_of(&s), Some((1, 100)));
+    let s = feed(&mut f, Ok(&page(json!([item("c", 2, "x", "completed")]), json!({}), false)));
     assert_eq!(s.next, Next::Done);
     assert_eq!(f.cursor(), -1, "the next poll starts before the open item");
 }
@@ -162,13 +208,13 @@ fn interval_and_bump() {
 fn reset_shows_everything_again_without_a_transition() {
     let mut f = follower(10);
     f.start_poll();
-    f.on_read(Ok(&probe(1)), now());
+    feed(&mut f, Ok(&probe(1)));
     let d = page(json!([item("a", 0, "x", "completed")]), json!({"status": "completed", "latestRunId": "r1"}), false);
-    f.on_read(Ok(&d), now());
+    feed(&mut f, Ok(&d));
     f.reset();
-    assert_eq!(f.next_read(), ReadRequest { after_position: 0, limit: 1 });
-    f.on_read(Ok(&probe(1)), now());
-    let s = f.on_read(Ok(&d), now());
+    assert_eq!(pl(f.start_poll()), (0, 1));
+    feed(&mut f, Ok(&probe(1)));
+    let s = feed(&mut f, Ok(&d));
     assert!(matches!(s.events[0], ThreadEvent::Header(_)));
     assert_eq!(items_of(&s.events), vec![("a".into(), Phase::Final)]);
     assert!(!s.events.iter().any(|e| matches!(e, ThreadEvent::Transition { .. })));
@@ -192,10 +238,13 @@ struct Sim {
 const TYPES: [&str; 3] = ["assistant_message", "user_input_request", "command"];
 
 impl Sim {
-    fn read(&self, k: usize, req: ReadRequest) -> Result<Obj, ()> {
+    fn read(&self, k: usize, req: ReadRequest) -> Result<Obj, ReadError> {
         let (overlap, fail) = self.noise.get(k).copied().unwrap_or((0, false));
-        if fail || (self.old && req.after_position < 0) {
-            return Err(());
+        if self.old && req.after_position < 0 {
+            return Err(ReadError::Rejected);
+        }
+        if fail {
+            return Err(ReadError::Transient);
         }
         let visible: Vec<usize> = (0..self.items.len()).filter(|&p| self.items[p].2 as usize <= k).collect();
         // positions are dense: only a prefix is visible
@@ -244,11 +293,11 @@ proptest! {
                 if first_page_after.is_none() && req.limit == PAGE && res.is_ok() {
                     first_page_after = Some(req.after_position);
                 }
-                let step = c.feed(res.as_ref().map_err(|_| ()), now());
+                let step = c.feed(req, res.as_ref().map_err(|e| *e), now());
                 prop_assert!(step.is_ok(), "{:?}", step);
                 match step.unwrap().next {
                     Next::Read(r) => req = r,
-                    Next::Done | Next::Failed => break,
+                    Next::Done | Next::Failed | Next::Stale => break,
                 }
             }
         }
@@ -258,7 +307,7 @@ proptest! {
         let mut req = c.start_poll();
         loop {
             let res = quiet.read(k, req);
-            match c.feed(res.as_ref().map_err(|_| ()), now()).unwrap().next {
+            match c.feed(req, res.as_ref().map_err(|e| *e), now()).unwrap().next {
                 Next::Read(r) => req = r,
                 _ => break,
             }
@@ -279,18 +328,19 @@ proptest! {
             0..40)
     ) {
         let mut c = Checked::new(follower(5));
-        c.start_poll();
+        let mut req = c.start_poll();
         let states = ["running", "completed", "failed", "idle", "waiting"];
         for r in reads {
             let res = r.map(|(its, more, st)| {
                 let items: Vec<Value> = its.iter().map(|&(id, pos, typ, fin)| item(&format!("i{id}"), pos, TYPES[typ as usize], if fin { "completed" } else { "running" })).collect();
                 page(Value::Array(items), json!({"status": states[st as usize % 5], "latestRunId": format!("r{}", st % 3), "itemCount": 7}), more)
             });
-            let step = c.feed(res.as_ref().ok_or(()), now());
+            let step = c.feed(req, res.as_ref().ok_or(ReadError::Rejected), now());
             prop_assert!(step.is_ok(), "{:?}", step);
-            if !matches!(step.unwrap().next, Next::Read(_)) {
-                c.start_poll();
-            }
+            req = match step.unwrap().next {
+                Next::Read(r) => r,
+                _ => c.start_poll(),
+            };
         }
     }
 }

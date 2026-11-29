@@ -86,7 +86,9 @@ fn done_mode_done_drops_reply_ready() {
 fn seen_clears_instead() {
     let c = Ctx { seen: true, ..ctx() };
     let r = Some("r");
-    assert_eq!(on_change(Some(&snap(Running, r)), &snap(Done, r), &c), vec![Attention::Clear]);
+    // the turn marks stay (the pane must not stay "working"); the notifications go
+    assert_eq!(on_change(Some(&snap(Running, r)), &snap(Done, r), &c), vec![end(true), Attention::Clear]);
+    assert_eq!(on_change(Some(&snap(Running, r)), &snap(Failed, r), &c), vec![end(false)]);
     assert_eq!(on_change(Some(&snap(Running, r)), &snap(NeedsYou, r), &c), vec![Attention::Clear]);
     assert_eq!(on_change(Some(&snap(Done, r)), &snap(Running, Some("r2")), &c), vec![start()]);
 }
@@ -130,8 +132,24 @@ fn tracker_raises_one_turn_end_per_run() {
     let r = Some("r1");
     assert_eq!(tr.observe(&key(), snap(Running, r), &ctx()), vec![start()]);
     assert_eq!(tr.observe(&key(), snap(Done, r), &ctx()), vec![end(true), notify("reply ready")]);
-    // the same run reported failed afterwards: no second turn end
+    // the same run reported failed afterwards: the failure still goes out, as it did before
+    assert_eq!(tr.observe(&key(), snap(Failed, r), &ctx()), vec![end(false)]);
+    // but nothing more for that turn
+    assert_eq!(tr.observe(&key(), snap(Done, Some("r0")), &ctx()), vec![end(true), notify("reply ready")]);
     assert_eq!(tr.observe(&key(), snap(Failed, r), &ctx()), vec![]);
+}
+
+#[test]
+fn a_turn_resuming_under_the_same_run_ends_again() {
+    // done -> waiting -> done on one run: background tasks or a thread wait woke it
+    let mut tr = Tracker::new();
+    let r = Some("r1");
+    assert_eq!(tr.observe(&key(), snap(Running, r), &ctx()), vec![start()]);
+    assert_eq!(tr.observe(&key(), snap(Done, r), &ctx()), vec![end(true), notify("reply ready")]);
+    assert_eq!(tr.observe(&key(), snap(Waiting, r), &ctx()), vec![start()]);
+    assert_eq!(tr.observe(&key(), snap(Done, r), &ctx()), vec![end(true), notify("reply ready")]);
+    assert_eq!(tr.observe(&key(), snap(Running, r), &ctx()), vec![start()]);
+    assert_eq!(tr.observe(&key(), snap(Failed, r), &ctx()), vec![end(false)]);
 }
 
 #[test]
@@ -175,10 +193,10 @@ fn arb_snap() -> impl Strategy<Value = Snapshot> {
 
 proptest! {
     #[test]
-    fn nothing_but_clear_while_seen(prev in prop::option::of(arb_snap()), new in arb_snap(), snoozed: bool) {
+    fn no_notifications_while_seen(prev in prop::option::of(arb_snap()), new in arb_snap(), snoozed: bool) {
         let c = Ctx { seen: true, snoozed, ..ctx() };
         for a in on_change(prev.as_ref(), &new, &c) {
-            prop_assert!(matches!(a, Attention::TurnStart { .. } | Attention::Clear), "{a:?}");
+            prop_assert!(!matches!(a, Attention::NeedsYou { .. } | Attention::Bell), "{a:?}");
         }
         prop_assert!(unopened(prev.map(|p| p.state), &new, &c).is_empty());
     }
@@ -196,18 +214,29 @@ proptest! {
     }
 
     #[test]
-    fn at_most_one_turn_end_per_run(seq in prop::collection::vec((arb_snap(), any::<bool>(), any::<bool>()), 0..40), restore: bool) {
+    fn one_turn_end_per_started_turn(seq in prop::collection::vec((arb_snap(), any::<bool>(), any::<bool>()), 0..40), restore: bool) {
+        // per run: the turn ends raised since its latest turn start
+        let mut ends: std::collections::HashMap<String, Vec<bool>> = Default::default();
         let mut tr = Tracker::new();
-        let mut ended = std::collections::HashSet::new();
         for (i, (s, seen, snoozed)) in seq.into_iter().enumerate() {
             if restore && i == 5 {
                 tr = Tracker::restore(tr.baseline());
             }
-            let run = s.run_id.clone();
+            let Some(run) = s.run_id.clone() else {
+                tr.observe(&key(), s, &Ctx { seen, snoozed, ..ctx() });
+                continue;
+            };
             let c = Ctx { seen, snoozed, ..ctx() };
             for a in tr.observe(&key(), s, &c) {
-                if let (Attention::TurnEnd { .. }, Some(r)) = (&a, &run) {
-                    prop_assert!(ended.insert(r.clone()), "second turn end for {}", r);
+                match a {
+                    Attention::TurnStart { .. } => drop(ends.insert(run.clone(), vec![])),
+                    Attention::TurnEnd { ok } => {
+                        let e = ends.entry(run.clone()).or_default();
+                        e.push(ok);
+                        // one end per started turn, or an ok end followed by a failure
+                        prop_assert!(e.len() == 1 || *e == [true, false], "{}: {:?}", run, e);
+                    }
+                    _ => {}
                 }
             }
         }

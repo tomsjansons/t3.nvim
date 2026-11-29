@@ -66,7 +66,7 @@ mod policy;
 pub use classify::{pr_evidence, DefaultClassifier, SettleClassifier, PrEvidence, PrState, SettleCtx, SettleFact, AUTO_MERGE_WINDOW, BY_US_WINDOW};
 pub use diff::{diff, idle_for};
 pub use journal::{ActionJournal, JournalEntry, Issued};
-pub use policy::{Action, DefaultPolicy, LifecyclePolicy, Resource, ThreadView, Verb};
+pub use policy::{merge_actions, Action, DefaultPolicy, LifecyclePolicy, Resource, ThreadView, Verb};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -80,6 +80,11 @@ pub enum SettleCause {
     /// t3z sent the settle itself (it is in the [`ActionJournal`]).
     ByUs,
     /// T3 settled it because a linked PR was merged.
+    ///
+    /// Trade-off: the thread row only lists open PRs, so a PR that leaves that list (without
+    /// being unlinked) counts as merge evidence ([`PrState::MergedOrClosed`]) even though it
+    /// may have been closed. T3 only auto-settles on merge, so a close that lands within the
+    /// window of a settle is rare, and the cost of a misread is only a kept terminal session.
     AutoMerge,
     /// Another client, an idle rule, or anything t3z can't tell apart.
     Other,

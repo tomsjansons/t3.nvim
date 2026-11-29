@@ -1,11 +1,14 @@
 //! An invariant-checking wrapper around [`Follower`], shared by the property tests and the fuzz
 //! target. It feeds reads through and checks, after each one:
 //!
-//! - no item id is shown as final ([`Phase::Final`] or [`Phase::AnsweredAsk`]) twice;
+//! - no item id is shown as final ([`Phase::Final`] or [`Phase::AnsweredAsk`]) twice, and none
+//!   as an open question ([`Phase::Ask`]) twice;
+//! - [`Phase::AnsweredAsk`] only follows an earlier [`Phase::Ask`] of the same id;
 //! - the poll cursor never moves past an item this poll last saw unfinished, so the next poll
 //!   re-reads it and its final form is not lost;
-//! - [`Phase::AnsweredAsk`] only follows an earlier [`Phase::Ask`] of the same id.
-use crate::{Follower, Phase, Step, ThreadEvent};
+//! - the cursor only moves back to re-read an unfinished item (to just before one this poll saw
+//!   open); a reset and the count probe start it over.
+use crate::{Follower, Phase, ReadError, ReadRequest, Step, ThreadEvent};
 use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
 use t3z_model::{Get, Obj};
@@ -16,12 +19,21 @@ use t3z_render::is_final;
 pub enum Violation {
     /// The item was shown as final twice.
     FinalTwice(String),
+    /// The item was shown as an open question twice.
+    AskTwice(String),
     /// The cursor is at or past an unfinished item's position.
     CursorPastOpen {
         /// The cursor.
         cursor: i64,
         /// The unfinished item's position.
         position: i64,
+    },
+    /// The cursor moved back without an unfinished item to re-read there.
+    CursorBack {
+        /// Before the read.
+        from: i64,
+        /// After it.
+        to: i64,
     },
     /// `AnsweredAsk` without an earlier `Ask`.
     AnsweredWithoutAsk(String),
@@ -36,34 +48,43 @@ pub struct Checked {
     pub finals: HashSet<String>,
     /// Ids shown as open questions.
     pub asks: HashSet<String>,
-    /// Item id → position, for items whose latest sighting was unfinished.
+    /// Item id → position, for items whose latest sighting in this poll was unfinished.
     pub open: HashMap<String, i64>,
+    /// Every position seen unfinished in this poll.
+    open_positions: HashSet<i64>,
+    /// The cursor before the next read; `None` right after a reset.
+    cursor: Option<i64>,
 }
 
 impl Checked {
     /// Wrap a follower.
     pub fn new(f: Follower) -> Checked {
-        Checked { f, finals: HashSet::new(), asks: HashSet::new(), open: HashMap::new() }
+        Checked { f, finals: HashSet::new(), asks: HashSet::new(), open: HashMap::new(), open_positions: HashSet::new(), cursor: None }
     }
 
-    /// [`Follower::start_poll`]. The cursor invariant is checked against what this poll read.
-    pub fn start_poll(&mut self) -> crate::ReadRequest {
+    /// [`Follower::start_poll`]. The cursor invariants are checked against what this poll read.
+    pub fn start_poll(&mut self) -> ReadRequest {
         self.open.clear();
+        self.open_positions.clear();
         self.f.start_poll()
     }
 
-    /// [`Follower::reset`]: everything may be shown again.
-    pub fn reset(&mut self) {
-        self.open.clear();
+    /// [`Follower::reset`] then [`Follower::start_poll`]: everything may be shown again.
+    pub fn reset(&mut self) -> ReadRequest {
         self.finals.clear();
         self.asks.clear();
+        self.cursor = None;
         self.f.reset();
+        self.start_poll()
     }
 
-    /// Feed one read result and check the invariants.
-    pub fn feed(&mut self, res: Result<&Obj, ()>, now: DateTime<Utc>) -> Result<Step, Violation> {
+    /// Feed the result of `req` and check the invariants.
+    pub fn feed(&mut self, req: ReadRequest, res: Result<&Obj, ReadError>, now: DateTime<Utc>) -> Result<Step, Violation> {
         let paged = matches!(self.f.phase, crate::Phase0::Page);
-        let step = self.f.on_read(res, now);
+        let step = self.f.on_read(req, res, now);
+        if step.next == crate::Next::Stale {
+            return Ok(step);
+        }
         if let (true, Ok(d)) = (paged, res) {
             for it in d.arr("items") {
                 let id = it.st("itemId").to_string();
@@ -71,6 +92,7 @@ impl Checked {
                     self.open.remove(&id);
                 } else {
                     self.open.insert(id, it.i("position"));
+                    self.open_positions.insert(it.i("position"));
                 }
             }
         }
@@ -79,7 +101,9 @@ impl Checked {
                 let id = item.st("itemId").to_string();
                 match phase {
                     Phase::Ask => {
-                        self.asks.insert(id);
+                        if !self.asks.insert(id.clone()) {
+                            return Err(Violation::AskTwice(id));
+                        }
                     }
                     Phase::Final | Phase::AnsweredAsk => {
                         if *phase == Phase::AnsweredAsk && !self.asks.contains(&id) {
@@ -98,6 +122,13 @@ impl Checked {
                 return Err(Violation::CursorPastOpen { cursor, position });
             }
         }
+        if let (true, Some(from)) = (paged, self.cursor) {
+            if cursor < from && !self.open_positions.contains(&(cursor + 1)) {
+                return Err(Violation::CursorBack { from, to: cursor });
+            }
+        }
+        // the probe places the cursor anew; from then on it is checked
+        self.cursor = Some(cursor);
         Ok(step)
     }
 }

@@ -22,7 +22,8 @@
 //! The quirks of the old watcher are kept: the `read(0, 1)` count probe that places the initial
 //! cursor `history` items back (older linked servers reject the "newest first" form), the `-1`
 //! cursor ("from the very first item") falling back to `0` when an older server rejects it, the
-//! 30-item tail kept for [`t3z_model::tail_state`], and the "short turn between polls" rewrite.
+//! 30-item tail kept for [`t3z_model::tail_state`]. Transitions are reported raw; the "short
+//! turn between polls" reading lives in one place, `t3z_signals::effective_prev`.
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -54,13 +55,27 @@ pub struct Config {
 }
 
 /// One `t3_thread_read` to run: items after `after_position` (`-1` = from the very first), at
-/// most `limit` of them.
+/// most `limit` of them. Hand it back to [`Follower::on_read`] with the result: a request from
+/// before a [`Follower::reset`], [`Follower::start_poll`] or a later read is stale, and its
+/// result is ignored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadRequest {
     /// The read's `afterPosition`.
     pub after_position: i64,
     /// The read's `limit`.
     pub limit: i64,
+    /// Which read this is, for dropping stale results.
+    pub seq: u64,
+}
+
+/// Why a read failed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadError {
+    /// The server refused the request itself (an older server rejecting `afterPosition: -1`).
+    /// Only this triggers the `-1` → `0` fallback.
+    Rejected,
+    /// Anything else (network, relay, timeout): the poll fails and is retried later.
+    Transient,
 }
 
 /// What the follower wants after a read.
@@ -73,6 +88,8 @@ pub enum Next {
     /// The read failed and the poll is over; the caller reports its error. Polling again later
     /// resumes where the last good read left off.
     Failed,
+    /// The result belonged to a stale [`ReadRequest`] and was ignored.
+    Stale,
 }
 
 /// The outcome of one [`Follower::on_read`].
@@ -127,13 +144,12 @@ pub enum ThreadEvent {
         /// Why it is shown now.
         phase: Phase,
     },
-    /// The state or the latest run changed (also on the first page, from `old: None`).
+    /// The state or the latest run changed (also on the first page, from `old: None`). Raw:
+    /// reading a finished turn with a new run id as a short turn between polls is
+    /// `t3z_signals::effective_prev`'s job.
     Transition {
-        /// The previous state, after the short-turn rewrite: a finished turn whose run id is new,
-        /// seen right after a state other than running/waiting, reads as coming from `running`.
+        /// The previous state, as last seen.
         old: Option<State>,
-        /// The state before the rewrite, as last seen.
-        seen_old: Option<State>,
         /// The new state.
         new: State,
         /// The previous `latestRunId`.
@@ -193,6 +209,8 @@ pub struct Follower {
     last_status: Option<(State, String)>,
     thread: Obj,
     fast_until: Option<DateTime<Utc>>,
+    /// The current read's [`ReadRequest::seq`].
+    seq: u64,
     /// The server took `afterPosition: -1` once, so a later failure there is not an old server.
     minus_one_ok: bool,
     /// Fell back from `-1` to `0` (item 0 is not shown).
@@ -217,39 +235,47 @@ impl Follower {
             last_status: None,
             thread: Obj::new(),
             fast_until: None,
+            seq: 0,
             minus_one_ok: false,
             fell_back: false,
         }
     }
 
     /// Start over with an initial poll (header and all items again), keeping the last state, so
-    /// no transition is reported for a state already known. The plain view's `/redraw`.
+    /// no transition is reported for a state already known. The plain view's `/redraw`. Call
+    /// [`Follower::start_poll`] next.
     pub fn reset(&mut self) {
         self.printed.clear();
         self.cursor = -1;
         self.phase = Phase0::Probe;
         self.initial = true;
-        self.start_poll();
+        self.seq += 1;
     }
 
     /// Begin a poll: the next read starts where the last one may resume.
     pub fn start_poll(&mut self) -> ReadRequest {
         self.page_cursor = self.cursor;
         self.open_min = None;
+        self.seq += 1;
         self.next_read()
     }
 
     /// The read to run next.
     pub fn next_read(&self) -> ReadRequest {
+        let seq = self.seq;
         match self.phase {
-            Phase0::Probe => ReadRequest { after_position: 0, limit: 1 },
-            Phase0::Page => ReadRequest { after_position: self.page_cursor, limit: PAGE },
+            Phase0::Probe => ReadRequest { after_position: 0, limit: 1, seq },
+            Phase0::Page => ReadRequest { after_position: self.page_cursor, limit: PAGE, seq },
         }
     }
 
-    /// Feed the result of [`Follower::next_read`]: `Ok` with the tool's JSON object, or `Err(())`
-    /// when the call failed (the caller keeps the error to report it).
-    pub fn on_read(&mut self, res: Result<&Obj, ()>, now: DateTime<Utc>) -> Step {
+    /// Feed the result of `req` (from [`Follower::next_read`] or [`Next::Read`]): `Ok` with the
+    /// tool's JSON object, or why the call failed (the caller keeps the error to report it).
+    pub fn on_read(&mut self, req: ReadRequest, res: Result<&Obj, ReadError>, now: DateTime<Utc>) -> Step {
+        if req.seq != self.seq {
+            return Step { events: vec![], next: Next::Stale };
+        }
+        self.seq += 1;
         match self.phase {
             Phase0::Probe => match res {
                 Ok(d) => {
@@ -261,7 +287,7 @@ impl Follower {
                     self.phase = Phase0::Page;
                     Step { events: vec![], next: Next::Read(self.next_read()) }
                 }
-                Err(()) => {
+                Err(_) => {
                     self.initial = false;
                     Step { events: vec![], next: Next::Failed }
                 }
@@ -271,14 +297,14 @@ impl Follower {
                     self.minus_one_ok |= self.page_cursor < 0;
                     self.on_page(d, now)
                 }
-                Err(()) if self.page_cursor < 0 && !self.minus_one_ok => {
+                Err(ReadError::Rejected) if self.page_cursor < 0 && !self.minus_one_ok => {
                     // -1 = from the very first item; older servers only take >= 0 (and lose item 0)
                     self.fell_back = true;
                     self.page_cursor = 0;
                     self.cursor = self.cursor.max(0);
                     Step { events: vec![], next: Next::Read(self.next_read()) }
                 }
-                Err(()) => {
+                Err(_) => {
                     self.initial = false;
                     Step { events: vec![], next: Next::Failed }
                 }
@@ -336,23 +362,22 @@ impl Follower {
             set_tail(&mut t, tail);
             set_state(&mut t);
         }
-        let state = State::parse(t.st("state")).unwrap_or(State::Idle);
-        if !matches!(state, State::Running | State::Waiting) {
+        // norm() always writes a known state; an unknown one (not reachable today) raises no
+        // transition or status, as the old string comparisons matched nothing for it
+        let parsed = State::parse(t.st("state"));
+        if !matches!(parsed, Some(State::Running | State::Waiting)) {
             self.running.clear();
         }
+        let Some(state) = parsed else {
+            self.thread = t;
+            self.initial = false;
+            let next = if more { Next::Read(self.next_read()) } else { Next::Done };
+            return Step { events: ev, next };
+        };
         let run = t.s("latestRunId").map(String::from);
         if Some(state) != self.last_state || run != self.last_run {
-            let seen_old = self.last_state;
-            let mut old = seen_old;
-            if !matches!(old, None | Some(State::Running) | Some(State::Waiting))
-                && matches!(state, State::Done | State::Failed)
-                && run != self.last_run
-            {
-                old = Some(State::Running); // a short turn ran entirely between two polls
-            }
             ev.push(ThreadEvent::Transition {
-                old,
-                seen_old,
+                old: self.last_state,
                 new: state,
                 prev_run_id: self.last_run.clone(),
                 run_id: run.clone(),

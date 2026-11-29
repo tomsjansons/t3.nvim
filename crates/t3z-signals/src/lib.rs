@@ -5,7 +5,7 @@
 //! `t3z-inbox-zellij` later).
 //!
 //! - [`on_change`] is the stateless core: previous and new [`Snapshot`] in, attentions out.
-//! - [`Tracker`] keeps the previous snapshot per thread, raises at most one turn end per run,
+//! - [`Tracker`] keeps the previous snapshot per thread, raises one turn end per started turn,
 //!   and restores from a persisted [`Baseline`] without inventing turn ends it never saw start.
 //! - [`unopened`] is the board's rule for threads that have no pane of their own (they can't
 //!   carry turn marks, so they only get notifications).
@@ -21,8 +21,9 @@
 //!   between two polls: it reads as coming from running.
 //!
 //! New rules (rev 3):
-//! - while the thread is **seen** (its chat is on screen and focused) no notification, bell or
-//!   turn end is raised; a single [`Attention::Clear`] takes their place;
+//! - while the thread is **seen** (its chat is on screen and focused) no notification or bell is
+//!   raised; a single [`Attention::Clear`] takes their place. Turn starts and ends still go
+//!   out: they are state marks, and dropping an end would leave the pane "working";
 //! - a **snoozed** thread raises only real questions (`needs_you`, not `limited`); turn starts
 //!   are dropped and turn ends and other notifications become [`Attention::Clear`].
 use chrono::{DateTime, Utc};
@@ -166,9 +167,9 @@ pub fn on_change(prev: Option<&Snapshot>, new: &Snapshot, ctx: &Ctx) -> Vec<Atte
     let mut cleared = false;
     for a in all {
         let keep = match &a {
-            Attention::TurnStart { .. } => !ctx.snoozed,
-            Attention::NeedsYou { .. } | Attention::Bell => !ctx.seen && question,
-            Attention::TurnEnd { .. } | Attention::Clear => false,
+            Attention::TurnStart { .. } | Attention::TurnEnd { .. } => !ctx.snoozed,
+            Attention::NeedsYou { .. } | Attention::Bell => !ctx.seen && (!ctx.snoozed || question),
+            Attention::Clear => false,
         };
         if keep {
             out.push(a);
@@ -206,9 +207,18 @@ pub struct Entry {
     pub snapshot: Snapshot,
     /// When it was observed.
     pub at: DateTime<Utc>,
-    /// The latest runs whose end was already raised, so a restart doesn't raise them again.
+    /// The latest turn ends already raised, so a restart doesn't raise them again.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub ended: Vec<String>,
+    pub ended: Vec<Ended>,
+}
+
+/// A turn end raised for a run.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ended {
+    /// The run id.
+    pub run: String,
+    /// Whether it ended ok.
+    pub ok: bool,
 }
 
 /// The last snapshot of every tracked thread: what the daemon persists so a restart compares
@@ -232,8 +242,9 @@ pub const ENDED_RUNS: usize = 16;
 #[derive(Clone, Debug, Default)]
 struct Track {
     last: Option<Entry>,
-    /// The latest runs a turn end was raised for (newest last, at most [`ENDED_RUNS`]).
-    ended: Vec<String>,
+    /// The latest turn ends raised, per run since its last turn start (newest last, at most
+    /// [`ENDED_RUNS`]).
+    ended: Vec<Ended>,
     /// The run (or no run) that was already going before a restart: its end isn't done.
     unseen_start: Option<Option<String>>,
     /// Restored and not observed since.
@@ -242,7 +253,10 @@ struct Track {
 
 /// Per-thread memory around [`on_change`].
 ///
-/// - At most one [`Attention::TurnEnd`] per run id.
+/// - One turn end per started turn: a run that ended raises no further end until a turn start
+///   for it is raised again (a turn can resume under the same run id, e.g. while it waits on
+///   background tasks). The one exception: a failure after an ok end of the same run still goes
+///   out, as the old watcher did (Zellij then shows it failed).
 /// - After [`Tracker::restore`], a turn that was already running (or that ran entirely while
 ///   the tracker was down) never ends as done: only failures and notifications come through
 ///   (rev 3, I1). An inbox can't have seen such a turn start.
@@ -290,13 +304,17 @@ impl Tracker {
         let mut out = on_change(prev, &new, ctx);
         if out.iter().any(|a| matches!(a, Attention::TurnStart { .. })) {
             t.unseen_start = None;
+            t.ended.retain(|e| Some(&e.run) != new.run_id.as_ref()); // a new turn of that run
         }
         let restored = std::mem::take(&mut t.restored);
         let run_changed = prev.map(|p| p.run_id != new.run_id).unwrap_or(true);
         out.retain(|a| match a {
             Attention::TurnEnd { ok } => {
-                if new.run_id.as_ref().is_some_and(|r| t.ended.contains(r)) {
-                    return false; // this run already ended
+                let before = new.run_id.as_ref().and_then(|r| t.ended.iter().find(|e| &e.run == r));
+                if let Some(e) = before {
+                    if !e.ok || *ok {
+                        return false; // this turn already ended (only ok → failed goes through)
+                    }
                 }
                 // a turn the tracker didn't see start doesn't end as done
                 let unseen = (restored && run_changed) || t.unseen_start.as_ref() == Some(&new.run_id);
@@ -304,8 +322,13 @@ impl Tracker {
             }
             _ => true,
         });
-        if let (true, Some(r)) = (out.iter().any(|a| matches!(a, Attention::TurnEnd { .. })), &new.run_id) {
-            t.ended.push(r.clone());
+        let end = out.iter().find_map(|a| match a {
+            Attention::TurnEnd { ok } => Some(*ok),
+            _ => None,
+        });
+        if let (Some(ok), Some(r)) = (end, &new.run_id) {
+            t.ended.retain(|e| &e.run != r);
+            t.ended.push(Ended { run: r.clone(), ok });
             if t.ended.len() > ENDED_RUNS {
                 t.ended.remove(0);
             }

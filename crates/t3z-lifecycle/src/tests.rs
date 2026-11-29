@@ -26,7 +26,7 @@ const SETTLED_AT: &str = "2026-11-29T12:00:00.000Z";
 
 fn settle_events(prev: Obj, new: Obj, journal: &ActionJournal, evidence: &[PrEvidence]) -> Vec<LifecycleEvent> {
     let ctx = SettleCtx { journal, evidence };
-    diff(&key(), Some(&prev), Some(&new), t("2026-11-29T12:00:30Z"), &DefaultClassifier::default(), &ctx)
+    diff(&key(), Some(&prev), Some(&new), true, t("2026-11-29T12:00:30Z"), &DefaultClassifier::default(), &ctx)
 }
 
 fn settled(v: Value) -> Obj {
@@ -99,10 +99,12 @@ fn diff_rules() {
     let j = ActionJournal::new();
     let ctx = SettleCtx { journal: &j, evidence: &[] };
     let now = t("2026-11-29T12:00:30Z");
-    let d = |a: Value, b: Value| diff(&key(), Some(&row(a)), Some(&row(b)), now, &DefaultClassifier::default(), &ctx);
+    let d = |a: Value, b: Value| diff(&key(), Some(&row(a)), Some(&row(b)), true, now, &DefaultClassifier::default(), &ctx);
     use LifecycleEvent::*;
-    assert_eq!(diff(&key(), None, Some(&row(json!({}))), now, &DefaultClassifier::default(), &ctx), vec![]);
-    assert_eq!(diff(&key(), Some(&row(json!({}))), None, now, &DefaultClassifier::default(), &ctx), vec![Gone]);
+    assert_eq!(diff(&key(), None, Some(&row(json!({}))), true, now, &DefaultClassifier::default(), &ctx), vec![]);
+    assert_eq!(diff(&key(), Some(&row(json!({}))), None, true, now, &DefaultClassifier::default(), &ctx), vec![Gone]);
+    // missing from a failed or partial listing: nothing is known
+    assert_eq!(diff(&key(), Some(&row(json!({}))), None, false, now, &DefaultClassifier::default(), &ctx), vec![]);
     assert_eq!(d(json!({}), json!({})), vec![]);
     assert_eq!(d(json!({"settled": true}), json!({})), vec![Unsettled]);
     assert_eq!(d(json!({}), json!({"archived": true})), vec![Archived]);
@@ -152,6 +154,16 @@ fn default_policy() {
 }
 
 #[test]
+fn merging_keeps_the_strongest_verb() {
+    use Resource::*;
+    use Verb::*;
+    let a = |resource, verb| Action { resource, verb };
+    let merged = merge_actions([a(TermSession, Keep), a(NotifierPane, Close), a(TermSession, Kill), a(NotifierPane, Keep), a(Follower, Keep)]);
+    assert_eq!(merged, vec![a(TermSession, Kill), a(NotifierPane, Close), a(Follower, Keep)]);
+    assert_eq!(merge_actions([]), vec![]);
+}
+
+#[test]
 fn journal_round_trips() {
     let mut j = ActionJournal::new();
     j.settled(key(), t(SETTLED_AT));
@@ -198,8 +210,8 @@ proptest! {
         let now = t("2026-11-29T12:00:30Z");
         let a = row(json!({"status": status, "settled": settled, "latestRunId": run.map(|r| format!("r{r}"))}));
         let b = row(json!({"status": status2, "settled": settled2, "latestRunId": run2.map(|r| format!("r{r}"))}));
-        prop_assert!(diff(&key(), Some(&a), Some(&a), now, &DefaultClassifier::default(), &ctx).is_empty());
-        let evs = diff(&key(), Some(&a), Some(&b), now, &DefaultClassifier::default(), &ctx);
+        prop_assert!(diff(&key(), Some(&a), Some(&a), true, now, &DefaultClassifier::default(), &ctx).is_empty());
+        let evs = diff(&key(), Some(&a), Some(&b), true, now, &DefaultClassifier::default(), &ctx);
         let settles = evs.iter().filter(|e| matches!(e, LifecycleEvent::Settled { .. } | LifecycleEvent::Unsettled)).count();
         prop_assert!(settles <= 1);
         prop_assert_eq!(settled != settled2, settles == 1);

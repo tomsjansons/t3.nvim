@@ -20,17 +20,25 @@ fn archived(row: &Obj) -> bool {
 }
 
 /// What changed between two sightings of a thread's row. `prev: None` is a first sighting
-/// (nothing is reported); `new: None` means the thread is no longer listed.
+/// (nothing is reported); `new: None` means the thread is missing from the latest listing.
+///
+/// `listing_complete` says whether that listing covered every thread of the environment (all
+/// pages read, no error). A row missing from a failed or partial listing proves nothing, so
+/// [`LifecycleEvent::Gone`] (which kills resources under [`crate::DefaultPolicy`]) is only
+/// reported when it is true.
 pub fn diff(
     key: &ThreadKey,
     prev: Option<&Obj>,
     new: Option<&Obj>,
+    listing_complete: bool,
     now: DateTime<Utc>,
     classifier: &dyn SettleClassifier,
     ctx: &SettleCtx,
 ) -> Vec<LifecycleEvent> {
     let Some(prev) = prev else { return vec![] };
-    let Some(new) = new else { return vec![LifecycleEvent::Gone] };
+    let Some(new) = new else {
+        return if listing_complete { vec![LifecycleEvent::Gone] } else { vec![] };
+    };
     let mut out = vec![];
     if archived(new) && !archived(prev) {
         out.push(LifecycleEvent::Archived);

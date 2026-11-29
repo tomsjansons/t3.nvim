@@ -16,8 +16,8 @@ pub enum Resource {
     Follower,
 }
 
-/// What to do with a resource.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// What to do with a resource. Ordered by strength: `Keep < Close < Kill`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verb {
     /// Leave it as it is (stated, so a decision is visible).
@@ -54,6 +54,10 @@ impl ThreadView {
 }
 
 /// Maps an event to actions. Only resources the thread has may appear, each at most once.
+///
+/// One row change can yield several events (say `TurnEnded` and `Settled`). The hub asks the
+/// policy for each and combines the answers with [`merge_actions`]: per resource the strongest
+/// verb wins (`Kill > Close > Keep`), so no event can undo a stronger decision of another.
 pub trait LifecyclePolicy {
     /// The actions for this event.
     fn on(&self, ev: &LifecycleEvent, thread: &ThreadView) -> Vec<Action>;
@@ -80,4 +84,15 @@ impl LifecyclePolicy for DefaultPolicy {
         };
         want.iter().filter(|(r, _)| thread.has(*r)).map(|&(resource, verb)| Action { resource, verb }).collect()
     }
+}
+
+/// Combine the actions for several events: one action per resource, the strongest verb winning
+/// (`Kill > Close > Keep`). Resources come out in [`Resource`] order.
+pub fn merge_actions(actions: impl IntoIterator<Item = Action>) -> Vec<Action> {
+    let mut best = std::collections::BTreeMap::<Resource, Verb>::new();
+    for a in actions {
+        let v = best.entry(a.resource).or_insert(a.verb);
+        *v = (*v).max(a.verb);
+    }
+    best.into_iter().map(|(resource, verb)| Action { resource, verb }).collect()
 }

@@ -6,7 +6,7 @@ use crate::util::*;
 use crate::zellij::*;
 use chrono::Utc;
 use regex::Regex;
-use t3z_follow::{Config as FollowConfig, Follower, Meta, Next, Phase, ReadRequest, ThreadEvent};
+use t3z_follow::{Config as FollowConfig, Follower, Meta, Next, Phase, ReadError, ReadRequest, ThreadEvent};
 use t3z_model::ThreadKey;
 use t3z_signals::{Attention, Ctx as SignalCtx, DoneMode, Snapshot, Tracker};
 use serde_json::{json, Value};
@@ -200,15 +200,17 @@ impl Watcher {
         let mut settled = false;
         loop {
             let res = self.read(req);
+            // what the old watcher fell back from: any failure of a read from -1
+            let kind = if req.after_position < 0 { ReadError::Rejected } else { ReadError::Transient };
             let mut st = self.st.lock().unwrap();
-            let step = st.f.on_read(res.as_ref().map_err(|_| ()), Utc::now());
+            let step = st.f.on_read(req, res.as_ref().map_err(|_| kind), Utc::now());
             for ev in step.events {
                 settled |= ev == ThreadEvent::Settled;
                 self.on_event(&mut st, ev);
             }
             match step.next {
                 Next::Read(r) => req = r,
-                Next::Done => return Ok(settled),
+                Next::Done | Next::Stale => return Ok(settled),
                 Next::Failed => return Err(res.err().unwrap_or_else(|| T3Error::Other("read failed".into()))),
             }
         }
