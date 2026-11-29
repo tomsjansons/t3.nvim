@@ -1,0 +1,7 @@
+---
+source: crates/t3code-nvim-render/src/md.rs
+expression: "render_md(&it, verbose).unwrap()"
+---
+> [!IMPORTANT]
+> **◆ the agent is asking you (`:T3Answer`)**
+> Which branch?

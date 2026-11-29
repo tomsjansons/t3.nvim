@@ -1,0 +1,22 @@
+[package]
+name = "t3code-nvim-term"
+description = "t3code-nvim terminals: per-thread targets, routes, backends (ssh, local) and the Zellij session host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+t3code-nvim-model.workspace = true
+t3code-nvim-ops.workspace = true
+t3code-nvim-lifecycle.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml = { version = "0.8", default-features = false, features = ["parse"] }
+
+[dev-dependencies]
+chrono.workspace = true
+proptest.workspace = true
+tempfile.workspace = true
+# Only for `examples/t3rpc_probe.rs` (the chunk 09 spike); not linked into the library.
+ureq.workspace = true
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }

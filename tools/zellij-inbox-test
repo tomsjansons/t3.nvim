@@ -1,30 +1,30 @@
 #!/usr/bin/env bash
 # Opt-in end-to-end test of the Zellij inbox against a real Zellij (plan §8, facts 1-7, 9):
 # a throwaway session `t3nt-inbox-<pid>` with a pty client (`script -qfc`), the real daemon
-# (`t3-nvim serve`) on a fake T3 (the t3-nvim-mcp `fake_server` example), the real `t3-nvim inbox-pane`
-# and `t3-nvim notify-pane`s, and a `t3-nvim ctl --role main --follow` standing in for the T3 tab's
+# (`t3code-nvim serve`) on a fake T3 (the t3code-nvim-mcp `fake_server` example), the real `t3code-nvim inbox-pane`
+# and `t3code-nvim notify-pane`s, and a `t3code-nvim ctl --role main --follow` standing in for the T3 tab's
 # Neovim. It checks `list-panes -j` attention fields, the jump, the bounce, mark-seen, a pane
 # closed by hand, a retired thread, and that no pane process outlives the session.
 #
-#   T3_NVIM_ZELLIJ_TESTS=1 tools/zellij-inbox-test
+#   T3CODE_NVIM_ZELLIJ_TESTS=1 tools/zellij-inbox-test
 #
 # Needs zellij >= 0.46.1, script(1), jq, cargo. Touches no other session and no real T3.
-if [ "${T3_NVIM_ZELLIJ_TESTS:-}" != 1 ]; then
-  echo "skip zellij-inbox-test: set T3_NVIM_ZELLIJ_TESTS=1"
+if [ "${T3CODE_NVIM_ZELLIJ_TESTS:-}" != 1 ]; then
+  echo "skip zellij-inbox-test: set T3CODE_NVIM_ZELLIJ_TESTS=1"
   exit 0
 fi
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-(cd "$root" && cargo build -q -p t3-nvim && cargo build -q -p t3-nvim-mcp --example fake_server --features fake)
-BIN=$root/target/debug/t3-nvim
+(cd "$root" && cargo build -q -p t3code-nvim && cargo build -q -p t3code-nvim-mcp --example fake_server --features fake)
+BIN=$root/target/debug/t3code-nvim
 FAKE=$root/target/debug/examples/fake_server
 
 tmp=$(mktemp -d /tmp/t3nt-inbox.XXXXXX)
 S=t3nt-inbox-$$
-export T3_NVIM_SOCKET=$tmp/sock T3_NVIM_CACHE_DIR=$tmp/cache T3_NVIM_TOKEN_FILE=$tmp/token T3_NVIM_CONFIG=$tmp/t3-nvim.toml \
-  T3_NVIM_T3_SETTINGS=$tmp/settings.json T3_NVIM_HOSTS_FILE=$tmp/hosts.json T3_NVIM_SPOOL_DIR=$tmp/spool T3_NVIM_TEST=1
+export T3CODE_NVIM_SOCKET=$tmp/sock T3CODE_NVIM_CACHE_DIR=$tmp/cache T3CODE_NVIM_TOKEN_FILE=$tmp/token T3CODE_NVIM_CONFIG=$tmp/t3code-nvim.toml \
+  T3CODE_NVIM_T3_SETTINGS=$tmp/settings.json T3CODE_NVIM_HOSTS_FILE=$tmp/hosts.json T3CODE_NVIM_SPOOL_DIR=$tmp/spool T3CODE_NVIM_TEST=1
 unset ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID
-echo tok > "$T3_NVIM_TOKEN_FILE"
+echo tok > "$T3CODE_NVIM_TOKEN_FILE"
 
 FAKE_PID= D_PID= SCRIPT_PID=
 fails=0
@@ -97,11 +97,11 @@ mkfifo "$tmp/fake.in"
 FAKE_PID=$!
 exec 3> "$tmp/fake.in"
 wait_for 10 "the fake's origin" grep -q http "$tmp/fake.out"
-export T3_NVIM_SERVER_URL; T3_NVIM_SERVER_URL=$(grep -o 'http://[^ ]*' "$tmp/fake.out" | head -1)
+export T3CODE_NVIM_SERVER_URL; T3CODE_NVIM_SERVER_URL=$(grep -o 'http://[^ ]*' "$tmp/fake.out" | head -1)
 
-"$BIN" serve --foreground --socket "$T3_NVIM_SOCKET" 2> "$tmp/daemon.log" &
+"$BIN" serve --foreground --socket "$T3CODE_NVIM_SOCKET" 2> "$tmp/daemon.log" &
 D_PID=$!
-wait_for 10 "the daemon" test -S "$T3_NVIM_SOCKET"
+wait_for 10 "the daemon" test -S "$T3CODE_NVIM_SOCKET"
 
 cat > "$tmp/layout.kdl" <<EOF
 layout {
@@ -216,7 +216,7 @@ if wait_for 10 "pane processes to exit" no_panes; then
 else
   bad "orphans: $(ours notify-pane) $(ours inbox-pane)"
 fi
-# the test's own stand-in for Neovim isn't a t3-nvim pane process: just stop it
+# the test's own stand-in for Neovim isn't a t3code-nvim pane process: just stop it
 for p in $(ours " ctl " | cut -d' ' -f1); do echo "     (stopping the main stand-in, pid $p)"; kill "$p" 2>/dev/null || true; done
 zellij list-sessions --short --no-formatting 2>/dev/null | grep -qx "$S" && bad "the session is still listed" || ok "the session is gone"
 if wait_for 10 "the daemon to drop the session" grep -q "inbox: session (none)" "$tmp/daemon.log"; then

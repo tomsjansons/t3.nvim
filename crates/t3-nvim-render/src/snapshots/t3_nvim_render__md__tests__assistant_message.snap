@@ -1,9 +1,0 @@
----
-source: crates/t3-nvim-render/src/md.rs
-expression: "render_md(&it, verbose).unwrap()"
----
-Done. **Tests** pass:
-
-```sh
-cargo test
-```

@@ -13,7 +13,7 @@ local function setup(fake_opts)
   local dir = T.tmpdir()
   local sock = dir .. "/sock"
   local fake = Fake.start(sock, fake_opts)
-  local c = client.new({ socket = sock, bin = T.root .. "/tests/nvim/fake_t3-nvim.sh", version = "0.2.0+100",
+  local c = client.new({ socket = sock, bin = T.root .. "/tests/nvim/fake_t3code-nvim.sh", version = "0.2.0+100",
                          idle_close_ms = 0 })
   client.set(c)
   table.insert(live, fake)
@@ -131,11 +131,11 @@ T.test("slash commands in the reply become requests", function()
 end)
 
 T.test("error codes become messages that say what to do", function()
-  T.match(proto.message_for({ kind = "mode_denied", message = "refused" }), "run `t3%-nvim login`, pick Full access")
-  local hinted = "x (t3-nvim's sign-in allows less than this thread's mode: run `t3-nvim login`, pick Full access)"
+  T.match(proto.message_for({ kind = "mode_denied", message = "refused" }), "run `t3code%-nvim login`, pick Full access")
+  local hinted = "x (t3code-nvim's sign-in allows less than this thread's mode: run `t3code-nvim login`, pick Full access)"
   T.eq(proto.message_for({ kind = "mode_denied", message = hinted }), hinted, "no second hint")
   T.match(proto.message_for({ kind = "need_login", message = "401" }), ":T3Login")
-  T.eq(proto.message_for({ kind = "version", message = "x" }), "t3-nvim was updated; restart Neovim")
+  T.eq(proto.message_for({ kind = "version", message = "x" }), "t3code-nvim was updated; restart Neovim")
   T.eq(proto.message_for({ kind = "t3", message = "boom", tool = "t3_thread_send" }), "t3_thread_send: boom")
   T.eq(proto.message_for({ kind = "transport", message = "down" }), "down")
   T.eq(proto.error_of({ code = -32001, message = "m" }).kind, "need_login")
@@ -218,14 +218,14 @@ T.test(":T3Login opens the URL the daemon reports", function()
   local orig = vim.ui.open
   vim.ui.open = function(u) opened = u end
   fake:on("login", function(_, conn)
-    vim.schedule(function() conn:event("info", { msg = "Approve t3-nvim in T3 (choose Full access): https://t3.test/oauth?x=1" }) end)
+    vim.schedule(function() conn:event("info", { msg = "Approve t3code-nvim in T3 (choose Full access): https://t3.test/oauth?x=1" }) end)
     return Fake.NO_REPLY
   end)
   t3.login()
   T.wait(function() return opened end, "the browser")
   vim.ui.open = orig
   T.eq(opened, "https://t3.test/oauth?x=1")
-  T.ok(T.notified(notes, "Approve t3-nvim"))
+  T.ok(T.notified(notes, "Approve t3code%-nvim"))
 end)
 
 T.test(":T3More puts older lines on top", function()

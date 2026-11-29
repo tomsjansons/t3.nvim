@@ -9,19 +9,19 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
-t3-nvim-model = { path = "crates/t3-nvim-model" }
-t3-nvim-render = { path = "crates/t3-nvim-render" }
-t3-nvim-follow = { path = "crates/t3-nvim-follow" }
-t3-nvim-signals = { path = "crates/t3-nvim-signals" }
-t3-nvim-lifecycle = { path = "crates/t3-nvim-lifecycle" }
-t3-nvim-proto = { path = "crates/t3-nvim-proto" }
-t3-nvim-mcp = { path = "crates/t3-nvim-mcp" }
-t3-nvim-ops = { path = "crates/t3-nvim-ops" }
-t3-nvim-hub = { path = "crates/t3-nvim-hub" }
-t3-nvim-daemon = { path = "crates/t3-nvim-daemon" }
-t3-nvim-inbox = { path = "crates/t3-nvim-inbox" }
-t3-nvim-inbox-zellij = { path = "crates/t3-nvim-inbox-zellij" }
-t3-nvim-term = { path = "crates/t3-nvim-term" }
+t3code-nvim-model = { path = "crates/t3code-nvim-model" }
+t3code-nvim-render = { path = "crates/t3code-nvim-render" }
+t3code-nvim-follow = { path = "crates/t3code-nvim-follow" }
+t3code-nvim-signals = { path = "crates/t3code-nvim-signals" }
+t3code-nvim-lifecycle = { path = "crates/t3code-nvim-lifecycle" }
+t3code-nvim-proto = { path = "crates/t3code-nvim-proto" }
+t3code-nvim-mcp = { path = "crates/t3code-nvim-mcp" }
+t3code-nvim-ops = { path = "crates/t3code-nvim-ops" }
+t3code-nvim-hub = { path = "crates/t3code-nvim-hub" }
+t3code-nvim-daemon = { path = "crates/t3code-nvim-daemon" }
+t3code-nvim-inbox = { path = "crates/t3code-nvim-inbox" }
+t3code-nvim-inbox-zellij = { path = "crates/t3code-nvim-inbox-zellij" }
+t3code-nvim-term = { path = "crates/t3code-nvim-term" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }

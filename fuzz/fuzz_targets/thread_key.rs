@@ -1,7 +1,7 @@
 //! `ThreadKey` parsing: never panics, and what parses prints back to the same string.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use t3_nvim_model::ThreadKey;
+use t3code_nvim_model::ThreadKey;
 
 fuzz_target!(|s: &str| {
     if let Ok(k) = s.parse::<ThreadKey>() {

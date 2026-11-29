@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Opt-in end-to-end test of terminal sessions against a real Zellij (plan §6, fact 10, rev 3 I2),
-# all through t3-nvim itself with the local backend:
+# all through t3code-nvim itself with the local backend:
 #
-#   - `t3-nvim term-session` outside Zellij creates `<prefix><machine>-<tag>` with a pty client
+#   - `t3code-nvim term-session` outside Zellij creates `<prefix><machine>-<tag>` with a pty client
 #     (`script -qfc`); its first pane, a `new-pane` and a `new-tab` all run the session's
-#     wrapper, i.e. `t3-nvim term`, i.e. "$SHELL" -l in the thread's worktree (a marker shell);
-#   - `t3-nvim term-session` from a pane inside Zellij creates the next thread's session in the
+#     wrapper, i.e. `t3code-nvim term`, i.e. "$SHELL" -l in the thread's worktree (a marker shell);
+#   - `t3code-nvim term-session` from a pane inside Zellij creates the next thread's session in the
 #     background (`--create-background`, default_shell applied) and switches the client there;
 #   - the daemon's `term.open` finds the running session;
 #   - `--prune --dry-run` / `--prune` judge sessions by the lifecycle policy (a thread gone from
@@ -13,30 +13,30 @@
 #   - a settle sent through the daemon kills that thread's session (DefaultPolicy: by us → kill),
 #     and no pane process outlives its session (fact 9).
 #
-#   T3_NVIM_ZELLIJ_TESTS=1 tools/zellij-term-session-test
+#   T3CODE_NVIM_ZELLIJ_TESTS=1 tools/zellij-term-session-test
 #
-# Sessions are named `t3nt-<pid>-…` (T3_NVIM_TERM_PREFIX), the T3 server is the t3-nvim-mcp
+# Sessions are named `t3nt-<pid>-…` (T3CODE_NVIM_TERM_PREFIX), the T3 server is the t3code-nvim-mcp
 # `fake_server` example: no real session, no real T3 is touched. Needs zellij >= 0.46.1,
 # script(1), jq, cargo.
-if [ "${T3_NVIM_ZELLIJ_TESTS:-}" != 1 ]; then
-  echo "skip zellij-term-session-test: set T3_NVIM_ZELLIJ_TESTS=1"
+if [ "${T3CODE_NVIM_ZELLIJ_TESTS:-}" != 1 ]; then
+  echo "skip zellij-term-session-test: set T3CODE_NVIM_ZELLIJ_TESTS=1"
   exit 0
 fi
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-(cd "$root" && cargo build -q -p t3-nvim && cargo build -q -p t3-nvim-mcp --example fake_server --features fake)
-BIN=$root/target/debug/t3-nvim
+(cd "$root" && cargo build -q -p t3code-nvim && cargo build -q -p t3code-nvim-mcp --example fake_server --features fake)
+BIN=$root/target/debug/t3code-nvim
 FAKE=$root/target/debug/examples/fake_server
 
 tmp=$(mktemp -d /tmp/t3nt-term.XXXXXX)
 PREFIX=t3nt-$$-
-export T3_NVIM_SOCKET=$tmp/sock T3_NVIM_CACHE_DIR=$tmp/cache T3_NVIM_TOKEN_FILE=$tmp/token T3_NVIM_CONFIG=$tmp/t3-nvim.toml \
-  T3_NVIM_T3_SETTINGS=$tmp/settings.json T3_NVIM_HOSTS_FILE=$tmp/hosts.json T3_NVIM_SPOOL_DIR=$tmp/spool T3_NVIM_TEST=1 \
-  T3_NVIM_TERM_PREFIX=$PREFIX ZELLIJ_CONFIG_FILE=$tmp/zellij.kdl
-# the "login shell" t3-nvim term runs (set only for t3-nvim: script(1) runs its command with $SHELL)
+export T3CODE_NVIM_SOCKET=$tmp/sock T3CODE_NVIM_CACHE_DIR=$tmp/cache T3CODE_NVIM_TOKEN_FILE=$tmp/token T3CODE_NVIM_CONFIG=$tmp/t3code-nvim.toml \
+  T3CODE_NVIM_T3_SETTINGS=$tmp/settings.json T3CODE_NVIM_HOSTS_FILE=$tmp/hosts.json T3CODE_NVIM_SPOOL_DIR=$tmp/spool T3CODE_NVIM_TEST=1 \
+  T3CODE_NVIM_TERM_PREFIX=$PREFIX ZELLIJ_CONFIG_FILE=$tmp/zellij.kdl
+# the "login shell" t3code-nvim term runs (set only for t3code-nvim: script(1) runs its command with $SHELL)
 MARK=$tmp/marker-shell
 unset ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID
-echo tok > "$T3_NVIM_TOKEN_FILE"
+echo tok > "$T3CODE_NVIM_TOKEN_FILE"
 # "your" Zellij config: its default_shell must be replaced, the rest kept
 printf 'default_shell "/bin/false"\nshow_startup_tips false\nshow_release_notes false\n' > "$tmp/zellij.kdl"
 # the login shell: say where it started, then stay (dies with the pane on SIGHUP)
@@ -113,7 +113,7 @@ mkfifo "$tmp/fake.in"
 FAKE_PID=$!
 exec 3> "$tmp/fake.in"
 wait_for 10 "the fake's origin" grep -q http "$tmp/fake.out"
-export T3_NVIM_SERVER_URL; T3_NVIM_SERVER_URL=$(grep -o 'http://[^ ]*' "$tmp/fake.out" | head -1)
+export T3CODE_NVIM_SERVER_URL; T3CODE_NVIM_SERVER_URL=$(grep -o 'http://[^ ]*' "$tmp/fake.out" | head -1)
 
 # 1. outside Zellij: create and attach
 SHELL=/bin/sh script -qfc "env SHELL='$MARK' '$BIN' term-session L:t1" /dev/null > "$tmp/client.out" 2>&1 < /dev/null &
@@ -125,13 +125,13 @@ case "$S1" in "$PREFIX"*-"$(printf 'L/t1' | sha1sum | cut -c1-8)") ok "the sessi
 first() { [ "$(markers_in "$S1")" -ge 1 ]; }
 if wait_for 15 "the first pane" first; then ok "term-session (outside Zellij) creates $S1; its first pane runs the wrapper"; else bad "no first pane"; cat "$tmp/client.out"; fi
 grep -q "|$WT|$S1|-l" "$tmp/markers" && ok "… as \"\$SHELL\" -l in the thread's worktree (quotes and spaces in the path)" || { bad "first pane cwd"; cat "$tmp/markers"; }
-kdl="$T3_NVIM_CACHE_DIR/zellij/$S1.kdl"
-if grep -q 'show_startup_tips false' "$kdl" && ! grep -q '/bin/false' "$kdl" && grep -q "^default_shell \"$T3_NVIM_CACHE_DIR/shell/$S1.sh\"" "$kdl"; then
+kdl="$T3CODE_NVIM_CACHE_DIR/zellij/$S1.kdl"
+if grep -q 'show_startup_tips false' "$kdl" && ! grep -q '/bin/false' "$kdl" && grep -q "^default_shell \"$T3CODE_NVIM_CACHE_DIR/shell/$S1.sh\"" "$kdl"; then
   ok "the session config is your config with default_shell replaced"
 else
   bad "session config"; cat "$kdl"
 fi
-[ "$(stat -c %a "$T3_NVIM_CACHE_DIR/shell/$S1.sh")" = 700 ] && ok "the wrapper is mode 700" || bad "wrapper mode"
+[ "$(stat -c %a "$T3CODE_NVIM_CACHE_DIR/shell/$S1.sh")" = 700 ] && ok "the wrapper is mode 700" || bad "wrapper mode"
 zellij --session "$S1" action new-pane > /dev/null
 two() { [ "$(markers_in "$S1")" -ge 2 ]; }
 wait_for 10 "new-pane" two && ok "new-pane runs the wrapper" || bad "new-pane didn't"
@@ -154,9 +154,9 @@ nobody() { ! zellij --session "$S1" action list-clients 2>/dev/null | grep -q '^
 nobody && ok "$S1 keeps running without a client" || bad "$S1 still has a client"
 
 # 3. the daemon finds the running session
-SHELL=$MARK "$BIN" serve --foreground --socket "$T3_NVIM_SOCKET" 2> "$tmp/daemon.log" &
+SHELL=$MARK "$BIN" serve --foreground --socket "$T3CODE_NVIM_SOCKET" 2> "$tmp/daemon.log" &
 D_PID=$!
-wait_for 10 "the daemon" test -S "$T3_NVIM_SOCKET"
+wait_for 10 "the daemon" test -S "$T3CODE_NVIM_SOCKET"
 # a list subscriber keeps the daemon listing (and judging) threads
 "$BIN" ctl list.sub --role aux --follow --no-spawn > "$tmp/sub.log" 2>&1 &
 SUB_PID=$!
@@ -177,14 +177,14 @@ gone2() { [ -z "$(ours_sessions | grep -x "$S2")" ]; }
 wait_for 10 "$S2 to go" gone2 && ok "prune kills $S2" || bad "$S2 still listed"
 dead() { for p in $1; do [ -d "/proc/$p" ] && return 1; done; return 0; }
 wait_for 10 "$S2's shells to exit" dead "$s2pids" && ok "and its pane processes are gone" || bad "orphans: $s2pids"
-[ ! -e "$T3_NVIM_CACHE_DIR/zellij/$S2.json" ] && ok "and its files" || bad "files left"
+[ ! -e "$T3CODE_NVIM_CACHE_DIR/zellij/$S2.json" ] && ok "and its files" || bad "files left"
 
 # 5. a settle sent through the daemon kills the thread's session
 s1pids=$(grep "|$S1|" "$tmp/markers" | cut -d'|' -f1)
 "$BIN" ctl settle '{"key": "L:t1"}' --no-spawn > /dev/null
 world true false
 gone1() { [ -z "$(ours_sessions | grep -x "$S1")" ]; }
-if wait_for 20 "$S1 to go" gone1; then ok "settled from t3-nvim: the policy kills $S1"; else bad "$S1 survived our settle"; tail -5 "$tmp/daemon.log"; fi
+if wait_for 20 "$S1 to go" gone1; then ok "settled from t3code-nvim: the policy kills $S1"; else bad "$S1 survived our settle"; tail -5 "$tmp/daemon.log"; fi
 wait_for 10 "$S1's shells to exit" dead "$s1pids" && ok "no pane process outlives its session (fact 9)" || bad "orphans: $s1pids"
 grep -q "killed terminal session $S1" "$tmp/daemon.log" && ok "the daemon logged it" || bad "no log line"
 

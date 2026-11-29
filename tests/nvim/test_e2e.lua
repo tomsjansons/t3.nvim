@@ -1,6 +1,6 @@
--- End to end: require('t3').open against the real daemon (`t3-nvim serve --foreground`) and a fake
--- T3 (the t3-nvim-mcp `fake_server` example). Needs T3_NVIM_E2E_BIN (the t3-nvim binary) and
--- T3_NVIM_E2E_FAKE (the fake_server binary); run.sh builds both. Skipped without them.
+-- End to end: require('t3').open against the real daemon (`t3code-nvim serve --foreground`) and a fake
+-- T3 (the t3code-nvim-mcp `fake_server` example). Needs T3CODE_NVIM_E2E_BIN (the t3code-nvim binary) and
+-- T3CODE_NVIM_E2E_FAKE (the fake_server binary); run.sh builds both. Skipped without them.
 local T = dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/helpers.lua")
 local client = require("t3.client")
 local t3 = require("t3")
@@ -8,9 +8,9 @@ local app = require("t3.app")
 local list = require("t3.list")
 vim.cmd("runtime plugin/t3.lua")
 
-local BIN, FAKE = vim.env.T3_NVIM_E2E_BIN, vim.env.T3_NVIM_E2E_FAKE
+local BIN, FAKE = vim.env.T3CODE_NVIM_E2E_BIN, vim.env.T3CODE_NVIM_E2E_FAKE
 if not (BIN and FAKE and vim.fn.executable(BIN) == 1 and vim.fn.executable(FAKE) == 1) then
-  io.stdout:write("skip test_e2e: set T3_NVIM_E2E_BIN and T3_NVIM_E2E_FAKE (tests/nvim/run.sh does)\n")
+  io.stdout:write("skip test_e2e: set T3CODE_NVIM_E2E_BIN and T3CODE_NVIM_E2E_FAKE (tests/nvim/run.sh does)\n")
   os.exit(0)
 end
 
@@ -67,9 +67,9 @@ local function start(items, status)
     os.remove(env.sock .. ".probe")
     local d = vim.system({ BIN, "serve", "--foreground", "--socket", env.sock }, {
       env = {
-        T3_NVIM_TEST = "1", T3_NVIM_SERVER_URL = origin, T3_NVIM_TOKEN_FILE = dir .. "/token", T3_NVIM_CACHE_DIR = dir .. "/cache",
-        T3_NVIM_T3_SETTINGS = dir .. "/settings.json", T3_NVIM_HOSTS_FILE = dir .. "/hosts.json",
-        T3_NVIM_SPOOL_DIR = dir .. "/spool", T3_NVIM_SOCKET = env.sock, T3_NVIM_CONFIG = dir .. "/t3-nvim.toml",
+        T3CODE_NVIM_TEST = "1", T3CODE_NVIM_SERVER_URL = origin, T3CODE_NVIM_TOKEN_FILE = dir .. "/token", T3CODE_NVIM_CACHE_DIR = dir .. "/cache",
+        T3CODE_NVIM_T3_SETTINGS = dir .. "/settings.json", T3CODE_NVIM_HOSTS_FILE = dir .. "/hosts.json",
+        T3CODE_NVIM_SPOOL_DIR = dir .. "/spool", T3CODE_NVIM_SOCKET = env.sock, T3CODE_NVIM_CONFIG = dir .. "/t3code-nvim.toml",
       },
       stderr = function(_, data) if data then env.log = (env.log or "") .. data end end,
     })

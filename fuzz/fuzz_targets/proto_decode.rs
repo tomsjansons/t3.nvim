@@ -3,7 +3,7 @@
 //! can be longer than the input, numbers are reformatted, so its size isn't checked.)
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use t3_nvim_proto::codec::{decode_line, encode_max, Decoder};
+use t3code_nvim_proto::codec::{decode_line, encode_max, Decoder};
 
 const MAX: usize = 4096;
 

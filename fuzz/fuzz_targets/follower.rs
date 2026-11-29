@@ -1,15 +1,15 @@
 //! The follower fed arbitrary read sequences: no item is shown as final twice, and the cursor
 //! never moves past an item the poll last saw unfinished or back without one to re-read, and
-//! results of stale requests are ignored (`t3_nvim_follow::check`).
+//! results of stale requests are ignored (`t3code_nvim_follow::check`).
 //!
 //! Each step takes bytes: a tag (fail / page / reset / new poll), then for a page a few items
 //! of (id, position, type, final) and the thread's status and run.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 use serde_json::{json, Value};
-use t3_nvim_follow::check::Checked;
-use t3_nvim_follow::{Config, Follower, Next, ReadError};
-use t3_nvim_model::{obj, Env};
+use t3code_nvim_follow::check::Checked;
+use t3code_nvim_follow::{Config, Follower, Next, ReadError};
+use t3code_nvim_model::{obj, Env};
 
 const TYPES: [&str; 4] = ["assistant_message", "user_input_request", "command", "secret_request"];
 const STATUS: [&str; 6] = ["running", "completed", "failed", "idle", "waiting", "queued"];

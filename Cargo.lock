@@ -1152,7 +1152,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "t3-nvim"
+name = "t3code-nvim"
 version = "0.2.0"
 dependencies = [
  "chrono",
@@ -1160,18 +1160,18 @@ dependencies = [
  "libc",
  "regex",
  "serde_json",
- "t3-nvim-daemon",
- "t3-nvim-lifecycle",
- "t3-nvim-mcp",
- "t3-nvim-model",
- "t3-nvim-proto",
- "t3-nvim-signals",
- "t3-nvim-term",
+ "t3code-nvim-daemon",
+ "t3code-nvim-lifecycle",
+ "t3code-nvim-mcp",
+ "t3code-nvim-model",
+ "t3code-nvim-proto",
+ "t3code-nvim-signals",
+ "t3code-nvim-term",
  "tempfile",
 ]
 
 [[package]]
-name = "t3-nvim-daemon"
+name = "t3code-nvim-daemon"
 version = "0.2.0"
 dependencies = [
  "base64",
@@ -1179,94 +1179,94 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
- "t3-nvim-hub",
- "t3-nvim-inbox",
- "t3-nvim-inbox-zellij",
- "t3-nvim-lifecycle",
- "t3-nvim-mcp",
- "t3-nvim-model",
- "t3-nvim-ops",
- "t3-nvim-proto",
- "t3-nvim-signals",
- "t3-nvim-term",
+ "t3code-nvim-hub",
+ "t3code-nvim-inbox",
+ "t3code-nvim-inbox-zellij",
+ "t3code-nvim-lifecycle",
+ "t3code-nvim-mcp",
+ "t3code-nvim-model",
+ "t3code-nvim-ops",
+ "t3code-nvim-proto",
+ "t3code-nvim-signals",
+ "t3code-nvim-term",
  "tempfile",
  "toml",
 ]
 
 [[package]]
-name = "t3-nvim-follow"
+name = "t3code-nvim-follow"
 version = "0.2.0"
 dependencies = [
  "chrono",
  "proptest",
  "serde_json",
- "t3-nvim-model",
- "t3-nvim-render",
+ "t3code-nvim-model",
+ "t3code-nvim-render",
 ]
 
 [[package]]
-name = "t3-nvim-hub"
+name = "t3code-nvim-hub"
 version = "0.2.0"
 dependencies = [
  "chrono",
  "proptest",
  "serde",
  "serde_json",
- "t3-nvim-follow",
- "t3-nvim-lifecycle",
- "t3-nvim-model",
- "t3-nvim-proto",
- "t3-nvim-render",
- "t3-nvim-signals",
+ "t3code-nvim-follow",
+ "t3code-nvim-lifecycle",
+ "t3code-nvim-model",
+ "t3code-nvim-proto",
+ "t3code-nvim-render",
+ "t3code-nvim-signals",
 ]
 
 [[package]]
-name = "t3-nvim-inbox"
+name = "t3code-nvim-inbox"
 version = "0.2.0"
 dependencies = [
- "t3-nvim-model",
- "t3-nvim-signals",
+ "t3code-nvim-model",
+ "t3code-nvim-signals",
 ]
 
 [[package]]
-name = "t3-nvim-inbox-zellij"
+name = "t3code-nvim-inbox-zellij"
 version = "0.2.0"
 dependencies = [
  "proptest",
  "regex",
  "serde_json",
- "t3-nvim-inbox",
- "t3-nvim-model",
- "t3-nvim-signals",
+ "t3code-nvim-inbox",
+ "t3code-nvim-model",
+ "t3code-nvim-signals",
 ]
 
 [[package]]
-name = "t3-nvim-lifecycle"
+name = "t3code-nvim-lifecycle"
 version = "0.2.0"
 dependencies = [
  "chrono",
  "proptest",
  "serde",
  "serde_json",
- "t3-nvim-model",
+ "t3code-nvim-model",
 ]
 
 [[package]]
-name = "t3-nvim-mcp"
+name = "t3code-nvim-mcp"
 version = "0.2.0"
 dependencies = [
  "base64",
  "libc",
  "serde_json",
  "sha2",
- "t3-nvim-model",
- "t3-nvim-proto",
+ "t3code-nvim-model",
+ "t3code-nvim-proto",
  "ureq",
  "url",
 ]
 
 [[package]]
-name = "t3-nvim-model"
+name = "t3code-nvim-model"
 version = "0.2.0"
 dependencies = [
  "chrono",
@@ -1279,22 +1279,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "t3-nvim-ops"
+name = "t3code-nvim-ops"
 version = "0.2.0"
 dependencies = [
  "mime_guess",
  "serde_json",
  "sha1_smol",
- "t3-nvim-mcp",
- "t3-nvim-model",
- "t3-nvim-proto",
- "t3-nvim-render",
+ "t3code-nvim-mcp",
+ "t3code-nvim-model",
+ "t3code-nvim-proto",
+ "t3code-nvim-render",
  "tempfile",
  "ureq",
 ]
 
 [[package]]
-name = "t3-nvim-proto"
+name = "t3code-nvim-proto"
 version = "0.2.0"
 dependencies = [
  "chrono",
@@ -1302,12 +1302,12 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
- "t3-nvim-model",
+ "t3code-nvim-model",
  "thiserror",
 ]
 
 [[package]]
-name = "t3-nvim-render"
+name = "t3code-nvim-render"
 version = "0.2.0"
 dependencies = [
  "insta",
@@ -1315,31 +1315,31 @@ dependencies = [
  "regex",
  "serde_json",
  "sha1_smol",
- "t3-nvim-model",
+ "t3code-nvim-model",
 ]
 
 [[package]]
-name = "t3-nvim-signals"
+name = "t3code-nvim-signals"
 version = "0.2.0"
 dependencies = [
  "chrono",
  "proptest",
  "serde",
  "serde_json",
- "t3-nvim-model",
+ "t3code-nvim-model",
 ]
 
 [[package]]
-name = "t3-nvim-term"
+name = "t3code-nvim-term"
 version = "0.2.0"
 dependencies = [
  "chrono",
  "proptest",
  "serde",
  "serde_json",
- "t3-nvim-lifecycle",
- "t3-nvim-model",
- "t3-nvim-ops",
+ "t3code-nvim-lifecycle",
+ "t3code-nvim-model",
+ "t3code-nvim-ops",
  "tempfile",
  "toml",
  "tungstenite",

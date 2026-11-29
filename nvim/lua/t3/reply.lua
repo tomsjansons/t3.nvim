@@ -24,7 +24,7 @@ function R.add_attachment(chat, path, name)
   if win ~= -1 then vim.api.nvim_win_set_cursor(win, { row + 1, 0 }) end
 end
 
---- Save the clipboard's image (if it holds one) to /tmp/t3-nvim and attach it. Returns true if it did.
+--- Save the clipboard's image (if it holds one) to /tmp/t3code-nvim and attach it. Returns true if it did.
 function R.paste_image(chat)
   local wayland = vim.env.WAYLAND_DISPLAY and vim.fn.executable("wl-paste") == 1
   local list = wayland and { "wl-paste", "--list-types" } or { "xclip", "-selection", "clipboard", "-t", "TARGETS", "-o" }
@@ -35,8 +35,8 @@ function R.paste_image(chat)
     if vim.tbl_contains(types, want) then mime = want; break end
   end
   if not mime then return false end
-  vim.fn.mkdir("/tmp/t3-nvim", "p")
-  local path = string.format("/tmp/t3-nvim/paste-%s-%04d.%s", os.date("%H%M%S"), math.random(9999),
+  vim.fn.mkdir("/tmp/t3code-nvim", "p")
+  local path = string.format("/tmp/t3code-nvim/paste-%s-%04d.%s", os.date("%H%M%S"), math.random(9999),
     (mime:match("/(%w+)"):gsub("jpeg", "jpg")))
   local get = wayland and { "wl-paste", "--no-newline", "--type", mime } or { "xclip", "-selection", "clipboard", "-t", mime, "-o" }
   local cmd = table.concat(vim.tbl_map(vim.fn.shellescape, get), " ") .. " > " .. vim.fn.shellescape(path)
