@@ -44,6 +44,7 @@ impl<Tz: TimeZone> Hub<Tz> {
         }
         self.env_tick();
         self.follow_tick();
+        self.readopt_tick();
         if self.persist_due().is_some_and(|t| t <= self.now) {
             self.persist_baseline();
         }
@@ -98,6 +99,7 @@ impl<Tz: TimeZone> Hub<Tz> {
                 self.idle_deadline(),
                 self.calls_deadline(),
                 self.parked_deadline(),
+                self.readopt_deadline(),
             ]
                 .into_iter()
                 .flatten()

@@ -6,6 +6,7 @@ use t3z_lifecycle::{Action, ActionJournal};
 use t3z_model::{Env, Obj, ThreadKey};
 use t3z_proto::{ErrorKind, FileRef, Frame, ProtoError};
 use t3z_signals::{Attention, Baseline};
+pub use t3z_signals::inbox::{InboxContext, InboxEntry, InboxEvent};
 
 /// One connection, as the daemon numbers them. Never reused within a daemon's life.
 pub type ClientId = u64;
@@ -129,24 +130,6 @@ pub enum InputKind {
     Stop {
         /// Let in-flight sends finish first.
         graceful: bool,
-    },
-}
-
-/// What the inbox implementation reports.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum InboxEvent {
-    /// The user picked the thread's entry: focus it in `main`.
-    Activated(ThreadKey),
-    /// The thread's notifier pane is gone (the user closed it): it is untracked until its
-    /// next turn start or question.
-    PaneGone(ThreadKey),
-    /// The tab holding the Zellij pane `pane_id` became active or inactive. A client whose
-    /// hello names that pane counts as on screen only while its tab is active.
-    Visibility {
-        /// `ZELLIJ_PANE_ID` as the client's hello gave it.
-        pane_id: u32,
-        /// Its tab is the active one.
-        active: bool,
     },
 }
 
@@ -286,9 +269,19 @@ pub enum Effect {
     InboxTrack {
         /// The thread.
         key: ThreadKey,
-        /// Its label.
-        label: String,
+        /// What its entry shows.
+        entry: InboxEntry,
     },
+    /// A tracked thread's title or state changed: the entry shows the new one.
+    InboxUpdate {
+        /// The thread.
+        key: ThreadKey,
+        /// What its entry shows now.
+        entry: InboxEntry,
+    },
+    /// Where the inbox lives changed (a `main`, `inbox`, `pane` or viewing client came or
+    /// went). Sent whole each time.
+    InboxContext(InboxContext),
     /// Raise an attention on the thread's entry.
     InboxSignal {
         /// The thread.

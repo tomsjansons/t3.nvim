@@ -181,7 +181,7 @@ T.test("reconnect after EOF: hello again, reopen with since = last seq", functio
       vim.schedule(function() conn:event("append", { key = "L:t", seq = 6, lines = { "c" } }) end)
     end
   end)
-  s.c:open("L:t", { history = 60, osc = true }, function(m, p) table.insert(got, m .. ":" .. (p.lines and p.lines[1] or "")) end)
+  s.c:open("L:t", { history = 60 }, function(m, p) table.insert(got, m .. ":" .. (p.lines and p.lines[1] or "")) end)
   T.wait(function() return #got == 3 end, "the first replay")
   -- a call in flight when the daemon goes fails
   local failed
@@ -195,8 +195,8 @@ T.test("reconnect after EOF: hello again, reopen with since = last seq", functio
   T.eq(got, { "reset:", "append:a", "append:b", "append:c" })
   local opens = s.fake:got("thread.open")
   T.eq(#opens, 2)
-  T.eq(opens[1].params, { key = "L:t", history = 60, osc = true })
-  T.eq(opens[2].params, { key = "L:t", history = 60, osc = true, since = 5 })
+  T.eq(opens[1].params, { key = "L:t", history = 60 })
+  T.eq(opens[2].params, { key = "L:t", history = 60, since = 5 })
   T.eq(#s.fake.hellos, 2)
   T.ok(vim.tbl_contains(status, "reconnecting"), vim.inspect(status))
   T.eq(s.c.state, "up")

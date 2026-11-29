@@ -89,7 +89,7 @@ end
 local function subscribe(chat)
   by_key[chat.key] = chat
   pcall(vim.api.nvim_buf_set_name, chat.ibuf, "t3-reply://" .. chat.key)
-  chat.client:open(chat.key, { history = 60, osc = chat.dedicated and true or false }, function(method, ev)
+  chat.client:open(chat.key, { history = 60 }, function(method, ev)
     chat_mod.on_event(chat, method, ev)
   end)
 end
@@ -193,12 +193,9 @@ end
 --- The chat a buffer belongs to (transcript or reply), if any.
 function M.chat_of(buf) return chats[buf] end
 
---- Open a thread. opts: { thread, env?, key?, keep?, dedicated?, tag? }
+--- Open a thread. opts: { thread, env?, key?, keep? }
 ---   key        "<env>:<thread>" instead of thread + env; with neither env nor key, this machine
----   keep       it was opened on purpose while settled: don't close on `settled`
----   dedicated  this Neovim exists only for the chat (the board's panes): quit when it's
----              settled, and carry its inbox signals (`thread.open{osc}`)
----   tag        the board's short tag for the pane (its name follows the thread's state)
+---   keep       it was opened on purpose while settled: don't announce `settled`
 function M.open(opts)
   if type(opts) == "string" then opts = { thread = opts } end
   local env, thread = opts.env, opts.thread
@@ -218,8 +215,7 @@ function M.open(opts)
 
   local c = conn()
   local origin = vim.api.nvim_get_current_win()
-  local chat = { thread = thread, env = env, key = key, keep = opts.keep, dedicated = opts.dedicated,
-                 tag = opts.tag, client = c }
+  local chat = { thread = thread, env = env, key = key, keep = opts.keep, client = c }
   chat_mod.create(chat)
   reply.create(chat, M.command)
   track(chat)

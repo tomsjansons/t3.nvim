@@ -155,7 +155,7 @@ impl<Tz: TimeZone> Hub<Tz> {
         for a in actions {
             match (a.resource, a.verb) {
                 (Resource::NotifierPane, Verb::Close | Verb::Kill) => {
-                    self.signals.tracked.remove(key);
+                    self.entry_gone(key);
                     self.out.push(Effect::InboxRetire { key: key.clone() });
                 }
                 (Resource::NotifierPane, Verb::Keep) => {}

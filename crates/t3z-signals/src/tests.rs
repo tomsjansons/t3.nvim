@@ -105,28 +105,6 @@ fn snoozed_raises_only_questions() {
 }
 
 #[test]
-fn unopened_matches_the_board() {
-    let t = |s| snap(s, Some("r"));
-    let n = |body: &str| vec![Attention::NeedsYou { title: "T3: Fix it".into(), body: body.into() }];
-    assert_eq!(unopened(None, &t(NeedsYou), &ctx()), vec![]);
-    assert_eq!(unopened(Some(NeedsYou), &t(NeedsYou), &ctx()), vec![]);
-    assert_eq!(unopened(Some(Running), &t(NeedsYou), &ctx()), n(ASK));
-    assert_eq!(unopened(Some(Done), &t(Limited), &ctx()), n("usage limit reached"));
-    assert_eq!(unopened(Some(Waiting), &t(Done), &ctx()), n("reply ready"));
-    assert_eq!(unopened(Some(Running), &t(Failed), &ctx()), n("turn failed"));
-    assert_eq!(unopened(Some(Idle), &t(Done), &ctx()), vec![]);
-    let untitled = Snapshot { title: None, ..t(NeedsYou) };
-    assert_eq!(unopened(Some(Idle), &untitled, &ctx()), vec![Attention::NeedsYou { title: "T3: thread".into(), body: ASK.into() }]);
-    let snoozed = Ctx { snoozed: true, ..ctx() };
-    assert_eq!(unopened(Some(Running), &t(Done), &snoozed), vec![]);
-    assert_eq!(unopened(Some(Running), &t(NeedsYou), &snoozed), n(ASK));
-}
-
-fn key() -> ThreadKey {
-    ThreadKey::new("e", "t").unwrap()
-}
-
-#[test]
 fn tracker_raises_one_turn_end_per_run() {
     let mut tr = Tracker::new();
     let r = Some("r1");
@@ -183,6 +161,10 @@ fn baseline_prunes_old_threads() {
     assert!(b.threads.is_empty());
 }
 
+fn key() -> ThreadKey {
+    ThreadKey::new("e", "t").unwrap()
+}
+
 fn arb_state() -> impl Strategy<Value = State> {
     prop::sample::select(State::ALL.to_vec())
 }
@@ -198,7 +180,6 @@ proptest! {
         for a in on_change(prev.as_ref(), &new, &c) {
             prop_assert!(!matches!(a, Attention::NeedsYou { .. } | Attention::Bell), "{a:?}");
         }
-        prop_assert!(unopened(prev.map(|p| p.state), &new, &c).is_empty());
     }
 
     #[test]

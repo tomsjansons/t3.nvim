@@ -2,10 +2,9 @@
 //! Re-exported so the rest of the binary reads as before.
 use chrono::Utc;
 
-pub use t3z_mcp::{err, login, Env, T3Api, T3ApiExt, T3Error, R, T3};
+pub use t3z_mcp::{err, login, Env, T3ApiExt, T3Error, R, T3};
 
 // ── thread states: see t3z-model ───────────────────────────────────────────
-pub use t3z_model::requests::{request_ids, request_questions};
 pub use t3z_model::state::{norm, set_state, set_tail, tail_state};
 
 /// Older server, finished turn, not settled, touched in the last week.

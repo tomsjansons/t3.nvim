@@ -10,9 +10,10 @@
 //!
 //! [`sequences`] gives the bodies (what goes between `ESC ]` and `BEL`), [`encode`] the full
 //! escapes ready to write to a terminal.
-//
-// TODO(07): moves into t3z-inbox-zellij with the notifier panes.
-use crate::Attention;
+//!
+//! The hub sends these to each thread's notifier pane (`t3z notify-pane`), which writes them to
+//! its own terminal: see [`crate`].
+use t3z_signals::Attention;
 use t3z_model::text::take;
 
 /// The longest title or body a notification carries, in characters.
@@ -26,9 +27,10 @@ pub fn clean(s: &str) -> String {
 }
 
 /// A turn label for `133;E`: `;` would end the field, so it becomes `,`; control characters
-/// become spaces.
+/// become spaces; cut to [`MAX_PART`] characters.
 fn label(s: &str) -> String {
-    s.chars().map(|ch| if ch == ';' { ',' } else if (ch as u32) < 0x20 || ch == '\u{7f}' { ' ' } else { ch }).collect()
+    let s: String = s.chars().map(|ch| if ch == ';' { ',' } else if (ch as u32) < 0x20 || ch == '\u{7f}' { ' ' } else { ch }).collect();
+    take(&s, MAX_PART)
 }
 
 /// The OSC bodies for one attention, in order.
@@ -79,6 +81,12 @@ mod tests {
         let a = Attention::NeedsYou { title: "x".repeat(300), body: "é".repeat(300) };
         let s = &sequences(&a)[0];
         assert_eq!(s, &format!("777;notify;{};{}", "x".repeat(200), "é".repeat(200)));
+    }
+
+    #[test]
+    fn labels_are_cut() {
+        let a = Attention::TurnStart { label: "y".repeat(500) };
+        assert_eq!(sequences(&a)[2], format!("133;E;{}", "y".repeat(200)));
     }
 
     #[test]

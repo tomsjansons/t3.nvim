@@ -1,22 +1,16 @@
 # t3z: T3 Code in Zellij, wired into the Zellij inbox
 
-The T3 server (desktop app or `t3 up` service) stays the single source of truth, so
-the phone and web clients (T3 Connect) keep working unchanged. `t3z` is one more client:
+The T3 server (desktop app or `t3 up` service) stays the single source of truth, so the phone
+and web clients (T3 Connect) keep working unchanged. `t3z` is one more client:
 
 | piece | how |
 |---|---|
 | API | the local server's MCP endpoint (`/mcp`), the same one the `t3` CLI and T3 agents use |
 | other machines | every linked environment (`t3 environment list`) through that same API |
-| sign-in | `t3z login`: T3's own approval page for outside MCP clients (OAuth). Pick **Full access**, or messages to full-access threads are refused. Lasts 30 days; t3z asks again when it expires. Token in `~/.config/t3z/token` (mode 600) |
-| inbox | terminal signals Zellij's attention tracker understands |
-
-Older linked servers (e.g. 0.1.6) need workarounds,
-all removed by running `t3 update` on that machine:
-- they can't list all projects at once, so t3z lists top-level threads project by project;
-- they don't report "waiting on background tasks / another thread" or usage limits, so t3z reads
-  the end of each recently finished thread to tell (cached until the thread changes);
-- a few of their threads (those with linked PRs, it seems) can't be read through the link at all;
-  the board counts them in its footer.
+| sign-in | `t3z login` (or `:T3Login`): T3's own approval page for outside MCP clients (OAuth). Pick **Full access**, or messages to full-access threads are refused. Lasts 30 days; t3z asks again when it expires. Token in `~/.config/t3z/token` (mode 600) |
+| logic | one daemon, `t3z serve`, started on demand: polling, state, sends, SSH, signals |
+| UI | Neovim (`nvim/lua/t3`): a thread list, a chat and a reply buffer per thread |
+| inbox | a notifier pane per thread in a "T3 inbox" tab, which Zellij's attention tracker lists |
 
 ## Build
 
@@ -25,123 +19,167 @@ cargo build --release          # -> target/release/t3z; link or copy it onto you
 ln -s ~/dev/t3-zellij/target/release/t3z ~/.local/bin/t3z
 ```
 
-The Neovim plugin finds the binary at `$T3Z_BIN`, the repo's `target/release/t3z`, or `t3z` on PATH.
-After rebuilding, `t3z up --fresh` rewrites the layout to point at the new binary.
+Needs Zellij 0.46.1 or newer and Neovim 0.10+ (0.12+ for images). The Neovim plugin is the
+repo's `nvim/` directory; `t3z up` puts it on the runtime path itself. In any other Neovim:
+`set rtp^=~/dev/t3-zellij/nvim`.
 
 ## Use
 
 ```sh
-t3z              # create/attach zellij session "t3"
-t3z up --fresh   # restart the session (after a t3z update or layout change)
-t3z up --app     # in the Zellij desktop terminal (tray, desktop notifications)
-t3z up --tabs    # board tab + one tab per project (and per machine)
-t3z list         # status of every thread on every machine
+t3z                   # create or attach the Zellij session "t3" ($T3Z_SESSION)
+t3z up --fresh        # kill and recreate it (after an update or a layout change)
+t3z up --app          # in the Zellij desktop terminal (tray, desktop notifications)
+t3z up --write-layout # just write ~/.config/zellij/layouts/t3.kdl ($T3Z_LAYOUT)
+t3z list [--all]      # status of every thread on every machine (no daemon needed)
+t3z login             # sign t3z in to T3
 ```
 
-Layout (default): one tab, the **board** on the left (`--board-width 30%`), and all chats
-in a **stack** on the right. Only the selected chat is expanded; the others collapse into a
-single row of titles above it (`--stack-list` lists them one per line instead).
+Run from inside Zellij, `t3z up` goes to the T3 tab if the session you're in has one, else
+switches to `t3` if it exists, else adds the two T3 tabs to the session you're in. `--fresh`
+refuses to run inside the session it would kill.
+
+### The layout
+
+- **T3** tab: Neovim running the app, `require('t3').app({main=true})`: the thread list on the
+  left, the selected thread's chat top right, its reply below. This Neovim is the daemon's
+  `main` client: inbox jumps open threads here.
+- **T3 inbox** tab: a stack whose first pane is `t3z inbox-pane` (it lists what wants your
+  attention, and keeps the daemon alive while the session lives). Every thread that starts a
+  turn, asks something or fails gets a notifier pane (`t3z notify-pane`) added to this stack,
+  named `<state> [<machine>: ]<title> [<tag>]`. You never need to look at this tab.
+
+### The list (`t3://threads`)
+
+Groups in T3's order: NEEDS YOU, LIMITED, FAILED, DONE, WORKING, IDLE (and SETTLED with `a`).
+Rows read `◆ title … [machine/]project · 5m`, `zz` when snoozed. Machines that can't be read are
+listed at the bottom with the reason.
+
+| key | |
+|---|---|
+| `j` `k` `↑` `↓` `C-n` `C-p` | move (previews the thread on the right) |
+| `<CR>` / `l` | open it and start typing a reply |
+| `s` | settle / unsettle |
+| `z` | snooze: T3's own presets (your `snoozePresets`), Unsnooze, or Custom hours |
+| `a` | show all (settled, snoozed, subagents) |
+| `n` | new thread: machine, project, then a reply buffer; `:w` starts it |
+| `o` | open in the browser |
+| `A` | answer its questions |
+| `S` | stop the running turn |
+| `R` | refetch |
+| `g?` | help |
+
 States: ◆ needs you · ! limited · ✗ failed · ✓ done · ● working · ◌ waiting · ○ idle.
-Chats from linked machines are prefixed with
-the machine name.
 
-**Board**: the T3 sidebar for all machines, grouped as needs you / failed / done / working.
-`j/k` move and preview that chat on the right · `Enter` jump into it to type ·
-`Alt ←` / `Alt h` back to the board · `n` new thread (pick machine, project, message) ·
-`o` open in browser · `s` settle (again to unsettle) · `z` snooze (1 h, 3 h, tomorrow 9:00,
-Monday 9:00, or any number of hours: `2`, `1.5`, `90m`, `2d`; on a snoozed thread, unsnooze) ·
-`a` show settled/snoozed/subagent threads (snoozed ones marked `zz`) · `q` quit.
-New thread (`n`) runs in the board pane: pick the machine and project (type to filter, `↑↓` /
-`Ctrl+P` `Ctrl+N` to move, `Esc` back a step), then write the message: paste works, `Alt+Enter` /
-`Ctrl+J` for a new line, `Ctrl+O` to finish it in `$EDITOR`, `Enter` to start the thread.
-Unreachable machines are listed at the bottom with the reason.
-A chat opens as a pane only when you press Enter on it. The two sides stay in step:
-moving the cursor shows that chat on the right (or a "not open, press Enter" card), and
-switching chats on the right (clicking a title, moving focus) moves the cursor there.
-Open chats are tracked by Zellij's inbox per pane; for threads without a pane, the board
-raises the inbox itself when one finishes or asks for you. (`t3z board --auto` restores
-auto-opening running / waiting / recently finished threads.)
+### Chat and reply
 
-**Chat pane** (default: Neovim, `t3z up --view plain` for the old terminal one): your own
-Neovim with your config, split in two:
-
-- top: the transcript as a read-only markdown buffer (render-markdown etc. apply), following
-  the thread live; search, yank, folds as usual
-- bottom: your reply, an ordinary buffer; **`:w` sends it** and clears it
-- winbar: state (◆ ● ◌ ✓ ✗), title, machine, what the agent is doing right now
+- **Chat** (top): the transcript as read-only markdown (render-markdown etc. apply), following
+  the thread live. The winbar shows state, title, machine and what the agent is doing.
+- **Reply** (bottom): an ordinary buffer; **`:w` sends it**. Drafts survive switching threads.
+  `/answer`, `/settle`, `/stop`, `/open`, `/v`, `/more` typed alone and `:w` work too.
+- Questions are asked as soon as the focused thread needs you (unless you're typing), with
+  `vim.ui.select` / `vim.ui.input`, so your picker.
 
 | command | |
 |---|---|
-| `:T3Answer` | answer the agent's question (`vim.ui.select`, so your picker) |
-| `:T3Settle` | settle the thread (closes the pane, on every device) |
-| `:T3Stop` | interrupt the running turn |
-| `:T3Open` | open in the browser (permission approvals, diffs, attachments) |
-| `:T3Verbose` | also show reasoning |
-| `:T3 <thread> [env]` | open a thread in any Neovim (`set rtp^=~/dev/t3-zellij/nvim`) |
-| `:T3More` | load older history above the transcript |
-| `:T3Login` | sign t3z in to T3 (opens the approval page; pick Full access) |
+| `:T3` | the app (list, chat, reply) in its own tab |
+| `:T3 <thread> [env]` | open one thread here, in any Neovim |
+| `:T3Answer` `:T3Settle` `:T3Stop` `:T3Open` `:T3Verbose` `:T3More` | act on the chat you're in |
+| `:T3Attach <file>` / `:T3Paste` | attach a file / the clipboard image to the reply |
+| `:T3Login` | sign t3z in (opens the approval page) |
 
-`/answer`, `/settle`, `/stop`, `/open`, `/v` typed alone in the reply buffer and `:w` work too.
+**Images and files**: in the reply, **Ctrl+V** pastes a clipboard image (`wl-paste`, or `xclip`
+on X11; with no image it does what it normally does). Each attachment is a line `![name](/path)`
+in your reply: delete or move it like text. On `:w`, threads on this machine get real T3
+attachments; threads on linked machines can't carry attachments over a link yet, so the file is
+copied over SSH to `/tmp/t3z/` there and the message says where it is. The SSH host is the
+machine's T3 name unless `~/.config/t3z/hosts.json` maps it:
+`{"my-desktop": "desktop.tailnet"}`.
 
-**Images and files**: in the reply buffer, **Ctrl+V** pastes a clipboard image (`wl-paste`, or
-`xclip` on X11; with no image on the clipboard Ctrl+V does what it normally does). `:T3Paste`
-does the same, `:T3Attach <file>` attaches any file. Each shows up as a line
-`![name](/path)` in your reply: delete or move it like text. On `:w`:
+**Images in the transcript** (kitty graphics): images you sent and any `![…](path)` whose file
+exists here are drawn under their line; on linked machines they are copied over SSH into
+`~/.cache/t3z/remote/` first. Images attached from the T3 app or phone don't show (T3's API
+returns those messages without them). `vim.g.t3_images = false` turns it off;
+`vim.g.t3_cell = { 9, 19 }` is the cell size in pixels. `tools/kitty-test` checks a terminal.
 
-- threads on this machine: uploaded as real T3 attachments (visible in the app and on the phone);
-- threads on linked machines: T3 can't carry attachments over a link yet ("A launch in a linked
-  environment cannot carry attachments yet"), so the file is copied over SSH to `/tmp/t3z/` on
-  that machine and the message ends with `[Attached image "name" is saved at: /tmp/t3z/….png]`,
-  which the agent opens with its Read tool. The SSH host is the machine's T3 name unless
-  `~/.config/t3z/hosts.json` maps it: `{"my-desktop": "desktop.tailnet", "build-box": "buildbox"}`.
+## The inbox
 
-Pasted images are kept in `/tmp/t3z/` (here and on the remote), which is cleared on reboot.
-
-**Images in the transcript** (kitty graphics): images you send from t3z are drawn under your
-message in the transcript, for any machine (`~/.cache/t3z/images.json` remembers which local
-file went with which message), as is any `![…](path)` line whose file exists here. Zellij 0.46
-passes kitty graphics through but not unicode placeholders, so t3z places each image at the
-screen position of blank virtual lines reserved under its line, and re-places them after
-scrolls and resizes; an image only partly on screen waits until it fits. Threads on linked machines: any image line in the transcript
-(an agent's `![…](/path)` or an `[Attached image … saved at: …]` note) is copied over SSH in the
-background into `~/.cache/t3z/remote/` (shared connection, files up to 20 MB) and drawn when it
-arrives. Images attached from
-the T3 app or phone don't show: T3's API returns those messages without their attachments.
-Settings: `vim.g.t3_images = false` turns it off; `vim.g.t3_cell = { 9, 19 }` is the cell size in
-pixels used to keep the aspect ratio (adjust if images look squashed). `tools/kitty-test` checks
-what a terminal supports.
-
-How it's split: `nvim/lua/t3` only draws. Every Neovim talks to one t3z daemon (`t3z serve`,
-started on demand, on `$XDG_RUNTIME_DIR/t3z/sock`), which keeps all the T3 logic (sign-in,
-linked machines, polling, state) and speaks JSON-RPC 2.0 in JSON lines over the socket
-(`crates/t3z-proto/schema/protocol.json`). Each Neovim speaks for the t3z binary it found when
-it first connected (`$T3Z_BIN`, else the repo's `target/release` / `target/debug` build, else
-`t3z` on `PATH`; the board's chat panes get the board's own binary) and keeps that version
-while it runs. When a client of a newer build connects, it asks the older daemon to make way and
-starts its own; a Neovim started before a rebuild is told to restart (the message names both
-versions and the binary). Inbox signals for a board-opened chat come from the daemon as `osc`
-events and go to the terminal through `nvim_ui_send` (Neovim 0.12+).
-
-Tests: `tests/nvim/run.sh` (headless Neovim against a fake daemon, plus one end-to-end run with
-the real daemon and a fake T3).
-
-## Inbox mapping
+Zellij's inbox (`go-to-next-attention`, the session list's attention marks) works per pane, so
+each thread gets one: a notifier pane in the hidden "T3 inbox" tab. Its process is a daemon
+client that writes the thread's signals to its own terminal, where Zellij reads them.
 
 | T3 | signal | Zellij inbox |
 |---|---|---|
-| turn finished | `OSC 133;D;0` + `OSC 777 notify "reply ready"` | Needs You |
-| agent asks a question | `OSC 777 notify` + BEL | Needs You |
+| turn started | `OSC 133;A`, `B`, `E;<title>`, `C` | none: Working isn't reported by Zellij 0.46.1 (it only records the running turn, which Done needs) |
+| turn finished | `OSC 133;D;0` + `OSC 777;notify;…;reply ready` | Needs You |
+| agent asks a question | `OSC 777;notify` | Needs You |
+| usage limit reached | `OSC 777;notify` | Needs You |
 | turn failed | `OSC 133;D;1` | Failed |
-| running | `OSC 133;C` + ● in pane title | (Working only if `track_commands true`) |
 
-The chat that is expanded on screen counts as seen, so it won't raise the inbox; the
-collapsed ones do. Set `T3Z_DONE=done` for green **Done** instead of Needs You
-(Zellij only reports Done for turns longer than `done_threshold_secs`, default 10).
+- **Jumping.** `go-to-next-attention` (or picking an entry) focuses a notifier pane; t3z sees
+  that in `zellij events`, opens the thread in the T3 tab's Neovim, and bounces focus back
+  (inbox home pane, then Neovim). The inbox tab flashes for a moment; only that entry clears.
+  Opening the inbox tab by hand is no jump, unless the pane it focuses is an entry that asks.
+- Notifier panes and the home pane ignore their own output (`ignore-pane-output`), so their
+  redraws never show as new output.
+- **Seen.** A thread whose chat is in a focused Neovim window, in a tab some client shows,
+  raises no notifications, and opening it clears its entry (`mark-pane-seen`).
+- **Snoozed** threads (T3's `snoozedUntil`) only raise real questions.
+- **Done instead of Needs You:** `T3Z_DONE=done` reports finished turns as green Done (Zellij
+  only shows Done for turns longer than its `done_threshold_secs`, 10 s by default).
+- **Entries go** when the thread is settled, archived or gone, after 30 minutes seen and quiet,
+  or when you close the pane. At most 40 at once (the one seen longest ago makes room).
+- **Choosing inboxes:** `~/.config/t3z/t3z.toml` (`$T3Z_CONFIG`):
+  ```toml
+  inbox = ["zellij"]   # the default; [] for none
+  ```
+  The Zellij inbox works in the session whose `t3z inbox-pane` (else whose `main` Neovim) is
+  connected, addressed by name (`zellij --session <name> …`), whatever the daemon's own
+  environment says.
+
+## The daemon
+
+Every Neovim and every inbox pane talks to one `t3z serve` on `$XDG_RUNTIME_DIR/t3z/sock`
+(`$T3Z_SOCKET`), started on demand by whichever client finds none. It holds all T3 logic:
+sign-in, linked machines, polling (this machine's list every 2 s, linked ones every 10 s; open
+chats every 1 s / 3 s, slower when idle), signals, sends and SSH. It speaks JSON-RPC 2.0 in JSON
+lines (`crates/t3z-proto/schema/protocol.json`). It logs to `~/.cache/t3z/daemon.log`, persists
+its signal baseline in `~/.cache/t3z/signals.json` (a restart repeats nothing and loses no
+failure), and exits 10 minutes after its last client; in a `t3` session the inbox home pane is
+always connected, so it lives as long as the session.
+
+`t3z ctl <method> [params] [--follow]` is a debug client (`t3z ctl status`).
+
+### Upgrades
+
+Each client speaks for the t3z binary it was started from. When a client of a newer build
+connects, the older daemon is asked to finish in-flight sends and make way, and the new one
+starts. An inbox pane that meets a newer daemon re-runs itself as the daemon's executable when
+that is another build than its own; otherwise (its own binary was rebuilt in place) it says
+"t3z was updated: run `t3z up --fresh`" and checks again every 30 s. A Neovim started before a
+rebuild is told to restart (the message names both versions). After an upgrade, `t3z up
+--fresh`, run from outside the session, rebuilds it so the layout points at the new binary.
+
+## Layout of the code
+
+Crates under `crates/`: pure ones (`t3z-model`, `t3z-render`, `t3z-follow`, `t3z-signals`,
+`t3z-lifecycle`, `t3z-proto`, `t3z-hub`, the daemon's sans-IO core) and IO ones (`t3z-mcp`,
+`t3z-ops`, `t3z-inbox` (the inbox seam), `t3z-inbox-zellij`, `t3z-daemon`, `t3z` the binary).
+See `docs/rebuild-plan.md`.
+
+Tests: `cargo test --workspace`; `tests/nvim/run.sh` (headless Neovim against a fake daemon,
+plus end-to-end runs with the real daemon and a fake T3); `T3Z_ZELLIJ_TESTS=1
+tools/zellij-inbox-test` (a throwaway Zellij session with real notifier panes, checking the
+inbox's attention fields, jumps, the bounce and that nothing outlives the session).
 
 ## Limits
 
-- Permission approvals can't be answered over this API: `/open` or the phone.
-- A linked machine on an older T3 server may refuse some calls ("did not match this
-  version"); run `t3 update` there.
-- Polling: this machine every 1s per working chat, linked machines every 3s (idle chats
-  3× slower), the board every 2s / 10s.
+- Permission approvals can't be answered over this API: `o` / `:T3Open`, or the phone.
+- Older linked servers (e.g. 0.1.6) need workarounds that `t3 update` there removes: t3z lists
+  their threads project by project, reads the end of recently finished threads to tell
+  waiting / limited, and some of their threads (those with linked PRs, it seems) can't be read
+  through the link at all (counted at the bottom of the list).
+- A linked machine on an older T3 server may refuse some calls ("did not match this version").
+- Working isn't reported by Zellij 0.46.1: a working thread's notifier pane shows Idle.
+- Opening the "T3 inbox" tab by hand while the pane it last focused is an entry that asks
+  counts as a jump to it (and bounces you back).
+- Polling: `/mcp` has no push.

@@ -1,27 +1,12 @@
-//! Zellij CLI helpers, pane identity, and the escape codes its attention tracker (inbox) reads.
-use crate::util::*;
-use regex::Regex;
-use serde_json::Value;
-use std::collections::HashMap;
-use std::io::Write;
+//! The few Zellij CLI calls `t3z up` makes (the inbox's own live in `t3z-inbox-zellij`).
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock};
 
-pub const CHATS_PLACEHOLDER: &str = "T3 chats";
-
-pub fn tag_re() -> &'static Regex {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\[([0-9a-f]{8})\]\s*$").unwrap())
-}
-
-pub fn pane_tag(title: &str) -> Option<String> {
-    tag_re().captures(title).map(|m| m[1].to_string())
-}
-
+/// Running inside a Zellij pane.
 pub fn in_zellij() -> bool {
     std::env::var("ZELLIJ").map(|v| !v.is_empty()).unwrap_or(false)
 }
 
+/// `zellij <args>`: its trimmed stdout (empty when it fails to run).
 pub fn zj<S: AsRef<str>>(args: &[S]) -> String {
     Command::new("zellij")
         .args(args.iter().map(|a| a.as_ref()))
@@ -31,104 +16,28 @@ pub fn zj<S: AsRef<str>>(args: &[S]) -> String {
         .unwrap_or_default()
 }
 
-pub fn zj_json<S: AsRef<str>>(args: &[S]) -> Vec<Value> {
-    let out = zj(args);
-    let out = if out.is_empty() { "[]".to_string() } else { out };
-    match serde_json::from_str::<Value>(&out) {
-        Ok(Value::Array(a)) => a,
-        _ => vec![],
-    }
+/// The oldest Zellij whose attention tracker, `events`, `run --stacked --tab-id` and
+/// `mark-pane-seen` the inbox relies on (rev 3 I2).
+pub const MIN_VERSION: (u64, u64, u64) = (0, 46, 1);
+
+/// `zellij --version` output (`zellij 0.46.1`) as a version triple.
+pub fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
+    let v = s.split_whitespace().find(|w| w.chars().next().is_some_and(|c| c.is_ascii_digit()))?;
+    let mut it = v.split(|c: char| !c.is_ascii_digit()).map(|p| p.parse::<u64>().ok());
+    Some((it.next()??, it.next()??, it.next().flatten().unwrap_or(0)))
 }
 
-pub fn list_panes() -> Vec<Value> {
-    zj_json(&["action", "list-panes", "-a", "-j"])
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn prompt(args: &[&str], input: Option<&str>) -> Option<String> {
-    let mut child = Command::new("zellij")
-        .args(args)
-        .stdin(if input.is_some() { Stdio::piped() } else { Stdio::inherit() })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .ok()?;
-    if let (Some(i), Some(mut stdin)) = (input, child.stdin.take()) {
-        let _ = stdin.write_all(i.as_bytes());
-    }
-    let out = child.wait_with_output().ok()?;
-    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (out.status.success() && !s.is_empty()).then_some(s)
-}
-
-pub fn prompt_choose(title: &str, items: &[String]) -> Option<String> {
-    prompt(&["prompt", "choose", "--title", title], Some(&items.join("\n")))
-}
-
-pub fn prompt_input(title: &str, label: &str) -> Option<String> {
-    prompt(&["prompt", "input", "--title", title, label, "--required"], None)
-}
-
-pub fn pane_name(t: &Obj) -> String {
-    let glyph = style(t.st("state")).glyph;
-    let mut title = squash(t.s("title").unwrap_or("untitled"));
-    if clen(&title) > 44 {
-        title = take(&title, 43) + "…";
-    }
-    let where_ = if t.b("env_local") { String::new() } else { format!("{}: ", t.st("env_label")) };
-    format!("{glyph} {where_}{title} [{}]", t.st("tag"))
-}
-
-pub fn pane_id(p: &Value) -> String {
-    match p.get("id") {
-        Some(Value::String(s)) => s.clone(),
-        Some(v) => v.to_string(),
-        None => String::new(),
-    }
-}
-
-/// pane tag -> pane info, for the panes t3z opened.
-pub fn thread_panes() -> HashMap<String, Value> {
-    let mut out = HashMap::new();
-    for p in list_panes() {
-        if p.b("is_plugin") || p.b("exited") {
-            continue;
-        }
-        if let Some(tag) = pane_tag(p.st("title")) {
-            out.insert(tag, p);
-        }
-    }
-    out
-}
-
-// ── inbox signals (`zellij setup --dump-config`, "attention") ──────────────
-type Sink = Box<dyn Fn(&str) + Send + Sync>;
-
-fn sink() -> &'static Mutex<Option<Sink>> {
-    static S: OnceLock<Mutex<Option<Sink>>> = OnceLock::new();
-    S.get_or_init(|| Mutex::new(None))
-}
-
-/// The nvim bridge swaps the terminal for a JSON event.
-pub fn set_osc_sink(f: Sink) {
-    *sink().lock().unwrap() = Some(f);
-}
-
-pub fn osc(seq: &str) {
-    let s = sink().lock().unwrap();
-    match s.as_ref() {
-        Some(f) => f(seq),
-        None => {
-            let mut out = std::io::stdout().lock();
-            let _ = write!(out, "\x1b]{seq}\x07");
-            let _ = out.flush();
-        }
-    }
-}
-
-/// Raise one inbox signal from this pane. [`Attention::Bell`] is the caller's (it knows where
-/// its terminal is); [`Attention::Clear`] has no escape code (TODO(07): `mark-pane-seen`).
-pub fn signal(a: &t3z_signals::Attention) {
-    for seq in t3z_signals::osc::sequences(a) {
-        osc(&seq);
+    #[test]
+    fn versions() {
+        assert_eq!(parse_version("zellij 0.46.1"), Some((0, 46, 1)));
+        assert_eq!(parse_version("zellij 0.47.0-rc1\n"), Some((0, 47, 0)));
+        assert_eq!(parse_version("zellij 1.0"), Some((1, 0, 0)));
+        assert_eq!(parse_version(""), None);
+        assert!(parse_version("zellij 0.46.0").unwrap() < MIN_VERSION);
+        assert!(parse_version("zellij 0.46.2").unwrap() >= MIN_VERSION);
     }
 }

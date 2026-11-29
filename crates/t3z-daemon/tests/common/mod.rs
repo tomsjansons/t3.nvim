@@ -175,6 +175,7 @@ impl Fixture {
             ("T3Z_T3_SETTINGS".into(), p("settings.json")),
             ("T3Z_HOSTS_FILE".into(), p("hosts.json")),
             ("T3Z_SPOOL_DIR".into(), p("spool")),
+            ("T3Z_CONFIG".into(), p("t3z.toml")),
             ("T3Z_PERSIST_SECS".into(), "0.2".into()),
             ("T3Z_IDLE_EXIT_SECS".into(), "60".into()),
             ("T3Z_TEST".into(), "1".into()),

@@ -135,11 +135,26 @@ fn kill_and_restart_restores_the_baseline() {
     let log2 = fx.path("2.log");
     let mut d = foreground(&fx, &[], &log2);
     let lists = fx.fake.calls_of("t3_thread_list").len();
-    wait_for(10.0, "t2's failure", || read(&log2).contains("inbox signal L:t2 TurnEnd { ok: false }"));
+    // t2's notifier pane reconnects (the real `t3z notify-pane`) and writes the failure
+    let out = fx.path("pane.out");
+    let mut pane = Command::new(bin())
+        .args(["notify-pane", "L:t2", "--socket"])
+        .arg(fx.socket())
+        .envs(fx.env())
+        .env_remove("ZELLIJ_PANE_ID")
+        .stdin(Stdio::null())
+        .stdout(std::fs::File::create(&out).unwrap())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for(10.0, "t2's failure", || read(&out).contains("\x1b]133;D;1\x07"));
     wait_for(10.0, "two more polls", || fx.fake.calls_of("t3_thread_list").len() >= lists + 2);
     let l2 = read(&log2);
     assert!(!l2.contains("inbox signal L:t1"), "nothing repeated for t1:\n{l2}");
-    assert_eq!(l2.matches("inbox signal L:t2 TurnEnd").count(), 1, "{l2}");
+    assert_eq!(read(&out).matches("\x1b]133;D;").count(), 1, "once");
+    assert!(!l2.contains("inbox track"), "its old pane came back:\n{l2}");
+    unsafe { libc::kill(pane.id() as i32, libc::SIGHUP) };
+    assert!(!pane.wait().unwrap().success(), "SIGHUP ends it");
     unsafe { libc::kill(d.id() as i32, libc::SIGTERM) };
     assert!(d.wait().unwrap().success());
 }
@@ -196,7 +211,10 @@ fn an_older_client_does_not_replace_a_newer_daemon() {
     let mut d = foreground(&fx, &[("T3Z_SERVE_VERSION", newer.as_str())], &fx.path("d.log"));
     let o = opts(&fx, &[]);
     match connect_or_spawn(&o) {
-        Err(t3z_daemon::ClientError::Outdated { daemon }) => assert_eq!(daemon, newer),
+        Err(t3z_daemon::ClientError::Outdated { daemon, exe }) => {
+            assert_eq!(daemon, newer);
+            assert_eq!(exe.as_deref(), Some(bin()), "it says what it runs");
+        }
         Err(e) => panic!("{e}"),
         Ok(_) => panic!("connected"),
     }
@@ -214,6 +232,58 @@ fn test_overrides_need_t3z_test() {
     let c = connect_or_spawn(&o).expect("the override was ignored: versions match");
     assert_eq!(c.welcome.clone().unwrap().version, bin_version());
     drop(c);
+    unsafe { libc::kill(d.id() as i32, libc::SIGTERM) };
+    assert!(d.wait().unwrap().success());
+}
+
+/// `t3z notify-pane` from `exe`, its terminal output to `out`.
+fn notify_pane(fx: &Fixture, exe: &Path, out: &Path) -> Child {
+    Command::new(exe)
+        .args(["notify-pane", "L:t1", "--socket"])
+        .arg(fx.socket())
+        .envs(fx.env())
+        .env_remove("ZELLIJ_PANE_ID")
+        .stdin(Stdio::null())
+        .stdout(std::fs::File::create(out).unwrap())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+#[test]
+fn a_pane_facing_a_newer_daemon_of_its_own_binary_waits_instead_of_spinning() {
+    let fx = Fixture::new(vec![row("t1", "running", "r1")]);
+    let newer = format!("{}+{}", "99.0.0", u64::MAX / 2);
+    let mut d = foreground(&fx, &[("T3Z_SERVE_VERSION", newer.as_str())], &fx.path("d.log"));
+    let out = fx.path("pane.out");
+    let mut pane = notify_pane(&fx, Path::new(bin()), &out);
+    wait_for(10.0, "the update note", || read(&out).contains("t3z was updated: run `t3z up --fresh`"));
+    std::thread::sleep(Duration::from_secs(3));
+    assert!(pane.try_wait().unwrap().is_none(), "still running");
+    assert!(read(&out).matches("\x1b[H\x1b[2J").count() <= 2, "no re-exec loop: {:?}", read(&out));
+    unsafe { libc::kill(pane.id() as i32, libc::SIGHUP) };
+    pane.wait().unwrap();
+    unsafe { libc::kill(d.id() as i32, libc::SIGTERM) };
+    assert!(d.wait().unwrap().success());
+}
+
+#[test]
+fn an_older_pane_becomes_the_daemons_binary() {
+    let fx = Fixture::new(vec![row("t1", "running", "r1")]);
+    let mut d = foreground(&fx, &[], &fx.path("d.log"));
+    // an older build of t3z, elsewhere
+    let old = fx.path("old-t3z");
+    std::fs::copy(bin(), &old).unwrap();
+    let f = std::fs::File::options().write(true).open(&old).unwrap();
+    f.set_modified(std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_600_000_000)).unwrap();
+    drop(f);
+    let out = fx.path("pane.out");
+    let mut pane = notify_pane(&fx, &old, &out);
+    let me = std::fs::canonicalize(bin()).unwrap();
+    wait_for(10.0, "the re-exec", || std::fs::read_link(format!("/proc/{}/exe", pane.id())).ok().as_ref() == Some(&me));
+    wait_for(10.0, "the pane to connect", || read(&out).contains("connected"));
+    unsafe { libc::kill(pane.id() as i32, libc::SIGHUP) };
+    pane.wait().unwrap();
     unsafe { libc::kill(d.id() as i32, libc::SIGTERM) };
     assert!(d.wait().unwrap().success());
 }

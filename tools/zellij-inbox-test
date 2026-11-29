@@ -1,0 +1,230 @@
+#!/usr/bin/env bash
+# Opt-in end-to-end test of the Zellij inbox against a real Zellij (plan §8, facts 1-7, 9):
+# a throwaway session `t3zt-inbox-<pid>` with a pty client (`script -qfc`), the real daemon
+# (`t3z serve`) on a fake T3 (the t3z-mcp `fake_server` example), the real `t3z inbox-pane`
+# and `t3z notify-pane`s, and a `t3z ctl --role main --follow` standing in for the T3 tab's
+# Neovim. It checks `list-panes -j` attention fields, the jump, the bounce, mark-seen, a pane
+# closed by hand, a retired thread, and that no pane process outlives the session.
+#
+#   T3Z_ZELLIJ_TESTS=1 tools/zellij-inbox-test
+#
+# Needs zellij >= 0.46.1, script(1), jq, cargo. Touches no other session and no real T3.
+if [ "${T3Z_ZELLIJ_TESTS:-}" != 1 ]; then
+  echo "skip zellij-inbox-test: set T3Z_ZELLIJ_TESTS=1"
+  exit 0
+fi
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+(cd "$root" && cargo build -q -p t3z && cargo build -q -p t3z-mcp --example fake_server --features fake)
+BIN=$root/target/debug/t3z
+FAKE=$root/target/debug/examples/fake_server
+
+tmp=$(mktemp -d /tmp/t3zt-inbox.XXXXXX)
+S=t3zt-inbox-$$
+export T3Z_SOCKET=$tmp/sock T3Z_CACHE_DIR=$tmp/cache T3Z_TOKEN_FILE=$tmp/token T3Z_CONFIG=$tmp/t3z.toml \
+  T3Z_T3_SETTINGS=$tmp/settings.json T3Z_HOSTS_FILE=$tmp/hosts.json T3Z_SPOOL_DIR=$tmp/spool T3Z_TEST=1
+unset ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID
+echo tok > "$T3Z_TOKEN_FILE"
+
+FAKE_PID= D_PID= SCRIPT_PID=
+fails=0
+ok() { echo "ok   $*"; }
+bad() { echo "FAIL $*"; fails=$((fails + 1)); }
+Z() { zellij --session "$S" "$@"; }
+
+# processes started for this run (their command lines name $tmp), never this script itself
+ours() {
+  local pid c
+  for d in /proc/[0-9]*; do
+    pid=${d#/proc/}
+    [ "$pid" = $$ ] || [ "$pid" = "$BASHPID" ] && continue
+    c=$( { tr '\0' ' ' < "$d/cmdline"; } 2>/dev/null) || continue
+    case "$c" in *"$tmp"*"$1"*|*"$1"*"$tmp"*) echo "$pid $c" ;; esac
+  done
+}
+
+cleanup() {
+  set +e
+  if zellij list-sessions --short --no-formatting 2>/dev/null | grep -qx "$S"; then
+    zellij kill-session "$S" >/dev/null 2>&1
+  fi
+  zellij delete-session "$S" --force >/dev/null 2>&1
+  [ -n "$SCRIPT_PID" ] && kill "$SCRIPT_PID" 2>/dev/null
+  [ -n "$D_PID" ] && kill "$D_PID" 2>/dev/null
+  exec 3>&- 2>/dev/null
+  [ -n "$FAKE_PID" ] && kill "$FAKE_PID" 2>/dev/null
+  # anything of ours still alive (a failed run): by PID
+  for p in $(ours notify-pane | cut -d' ' -f1) $(ours inbox-pane | cut -d' ' -f1) $(ours " ctl " | cut -d' ' -f1); do
+    kill "$p" 2>/dev/null
+  done
+  [ "${KEEP:-}" = 1 ] && echo "kept $tmp" || rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+wait_for() { # seconds, what, command...
+  local secs=$1 what=$2
+  shift 2
+  local until=$((SECONDS + secs))
+  while [ $SECONDS -lt $until ]; do
+    if "$@"; then return 0; fi
+    sleep 0.2
+  done
+  echo "timed out waiting for $what"
+  return 1
+}
+
+now() { date -u +%Y-%m-%dT%H:%M:%S.%3NZ; }
+# world <status1> <status2> <status3> [settled1]
+world() {
+  local at
+  at=$(now)
+  jq -n --arg a "$1" --arg b "$2" --arg c "$3" --arg at "$at" --argjson s1 "${4:-false}" '{
+    env: "L",
+    threads: [
+      {threadId: "t1", title: "t3zt one", status: $a, latestRunId: "r2", updatedAt: $at, projectId: "p1", itemCount: 1, settled: $s1, pendingBackgroundTasks: false},
+      {threadId: "t2", title: "t3zt two", status: $b, latestRunId: "r2", updatedAt: $at, projectId: "p1", itemCount: 1, pendingBackgroundTasks: false},
+      {threadId: "t3", title: "t3zt three", status: $c, latestRunId: "r2", updatedAt: $at, projectId: "p1", itemCount: 1, pendingBackgroundTasks: false}
+    ],
+    items: {t1: [{itemId: "a", position: 0, type: "assistant_message", status: "completed", text: "hi"}]}
+  }' > "$tmp/world.json.new"
+  mv "$tmp/world.json.new" "$tmp/world.json"
+}
+
+# the fake T3 (it serves while its stdin is open)
+world completed completed completed
+mkfifo "$tmp/fake.in"
+"$FAKE" --token tok --world "$tmp/world.json" < "$tmp/fake.in" > "$tmp/fake.out" 2>&1 &
+FAKE_PID=$!
+exec 3> "$tmp/fake.in"
+wait_for 10 "the fake's origin" grep -q http "$tmp/fake.out"
+export T3Z_SERVER_URL; T3Z_SERVER_URL=$(grep -o 'http://[^ ]*' "$tmp/fake.out" | head -1)
+
+"$BIN" serve --foreground --socket "$T3Z_SOCKET" 2> "$tmp/daemon.log" &
+D_PID=$!
+wait_for 10 "the daemon" test -S "$T3Z_SOCKET"
+
+cat > "$tmp/layout.kdl" <<EOF
+layout {
+    tab name="T3" focus=true {
+        pane name="main" command="sh" { args "-c" "exec '$BIN' ctl status --role main --follow --no-spawn > '$tmp/main.log' 2>&1"; }
+    }
+    tab name="T3 inbox" {
+        pane stacked=true {
+            pane name="T3 inbox" command="$BIN" { args "inbox-pane"; }
+        }
+    }
+}
+EOF
+script -qfc "zellij --session $S --new-session-with-layout $tmp/layout.kdl" /dev/null > /dev/null 2>&1 < /dev/null &
+SCRIPT_PID=$!
+wait_for 15 "the inbox context" grep -q "inbox context session=Some(\"$S\") main=Some([0-9]*) home=Some" "$tmp/daemon.log"
+ok "the daemon knows the session, the main pane and the inbox home pane"
+
+panes() { Z action list-panes -a -j; }
+tabs() { Z action list-tabs -j; }
+inbox_tab() { tabs | jq -r '.[] | select(.name == "T3 inbox") | .tab_id'; }
+active_tab() { tabs | jq -r '.[] | select(.active) | .name'; }
+# the attention status of the notifier pane whose title has <title>
+status_of() { panes | jq -r --arg t "$1" '[.[] | select(.title | contains($t)) | .attention.status] | first // "none"'; }
+pane_of() { panes | jq -r --arg t "$1" '[.[] | select(.title | contains($t)) | .id] | first // empty'; }
+notifiers() { panes | jq --argjson tab "$(inbox_tab)" '[.[] | select(.tab_id == $tab and (.title | test("\\[[0-9a-f]{8}\\]\\s*$")))] | length'; }
+is() { [ "$(status_of "$1")" = "$2" ]; }
+dump() { panes | jq -c '.[] | {id, title, tab_id, is_focused, status: .attention.status, ignore: .attention.ignore_output}'; }
+# panes in the inbox tab (home and notifiers) showing "new output", or not ignoring output
+noisy() { panes | jq -r --argjson tab "$(inbox_tab)" '[.[] | select(.tab_id == $tab and (.is_plugin | not) and (.attention.status == "NewOutput" or .attention.ignore_output != true))] | length'; }
+
+# three turns start: three notifier panes join the inbox stack, focus stays put (fact 7)
+world running running running
+three() { [ "$(notifiers 2>/dev/null)" = 3 ]; }
+if wait_for 15 "three notifier panes" three; then ok "three threads, three notifier panes in the inbox tab's stack"; else bad "notifier panes"; dump; fi
+[ "$(active_tab)" = T3 ] && ok "the T3 tab stays active (run --no-focus)" || bad "focus was stolen: $(active_tab)"
+pane_names=$(panes | jq -r '.[] | .title' | grep -c '^● t3zt ' || true)
+[ "$pane_names" = 3 ] && ok "panes are named <glyph> <title> [tag]" || { bad "pane names"; dump; }
+
+# turns end after > 10 s (fact 4): t1 done (+ "reply ready"), t2 failed, t3 still working
+sleep 11
+world completed failed running
+ended() { is "t3zt one" NeedsYou && is "t3zt two" Failed; }
+if wait_for 15 "NeedsYou and Failed" ended; then
+  ok "one stack holds several entries: NeedsYou and Failed (facts 2-4)"
+else
+  bad "attention after the turn ends"; dump
+fi
+counts=$(tabs | jq -c '.[] | select(.name == "T3 inbox") | .attention.counts')
+echo "     inbox tab counts: $counts"
+dump | sed 's/^/     /'
+renamed() { panes | jq -r '.[].title' | grep -q '^✗ t3zt two'; }
+quiet() { [ "$(noisy)" = 0 ]; }
+if wait_for 10 "panes ignoring their output" quiet; then
+  ok "the home pane and notifier panes ignore their redraws (no NewOutput), and 777 still lands"
+else
+  bad "noisy panes"; dump
+fi
+wait_for 10 "renamed panes" renamed \
+  && ok "the failed thread's pane is renamed ✗" || { bad "rename"; dump; }
+
+# opening the inbox tab by hand is no jump: its focus sits on the newest (quiet) notifier
+Z action go-to-tab-name "T3 inbox" > /dev/null
+sleep 1.5
+if grep -q '"method":"focus"' "$tmp/main.log"; then bad "a tab click activated an entry"; else ok "opening the inbox tab by hand activates nothing"; fi
+[ "$(active_tab)" = "T3 inbox" ] && ok "and doesn't bounce" || bad "bounced to $(active_tab)"
+ended && ok "the entries stay (t1 NeedsYou, t2 Failed)" || { bad "entries cleared by a tab click"; dump; }
+Z action go-to-tab-name T3 > /dev/null
+sleep 0.5
+
+# the jump: NeedsYou first; the hub focuses it in main, the bounce returns to the T3 tab and
+# clears only that entry (facts 5, 6)
+Z action go-to-next-attention
+if wait_for 10 "focus in main" grep -q '"method":"focus".*"key":"L:t1"' "$tmp/main.log"; then ok "a jump to t1's entry sends focus{L:t1} to main"; else bad "no focus event"; cat "$tmp/main.log"; fi
+back() { [ "$(active_tab)" = T3 ]; }
+wait_for 5 "the bounce" back \
+  && ok "the bounce returns to the T3 tab" || bad "still on $(active_tab)"
+home=$(pane_of "T3 inbox")
+focused_home=$(panes | jq --argjson h "$home" '.[] | select(.id == $h) | .is_focused')
+[ "$focused_home" = true ] && ok "the inbox tab's focus is back on its home pane" || bad "home not focused in the inbox tab"
+cleared() { ! is "t3zt $1" "$2"; }
+wait_for 5 "t1 cleared" cleared one NeedsYou \
+  && ok "the jumped entry is cleared" || { bad "t1 still asks"; dump; }
+is "t3zt two" Failed && ok "the other entries stay (t2 Failed)" || { bad "t2 lost its entry"; dump; }
+
+# seen from a chat: mark-pane-seen clears it from outside (fact 6)
+"$BIN" ctl viewing '{"key": "L:t2", "focused": true}' --role aux --no-spawn > /dev/null
+wait_for 5 "t2 seen" cleared two Failed \
+  && ok "viewing t2 marks its pane seen" || { bad "t2 still failed"; dump; }
+
+# the user closes t3's pane: its process goes, and so does the daemon's entry
+p3=$(pane_of "t3zt three")
+Z action close-pane -p "terminal_$p3"
+none() { [ -z "$(ours "$1")" ]; }
+wait_for 5 "t3's notifier to exit" none L:t3 \
+  && ok "closing a notifier pane ends its process" || bad "t3's notify-pane lingers: $(ours L:t3)"
+
+# t1 is settled: its pane is retired
+world completed completed running true
+gone() { [ -z "$(pane_of "t3zt $1")" ]; }
+wait_for 15 "t1 retired" gone one \
+  && ok "a settled thread's pane is retired" || { bad "t1's pane stayed"; dump; }
+
+# the session goes: no pane process outlives it (fact 9)
+before=$(ours notify-pane | wc -l)
+echo "     notify-panes before kill-session: $before"
+zellij kill-session "$S" > /dev/null 2>&1 || true
+zellij delete-session "$S" --force > /dev/null 2>&1 || true
+no_panes() { [ -z "$(ours notify-pane)$(ours inbox-pane)" ]; }
+if wait_for 10 "pane processes to exit" no_panes; then
+  ok "no notify-pane or inbox-pane process outlives the session (fact 9)"
+else
+  bad "orphans: $(ours notify-pane) $(ours inbox-pane)"
+fi
+# the test's own stand-in for Neovim isn't a t3z pane process: just stop it
+for p in $(ours " ctl " | cut -d' ' -f1); do echo "     (stopping the main stand-in, pid $p)"; kill "$p" 2>/dev/null || true; done
+zellij list-sessions --short --no-formatting 2>/dev/null | grep -qx "$S" && bad "the session is still listed" || ok "the session is gone"
+if wait_for 10 "the daemon to drop the session" grep -q "inbox: session (none)" "$tmp/daemon.log"; then
+  ok "the daemon's inbox goes idle when the session's clients are gone"
+else
+  bad "the daemon still addresses the session"
+fi
+
+echo
+if [ $fails -eq 0 ]; then echo "zellij-inbox-test: all passed"; else echo "zellij-inbox-test: $fails failed (daemon log: KEEP=1 keeps $tmp)"; fi
+exit $fails

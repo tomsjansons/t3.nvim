@@ -132,6 +132,8 @@ pub enum ClientError {
     Outdated {
         /// The daemon's version.
         daemon: String,
+        /// The executable the daemon runs, if it says.
+        exe: Option<String>,
     },
 }
 
@@ -142,7 +144,7 @@ impl std::fmt::Display for ClientError {
             ClientError::Proto(e) => write!(f, "{} ({})", e.message, e.kind.as_str()),
             ClientError::Timeout => f.write_str("no answer from the daemon"),
             ClientError::Closed => f.write_str("the daemon hung up"),
-            ClientError::Outdated { daemon } => write!(f, "t3z was updated (the daemon runs {daemon}); restart this client"),
+            ClientError::Outdated { daemon, .. } => write!(f, "t3z was updated (the daemon runs {daemon}); restart this client"),
         }
     }
 }
@@ -398,13 +400,11 @@ pub fn connect_or_spawn(opts: &ConnectOpts) -> Result<Conn, ClientError> {
         match c.hello(opts.hello(), Duration::from_secs(10)) {
             Ok(_) => return Ok(c),
             Err(ClientError::Proto(e)) if e.kind == ErrorKind::Version => {
-                let daemon = c
-                    .call("status", Value::Null, Duration::from_secs(5))
-                    .ok()
-                    .and_then(|s| s.get("version").and_then(|v| v.as_str()).map(String::from))
-                    .unwrap_or_default();
+                let status = c.call("status", Value::Null, Duration::from_secs(5)).ok();
+                let field = |k: &str| status.as_ref().and_then(|s| s.get(k)).and_then(|v| v.as_str()).map(String::from);
+                let daemon = field("version").unwrap_or_default();
                 if !crate::config::replaces(&opts.version, &daemon) {
-                    return Err(ClientError::Outdated { daemon });
+                    return Err(ClientError::Outdated { daemon, exe: field("exe") });
                 }
                 if attempt == 1 || opts.spawn.is_none() {
                     return Err(ClientError::Proto(e));

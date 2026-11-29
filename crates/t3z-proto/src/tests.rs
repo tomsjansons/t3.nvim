@@ -34,12 +34,12 @@ fn line(v: Value) -> Vec<u8> {
 
 #[test]
 fn request_wire_shape() {
-    let req = Request::ThreadOpen(ThreadOpen { key: key("e1:t:1"), history: Some(20), since: None, osc: true });
+    let req = Request::ThreadOpen(ThreadOpen { key: key("e1:t:1"), history: Some(20), since: None });
     let v = req.to_frame(Id::Num(7)).to_value();
     assert_eq!(
         v,
         json!({"jsonrpc": "2.0", "id": 7, "method": "thread.open",
-               "params": {"key": "e1:t:1", "history": 20, "osc": true}})
+               "params": {"key": "e1:t:1", "history": 20}})
     );
     let f = Frame::from_value(v).unwrap();
     assert_eq!(Request::from_frame(&f).unwrap(), (Id::Num(7), req));
@@ -428,8 +428,8 @@ pub(crate) fn request() -> impl Strategy<Value = Request> {
         ),
         any::<bool>().prop_map(|all| Request::ListSub(ListSub { all })),
         Just(Request::ListUnsub(NoParams {})),
-        (k(), prop::option::of(any::<u32>()), prop::option::of(any::<u64>()), any::<bool>())
-            .prop_map(|(key, history, since, osc)| Request::ThreadOpen(ThreadOpen { key, history, since, osc })),
+        (k(), prop::option::of(any::<u32>()), prop::option::of(any::<u64>()))
+            .prop_map(|(key, history, since)| Request::ThreadOpen(ThreadOpen { key, history, since })),
         kp().prop_map(Request::ThreadClose),
         (k(), any::<u64>()).prop_map(|(key, before)| Request::ThreadMore(ThreadMore { key, before })),
         (k(), s(), files()).prop_map(|(key, text, files)| Request::Send(Send { key, text, files })),

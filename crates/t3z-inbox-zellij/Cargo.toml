@@ -1,0 +1,16 @@
+[package]
+name = "t3z-inbox-zellij"
+description = "t3z's Zellij inbox: notifier panes in the session's inbox tab, jumps, bounce, mark-seen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+t3z-inbox.workspace = true
+t3z-model.workspace = true
+t3z-signals.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

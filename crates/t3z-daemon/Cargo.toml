@@ -13,11 +13,14 @@ t3z-mcp.workspace = true
 t3z-ops.workspace = true
 t3z-signals.workspace = true
 t3z-lifecycle.workspace = true
+t3z-inbox.workspace = true
+t3z-inbox-zellij.workspace = true
 base64 = "0.22"
 chrono = { workspace = true, features = ["clock"] }
 libc = "0.2"
 serde.workspace = true
 serde_json.workspace = true
+toml = { version = "0.8", default-features = false, features = ["parse"] }
 
 [dev-dependencies]
 t3z-mcp = { workspace = true, features = ["fake"] }

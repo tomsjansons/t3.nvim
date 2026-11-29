@@ -1,14 +1,12 @@
 //! t3z's pure attention engine: what a thread's state change means for an inbox.
 //!
 //! It knows nothing about Zellij. An inbox adapter turns each [`Attention`] into its own
-//! signals (for Zellij: OSC 133 turn marks and `777;notify`; see `t3z::zellij` today and
-//! `t3z-inbox-zellij` later).
+//! signals (for Zellij: OSC 133 turn marks and `777;notify`, in `t3z-inbox-zellij`). The
+//! [`inbox`] module holds the data the hub and an inbox exchange.
 //!
 //! - [`on_change`] is the stateless core: previous and new [`Snapshot`] in, attentions out.
 //! - [`Tracker`] keeps the previous snapshot per thread, raises one turn end per started turn,
 //!   and restores from a persisted [`Baseline`] without inventing turn ends it never saw start.
-//! - [`unopened`] is the board's rule for threads that have no pane of their own (they can't
-//!   carry turn marks, so they only get notifications).
 //!
 //! The mapping (kept from the old watcher):
 //! - `waiting` counts as `running`, `limited` as `needs_you` ("usage limit reached");
@@ -31,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use t3z_model::{State, ThreadKey};
 
-pub mod osc;
+pub mod inbox;
 
 /// What the engine needs to know about a thread at one moment.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -181,25 +179,6 @@ pub fn on_change(prev: Option<&Snapshot>, new: &Snapshot, ctx: &Ctx) -> Vec<Atte
         }
     }
     out
-}
-
-/// The board's rule for a thread without its own pane: notifications only, on a state change.
-/// `prev` is the state at the board's previous refresh (None: first sight, nothing raised).
-pub fn unopened(prev: Option<State>, new: &Snapshot, ctx: &Ctx) -> Vec<Attention> {
-    let Some(old) = prev else { return vec![] };
-    if old == new.state || ctx.seen {
-        return vec![];
-    }
-    let title = format!("T3: {}", new.title.as_deref().unwrap_or("thread"));
-    let notify = |body: &str| vec![Attention::NeedsYou { title: title.clone(), body: body.into() }];
-    match new.state {
-        State::NeedsYou => notify("the agent is asking you a question"),
-        State::Limited if !ctx.snoozed => notify("usage limit reached"),
-        State::Done | State::Failed if !ctx.snoozed && matches!(old, State::Running | State::Waiting) => {
-            notify(if new.state == State::Done { "reply ready" } else { "turn failed" })
-        }
-        _ => vec![],
-    }
 }
 
 /// One thread in a [`Baseline`].

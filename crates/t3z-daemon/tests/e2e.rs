@@ -10,7 +10,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use t3z_daemon::{bind, Conn, ConnectOpts, DaemonConfig, Exit, Handle, InboxSink, NullInbox, Sinks};
+use t3z_daemon::{bind, Conn, ConnectOpts, DaemonConfig, Exit, Handle, NullInbox, Sinks};
+use t3z_inbox::{EventSink, Inbox, InboxCaps, InboxContext, InboxEntry, InboxEvent};
 use t3z_model::{Get, ThreadKey};
 use t3z_proto::request::Role;
 use t3z_proto::Frame;
@@ -18,19 +19,33 @@ use t3z_signals::Attention;
 
 const T: Duration = Duration::from_secs(10);
 
-/// Inbox effects, as lines.
+/// Inbox effects, as lines; it can report events too.
 #[derive(Clone, Default)]
-struct Rec(Arc<Mutex<Vec<String>>>);
+struct Rec(Arc<Mutex<Vec<String>>>, Arc<Mutex<Option<EventSink>>>);
 
 impl Rec {
     fn lines(&self) -> Vec<String> {
         self.0.lock().unwrap().clone()
     }
+
+    fn report(&self, e: InboxEvent) {
+        let sink = self.1.lock().unwrap().clone().expect("started");
+        sink(e);
+    }
 }
 
-impl InboxSink for Rec {
-    fn track(&mut self, key: &ThreadKey, _label: &str) {
-        self.0.lock().unwrap().push(format!("track {key}"));
+impl Inbox for Rec {
+    fn start(&mut self, events: EventSink) {
+        *self.1.lock().unwrap() = Some(events);
+    }
+    fn context(&mut self, ctx: &InboxContext) {
+        self.0.lock().unwrap().push(format!("context {:?} {:?} {:?}", ctx.session, ctx.main_pane, ctx.panes));
+    }
+    fn track(&mut self, key: &ThreadKey, entry: &InboxEntry) {
+        self.0.lock().unwrap().push(format!("track {key} {}", entry.title));
+    }
+    fn caps(&self) -> InboxCaps {
+        InboxCaps::default()
     }
     fn signal(&mut self, key: &ThreadKey, a: &Attention) {
         self.0.lock().unwrap().push(format!("signal {key} {a:?}"));
@@ -357,11 +372,17 @@ fn restart_restores_the_baseline_without_repeating_signals() {
     fx.world(|w| w.set_status("t2", "failed", "r1"));
     let (d, rec) = start(&fx);
     let lists = fx.fake.calls_of("t3_thread_list").len();
-    wait_for(10.0, "t2's failure", || rec.lines().iter().any(|l| l == "signal L:t2 TurnEnd { ok: false }"));
+    // its notifier pane reconnects and gets the failure
+    let mut pane = zellij_client(&fx, Role::Pane, Some("L:t2"), 7);
+    pane.wait_event(T, |m, p| m == "osc" && p.st("data") == "\x1b]133;D;1\x07").expect("t2's failure");
     wait_for(10.0, "two more polls", || fx.fake.calls_of("t3_thread_list").len() >= lists + 2);
     let lines = rec.lines();
-    assert!(!lines.iter().any(|l| l.starts_with("signal L:t1")), "nothing new for t1: {lines:?}");
-    assert_eq!(lines.iter().filter(|l| l.starts_with("signal L:t2 TurnEnd")).count(), 1, "{lines:?}");
+    assert!(!lines.iter().any(|l| l.starts_with("signal L:t1") || l.starts_with("track")), "nothing new: {lines:?}");
+    let mut more = vec![];
+    while let Some(f) = pane.next_event(Duration::from_millis(300)) {
+        more.extend(note(&f).filter(|(m, _)| *m == "osc").map(|(_, p)| p.st("data").to_string()));
+    }
+    assert!(!more.iter().any(|d| d.starts_with("\x1b]133;D")), "once: {more:?}");
     d.stop(true);
     d.join();
 }
@@ -444,28 +465,48 @@ fn a_daemon_whose_socket_was_removed_stops_by_itself() {
     assert!(fx.cache().join("signals.json").exists(), "it saved its baseline first");
 }
 
+fn zellij_client(fx: &Fixture, role: Role, key: Option<&str>, pane: u32) -> Conn {
+    let mut o = ConnectOpts::new(fx.socket(), role);
+    o.spawn = None;
+    o.zellij = Some(t3z_proto::request::Zellij { session: "t3zt-e2e".into(), pane_id: pane });
+    o.key = key.map(|k| k.parse().unwrap());
+    t3z_daemon::connect_or_spawn(&o).expect("connect")
+}
+
 #[test]
-fn the_osc_recipient_gets_the_zellij_escapes() {
+fn the_notifier_pane_gets_the_zellij_escapes() {
     let fx = chat();
-    let (d, _) = start(&fx);
-    let mut c = client(&fx, Role::Aux);
-    c.call("thread.open", json!({"key": "L:t1", "osc": true}), T).unwrap();
-    until_text(&mut c, "L:t1", "hi there");
+    let (d, rec) = start(&fx);
+    let _main = zellij_client(&fx, Role::Main, None, 0);
+    let mut chat = client(&fx, Role::Aux);
+    chat.call("thread.open", json!({"key": "L:t1"}), T).unwrap();
+    until_text(&mut chat, "L:t1", "hi there");
+    let mut pane = zellij_client(&fx, Role::Pane, Some("L:t1"), 7);
+    wait_for(10.0, "the context", || rec.lines().iter().any(|l| l.contains("Some(0)") && l.contains("[7]")));
     fx.world(|w| w.set_status("t1", "running", "r2"));
-    let f = c
-        .wait_event(T, |m, p| m == "osc" && p.st("data") == "\x1b]133;C\x07")
-        .expect("a turn start ends with 133;C");
+    let f = pane.wait_event(T, |m, p| m == "osc" && p.st("data") == "\x1b]133;C\x07").expect("a turn start ends with 133;C");
     assert_eq!(note(&f).unwrap().1.st("key"), "L:t1");
-    // a second client that asks for the role doesn't get it while the first holds it
-    let mut c2 = client(&fx, Role::Aux);
-    c2.call("thread.open", json!({"key": "L:t1", "osc": true}), T).unwrap();
     fx.world(|w| w.set_status("t1", "completed", "r2"));
-    c.wait_event(T, |m, p| m == "osc" && p.st("data").starts_with("\x1b]133;D;")).expect("the turn end");
+    pane.wait_event(T, |m, p| m == "osc" && p.st("data").starts_with("\x1b]133;D;")).expect("the turn end");
+    // the chat never gets them
     let mut got = vec![];
-    while let Some(f) = c2.next_event(Duration::from_millis(300)) {
+    while let Some(f) = chat.next_event(Duration::from_millis(300)) {
         got.push(f);
     }
     assert!(!got.iter().filter_map(note).any(|(m, _)| m == "osc"), "{got:?}");
+    d.stop(true);
+    d.join();
+}
+
+#[test]
+fn an_inbox_jump_focuses_main() {
+    let fx = chat();
+    let (d, rec) = start(&fx);
+    let mut main = zellij_client(&fx, Role::Main, None, 0);
+    wait_for(10.0, "the context", || rec.lines().iter().any(|l| l.starts_with("context Some(\"t3zt-e2e\")")));
+    rec.report(InboxEvent::Activated("L:t1".parse().unwrap()));
+    let f = main.wait_event(T, |m, _| m == "focus").expect("focus");
+    assert_eq!(note(&f).unwrap().1.st("key"), "L:t1");
     d.stop(true);
     d.join();
 }

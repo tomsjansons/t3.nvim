@@ -10,6 +10,7 @@
 //! | `T3Z_TOKEN_FILE` | `~/.config/t3z/token` | the MCP token |
 //! | `T3Z_CACHE_DIR` | `~/.cache/t3z` | baseline, journal, image map, remote image cache, log |
 //! | `T3Z_T3_SETTINGS` | `~/.t3/userdata/settings.json` | T3's user settings (`snoozePresets`) |
+//! | `T3Z_CONFIG` | `~/.config/t3z/t3z.toml` | t3z's settings (`inbox = [...]`) |
 //! | `T3Z_HOSTS_FILE` | `~/.config/t3z/hosts.json` | SSH hosts of linked machines |
 //! | `T3Z_SPOOL_DIR` | `$XDG_RUNTIME_DIR/t3z/spool` (else `<cache>/spool`) | where `data_b64` attachments are written |
 //! | `T3Z_DONE` | `needs-you` | `done`: finished turns are reported as done |
@@ -41,6 +42,8 @@ pub struct DaemonConfig {
     pub t3_settings: PathBuf,
     /// `hosts.json`.
     pub hosts_file: PathBuf,
+    /// `t3z.toml` (`inbox = [...]`).
+    pub config_file: PathBuf,
     /// Where `data_b64` attachments are spooled (mode 700, files 600).
     pub spool_dir: PathBuf,
     /// The version the daemon speaks (hellos must match it).
@@ -157,6 +160,7 @@ impl DaemonConfig {
             server_url: None,
             t3_settings: cache_dir.join("t3-settings.json"),
             hosts_file: cache_dir.join("hosts.json"),
+            config_file: cache_dir.join("t3z.toml"),
             spool_dir: cache_dir.join("spool"),
             cache_dir,
             version: build_version(),
@@ -184,6 +188,7 @@ impl DaemonConfig {
         c.server_url = std::env::var("T3Z_SERVER_URL").ok().filter(|s| !s.is_empty());
         c.t3_settings = env_path("T3Z_T3_SETTINGS").unwrap_or_else(|| t3z_mcp::paths::t3_home().join("userdata/settings.json"));
         c.hosts_file = env_path("T3Z_HOSTS_FILE").unwrap_or_else(t3z_ops::remote::hosts_file);
+        c.config_file = env_path("T3Z_CONFIG").unwrap_or_else(|| t3z_mcp::paths::conf_dir().join("t3z.toml"));
         c.spool_dir = env_path("T3Z_SPOOL_DIR").unwrap_or_else(|| default_spool(&c.cache_dir));
         if let (true, Ok(v)) = (testing(), std::env::var("T3Z_SERVE_VERSION")) {
             c.version = v;

@@ -110,9 +110,11 @@ impl<Tz: TimeZone> Hub<Tz> {
             self.clients.values().filter_map(|c| c.hello()?.zellij.as_ref().map(|z| z.pane_id)).collect();
         self.pane_active.retain(|p, _| panes.contains(p));
         self.refresh_seen();
+        self.refresh_context();
     }
 
-    /// Stop every stream to a client: its list subscription, its chats, its OSC roles.
+    /// Stop every stream to a client: its list subscription, its chats (a pane's OSC role
+    /// stays: it is the pane's whole purpose, and it re-syncs on reconnect).
     pub(crate) fn drop_streams(&mut self, client: ClientId) {
         let Some(c) = self.clients.get_mut(&client) else { return };
         c.list = None;
@@ -120,7 +122,6 @@ impl<Tz: TimeZone> Hub<Tz> {
         for k in keys {
             self.unsubscribe(client, &k);
         }
-        self.osc_forget_opens(client);
     }
 
     /// Queue a frame for a client. `force` frames (replies, resets) skip the soft limit.

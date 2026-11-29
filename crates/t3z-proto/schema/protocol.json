@@ -831,7 +831,7 @@
       "type": "object"
     },
     "Osc": {
-      "description": "`osc`: an escape sequence for the pane that shows this thread.",
+      "description": "`osc`: an escape sequence for the thread's notifier pane to write to its terminal.",
       "properties": {
         "data": {
           "description": "The escape sequence to write to the terminal, as is.",
@@ -1427,7 +1427,7 @@
       "type": "object"
     },
     "Role": {
-      "description": "Who is connecting. Decides which events a client gets (`focus` goes to `main`, `osc` to the\nkey's OSC recipient, …).",
+      "description": "Who is connecting. Decides which events a client gets (`focus` goes to `main`, `osc` to the\nkey's notifier pane, …).",
       "oneOf": [
         {
           "const": "main",
@@ -1688,6 +1688,13 @@
           },
           "type": "array"
         },
+        "exe": {
+          "description": "The t3z executable it runs.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "followed": {
           "description": "Followed threads.",
           "format": "uint32",
@@ -1768,11 +1775,6 @@
         "key": {
           "description": "The thread.",
           "type": "string"
-        },
-        "osc": {
-          "default": false,
-          "description": "Ask to be the key's `osc` recipient (transitional layout: the chat's own pane).",
-          "type": "boolean"
         },
         "since": {
           "description": "Resume after this `seq` instead of replaying everything (after a reconnect).",
@@ -1880,6 +1882,13 @@
     "Welcome": {
       "description": "`hello`'s result.",
       "properties": {
+        "exe": {
+          "description": "The t3z executable the daemon runs (a client of an older build can re-run itself as it).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "pid": {
           "description": "The daemon's process id.",
           "format": "uint32",

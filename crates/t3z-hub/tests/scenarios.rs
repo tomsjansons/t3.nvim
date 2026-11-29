@@ -24,8 +24,8 @@ fn setup() -> H {
     h
 }
 
-fn open(h: &mut H, client: u64, since: Option<u64>, osc: bool) -> Vec<Effect> {
-    let mut p = json!({"key": "L:t1", "osc": osc});
+fn open(h: &mut H, client: u64, since: Option<u64>) -> Vec<Effect> {
+    let mut p = json!({"key": "L:t1"});
     if let Some(s) = since {
         p["since"] = s.into();
     }
@@ -43,7 +43,7 @@ fn two_clients_share_one_follower_and_replay() {
     let mut h = setup();
     h.connect(1, Role::Main);
     h.connect(2, Role::Aux);
-    let e1 = events_to(&open(&mut h, 1, None, false), 1);
+    let e1 = events_to(&open(&mut h, 1, None), 1);
     assert!(matches!(&e1[0], Event::Reset(r) if r.key == Some(key("L", "t1"))));
     assert!(e1.iter().any(|e| matches!(e, Event::Meta(m) if m.title.as_deref() == Some("title t1") && m.machine == "here")));
     let lines = appended(&e1, &key("L", "t1"));
@@ -51,7 +51,7 @@ fn two_clients_share_one_follower_and_replay() {
     assert!(e1.iter().any(|e| matches!(e, Event::State(s) if s.state == State::Done)));
     let reads_before = h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_read")).count();
 
-    let eff2 = open(&mut h, 2, None, false);
+    let eff2 = open(&mut h, 2, None);
     let e2 = events_to(&eff2, 2);
     // the second client gets the same chat from the backlog, with the same seqs, no new reads
     assert_eq!(e2[1..], e1[1..]);
@@ -65,8 +65,8 @@ fn resume_with_since_sends_only_what_was_missed() {
     let mut h = setup();
     h.connect(1, Role::Main);
     h.connect(2, Role::Aux);
-    let e1 = events_to(&open(&mut h, 1, None, false), 1);
-    open(&mut h, 2, None, false);
+    let e1 = events_to(&open(&mut h, 1, None), 1);
+    open(&mut h, 2, None);
     let last = *seqs(&e1).iter().max().unwrap();
     h.gone(1);
     // a new item while client 1 is away; client 2 keeps the follower polling
@@ -76,7 +76,7 @@ fn resume_with_since_sends_only_what_was_missed() {
     assert!(appended(&e2, &key("L", "t1")).iter().any(|l| l.contains("while you were away")));
 
     h.connect(3, Role::Main);
-    let e3 = events_to(&open(&mut h, 3, Some(last), false), 3);
+    let e3 = events_to(&open(&mut h, 3, Some(last)), 3);
     assert!(!e3.iter().any(|e| matches!(e, Event::Reset(_))), "{e3:?}");
     assert_eq!(appended(&e3, &key("L", "t1")), appended(&e2, &key("L", "t1")));
     assert!(seqs(&e3).iter().all(|s| *s > last));
@@ -87,7 +87,7 @@ fn resume_with_since_sends_only_what_was_missed() {
     h.advance(31);
     assert!(h.hub.followed().is_empty());
     h.connect(4, Role::Main);
-    let e4 = events_to(&open(&mut h, 4, Some(last), false), 4);
+    let e4 = events_to(&open(&mut h, 4, Some(last)), 4);
     assert!(matches!(&e4[0], Event::Reset(r) if r.key.is_some()));
     assert!(appended(&e4, &key("L", "t1")).iter().any(|l| l.contains("hello")));
     assert!(seqs(&e4[1..]).iter().all(|s| *s > last), "seq never goes back for a key");
@@ -97,7 +97,7 @@ fn resume_with_since_sends_only_what_was_missed() {
 fn stale_read_after_close_and_reopen_is_dropped() {
     let mut h = setup();
     h.connect(1, Role::Main);
-    open(&mut h, 1, None, false);
+    open(&mut h, 1, None);
     h.advance(5);
     let old = h.take("t3_thread_read"); // the next poll, left hanging
     h.req_json(1, "thread.close", json!({"key": "L:t1"}));
@@ -125,7 +125,7 @@ fn queue_overflow_drops_streams_and_resets() {
     h.connect(1, Role::Main);
     h.req_json(1, "list.sub", json!({}));
     h.input(InputKind::ClientDrained { client: 1, frames: 100, bytes: 1 << 30 });
-    let eff = open(&mut h, 1, None, false);
+    let eff = open(&mut h, 1, None);
     let evs = events_to(&eff, 1);
     let resets: Vec<_> = evs.iter().filter(|e| matches!(e, Event::Reset(r) if r.key.is_none())).collect();
     assert_eq!(resets.len(), 1, "{evs:?}");
@@ -174,27 +174,117 @@ fn set_status(h: &mut H, tid: &str, status: &str, run: &str, secs: i64) {
 }
 
 #[test]
-fn exactly_one_osc_recipient_reassigned_on_close() {
+fn exactly_one_osc_recipient_the_pane_reassigned_when_it_goes() {
     let mut h = H::with(osc_cfg);
     h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
     h.envs(vec![local()]);
     h.serve();
     h.connect(1, Role::Main);
-    h.connect(2, Role::Aux);
-    open(&mut h, 1, None, true);
-    open(&mut h, 2, None, true);
+    open(&mut h, 1, None);
+    h.connect_with(2, Role::Pane, Some(key("L", "t1")), Some(5));
+    h.connect_with(3, Role::Pane, Some(key("L", "t1")), Some(6));
     set_status(&mut h, "t1", "running", "r2", 10);
     h.advance(3);
     let eff = h.serve();
-    assert_eq!(osc_to(&eff, 1), ["TurnStart"]);
-    assert!(osc_to(&eff, 2).is_empty());
+    assert_eq!(osc_to(&eff, 2), ["TurnStart"]);
+    assert!(osc_to(&eff, 1).is_empty(), "a chat never gets escapes");
+    assert!(osc_to(&eff, 3).is_empty());
 
-    h.req_json(1, "thread.close", json!({"key": "L:t1"}));
+    h.gone(2);
     set_status(&mut h, "t1", "failed", "r2", 20);
     h.advance(3);
     let eff = h.serve();
+    assert_eq!(osc_to(&eff, 3), ["TurnEnd(false)"]);
+}
+
+#[test]
+fn a_thread_open_never_claims_the_escapes() {
+    let mut h = H::with(osc_cfg);
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Aux);
+    // an old client still asking for them: the field is ignored
+    h.req_json(1, "thread.open", json!({"key": "L:t1", "osc": true}));
+    set_status(&mut h, "t1", "running", "r2", 10);
+    h.advance(3);
+    let eff = h.serve();
     assert!(osc_to(&eff, 1).is_empty());
-    assert_eq!(osc_to(&eff, 2), ["TurnEnd(false)"]);
+    assert_eq!(inbox(&eff), ["track L:t1", "signal L:t1 TurnStart"]);
+}
+
+#[test]
+fn escapes_wait_for_the_new_pane() {
+    let mut h = H::with(osc_cfg);
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect_with(1, Role::Main, None, Some(9));
+    set_status(&mut h, "t1", "running", "r2", 10);
+    h.advance(3);
+    let eff = h.serve();
+    assert_eq!(inbox(&eff), ["track L:t1", "signal L:t1 TurnStart"]);
+    let entry = eff.iter().find_map(|e| match e {
+        Effect::InboxTrack { entry, .. } => Some(entry.clone()),
+        _ => None,
+    });
+    let entry = entry.unwrap();
+    assert_eq!((entry.state, entry.machine.as_deref(), entry.tag.as_str()), (State::Running, None, key("L", "t1").tag().as_str()));
+    assert_eq!(h.hub.osc_pending(&key("L", "t1")), 1);
+    // the pane made for it says hello: what waited goes out to it
+    let eff = h.connect_with(2, Role::Pane, Some(key("L", "t1")), Some(5));
+    assert_eq!(osc_to(&eff, 2), ["TurnStart"]);
+    assert_eq!(h.hub.osc_pending(&key("L", "t1")), 0);
+    let ctx = eff.iter().find_map(|e| match e {
+        Effect::InboxContext(c) => Some(c.clone()),
+        _ => None,
+    });
+    assert_eq!(ctx.unwrap().panes.get(&key("L", "t1")), Some(&vec![5]));
+}
+
+#[test]
+fn a_clear_drops_waiting_notifications() {
+    let mut h = H::with(osc_cfg);
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
+    h.envs(vec![local()]);
+    h.serve();
+    set_status(&mut h, "t1", "running", "r2", 10);
+    h.advance(3);
+    h.serve();
+    // the user opens it and looks while the pane is still starting
+    h.connect_with(1, Role::Main, None, Some(9));
+    h.req_json(1, "viewing", json!({"key": "L:t1", "focused": true}));
+    set_status(&mut h, "t1", "completed", "r2", 30);
+    h.advance(3);
+    let eff = h.serve();
+    assert!(inbox(&eff).contains(&"signal L:t1 Clear".to_string()), "{:?}", inbox(&eff));
+    let eff = h.connect_with(2, Role::Pane, Some(key("L", "t1")), Some(5));
+    let got = osc_to(&eff, 2);
+    assert!(!got.iter().any(|a| a.starts_with("NeedsYou")), "{got:?}");
+    assert_eq!(got.first().map(String::as_str), Some("TurnStart"));
+    assert!(inbox(&eff).contains(&"seen L:t1".to_string()), "seen again once it landed");
+}
+
+#[test]
+fn the_inbox_context_follows_the_hellos() {
+    let mut h = H::new();
+    let ctx = |eff: &[Effect]| {
+        eff.iter().rev().find_map(|e| match e {
+            Effect::InboxContext(c) => Some(c.clone()),
+            _ => None,
+        })
+    };
+    let eff = h.connect_with(1, Role::Main, None, Some(3));
+    let c = ctx(&eff).unwrap();
+    assert_eq!((c.session.as_deref(), c.main_pane, c.home_pane), (Some("s"), Some(3), None));
+    assert_eq!(c.viewers.iter().copied().collect::<Vec<_>>(), [3]);
+    let c = ctx(&h.connect_with(2, Role::Inbox, None, Some(7))).unwrap();
+    assert_eq!((c.main_pane, c.home_pane), (Some(3), Some(7)));
+    assert!(ctx(&h.connect(4, Role::Cli)).is_none(), "unchanged: not sent again");
+    let c = ctx(&h.gone(1)).unwrap();
+    assert_eq!((c.session.as_deref(), c.main_pane, c.home_pane), (Some("s"), None, Some(7)));
+    let c = ctx(&h.gone(2)).unwrap();
+    assert_eq!(c, t3z_hub::io::InboxContext::default());
 }
 
 #[test]
@@ -211,13 +301,26 @@ fn restart_against_baseline_raises_no_done() {
     let eff = h.serve();
     let sig = inbox(&eff);
     assert!(!sig.iter().any(|s| s.contains("TurnEnd(true)")), "{sig:?}");
-    // a failure while down still shows
-    let mut h = H::new();
+    // a failure while down still shows: on its pane when that reconnects
+    let mut h = H::with(osc_cfg);
     h.input(InputKind::Restore { baseline: tr.baseline(), journal: ActionJournal::new() });
     h.t3.threads.insert("L".into(), vec![row("t1", "failed", "r1", t0())]);
     h.envs(vec![local()]);
     let sig = inbox(&h.serve());
-    assert!(sig.contains(&"signal L:t1 TurnEnd(false)".to_string()), "{sig:?}");
+    assert!(!sig.iter().any(|s| s.starts_with("track")), "its old pane is awaited: {sig:?}");
+    let eff = h.connect_with(1, Role::Pane, Some(k.clone()), Some(4));
+    assert_eq!(osc_to(&eff, 1), ["TurnEnd(false)"]);
+    // or on a new pane when it doesn't come back in time
+    let mut h = H::with(osc_cfg);
+    h.input(InputKind::Restore { baseline: tr.baseline(), journal: ActionJournal::new() });
+    h.t3.threads.insert("L".into(), vec![row("t1", "failed", "r1", t0())]);
+    h.envs(vec![local()]);
+    h.serve();
+    let mut eff = h.advance(25);
+    eff.extend(h.serve());
+    assert_eq!(inbox(&eff), ["track L:t1"]);
+    let eff = h.connect_with(1, Role::Pane, Some(k.clone()), Some(4));
+    assert_eq!(osc_to(&eff, 1), ["TurnEnd(false)"]);
 }
 
 #[test]
@@ -868,7 +971,7 @@ fn reads_of(h: &H, tid: &str) -> usize {
 fn follower_and_list_recover_after_a_dropped_result() {
     let mut h = setup();
     h.connect(1, Role::Main);
-    open(&mut h, 1, None, false);
+    open(&mut h, 1, None);
     h.connect(9, Role::Aux);
     h.req_json(9, "list.sub", json!({}));
     h.advance(3);
@@ -925,7 +1028,7 @@ fn sent_images_show_with_the_message_and_map_changes_rerender() {
     let k = t3z_render::text_key("t1", "hello");
     h.input(InputKind::ImageMap { map: json!({"by_text": {k: ["/pics/h.png"]}, "by_remote": {}}) });
     h.connect(2, Role::Aux);
-    let e2 = events_to(&open(&mut h, 2, None, false), 2);
+    let e2 = events_to(&open(&mut h, 2, None), 2);
     assert!(appended(&e2, &key("L", "t1")).contains(&"![image](/pics/h.png)".to_string()), "{:?}", appended(&e2, &key("L", "t1")));
 }
 
@@ -1149,13 +1252,13 @@ fn verbose_is_per_client() {
     h.serve();
     h.connect(1, Role::Main);
     h.connect(2, Role::Aux);
-    open(&mut h, 1, None, false);
-    open(&mut h, 2, None, false);
+    open(&mut h, 1, None);
+    open(&mut h, 2, None);
     let eff = h.req_json(2, "verbose", json!({"key": "L:t1", "on": true}));
     assert!(events_to(&eff, 2).iter().any(|e| matches!(e, Event::Info(m) if m.msg == "verbose on")));
     // reopening replays at each client's own verbosity
-    let e1 = events_to(&open(&mut h, 1, None, false), 1);
-    let e2 = events_to(&open(&mut h, 2, None, false), 2);
+    let e1 = events_to(&open(&mut h, 1, None), 1);
+    let e2 = events_to(&open(&mut h, 2, None), 2);
     assert!(!appended(&e1, &key("L", "t1")).iter().any(|l| l.contains("deep thoughts")));
     assert!(appended(&e2, &key("L", "t1")).iter().any(|l| l.contains("deep thoughts")), "{e2:?}");
 }
@@ -1164,7 +1267,7 @@ fn verbose_is_per_client() {
 fn settled_once_then_unsettle_clears_it() {
     let mut h = setup();
     h.connect(1, Role::Main);
-    open(&mut h, 1, None, false);
+    open(&mut h, 1, None);
     let settled = |h: &H| h.log.iter().filter(|e| matches!(e, Effect::Send { client: 1, frame } if frame.method() == Some("settled"))).count();
     {
         let r = &mut h.t3.threads.get_mut("L").unwrap()[0];
@@ -1192,7 +1295,7 @@ fn settled_once_then_unsettle_clears_it() {
 fn a_send_polls_fast_and_idle_chats_slowly() {
     let mut h = setup();
     h.connect(1, Role::Main);
-    open(&mut h, 1, None, false);
+    open(&mut h, 1, None);
     let base = reads_of(&h, "t1");
     for _ in 0..9 {
         h.advance(1);
@@ -1213,7 +1316,7 @@ fn a_send_polls_fast_and_idle_chats_slowly() {
 fn poll_errors_are_reported_first_and_every_twentieth() {
     let mut h = setup();
     h.connect(1, Role::Main);
-    open(&mut h, 1, None, false);
+    open(&mut h, 1, None);
     h.t3.read_fail = Some(t3z_hub::ErrorInfo::new(ErrorKind::Transport, "relay down"));
     let mut errors = 0;
     for _ in 0..40 {
@@ -1307,7 +1410,7 @@ fn a_failed_environment_list_answers_parked_requests_and_tells_the_user() {
 fn followers_take_their_machine_from_a_later_list() {
     let mut h = setup();
     h.connect(1, Role::Main);
-    let eff = open(&mut h, 1, None, false);
+    let eff = open(&mut h, 1, None);
     assert!(events_to(&eff, 1).iter().any(|e| matches!(e, Event::Meta(m) if m.machine == "here")));
     // the machine is relabelled
     h.envs(vec![Env { label: "renamed".into(), ..local() }]);
@@ -1317,4 +1420,115 @@ fn followers_take_their_machine_from_a_later_list() {
     let eff = h.serve();
     let evs: Vec<Event> = [events_to(&eff, 1), events_to(&h.log, 1)].concat();
     assert!(evs.iter().any(|e| matches!(e, Event::Meta(m) if m.machine == "renamed")), "{evs:?}");
+}
+
+fn busy_baseline() -> t3z_signals::Baseline {
+    let k = key("L", "t1");
+    let mut tr = Tracker::new();
+    let ctx = Ctx { seen: false, snoozed: false, done_mode: DoneMode::NeedsYou, now: t0() };
+    tr.observe(&k, Snapshot { state: State::Running, run_id: Some("r1".into()), title: None }, &ctx);
+    tr.baseline()
+}
+
+#[test]
+fn a_busy_threads_pane_rehello_within_the_grace_gets_what_waited() {
+    let k = key("L", "t1");
+    let mut h = H::with(osc_cfg);
+    h.input(InputKind::Restore { baseline: busy_baseline(), journal: ActionJournal::new() });
+    h.t3.threads.insert("L".into(), vec![row("t1", "failed", "r1", t0())]);
+    h.envs(vec![local()]);
+    assert!(inbox(&h.serve()).is_empty(), "nothing yet: its pane is awaited");
+    assert_eq!(h.hub.osc_pending(&k), 1);
+    h.advance(10);
+    let eff = h.connect_with(1, Role::Pane, Some(k.clone()), None);
+    assert_eq!(osc_to(&eff, 1), ["TurnEnd(false)"]);
+    // the inbox hears it too (the re-adopted entry shows a failure)
+    assert_eq!(inbox(&eff), ["signal L:t1 TurnEnd(false)"]);
+    let mut eff = h.advance(15);
+    eff.extend(h.serve());
+    assert!(!inbox(&eff).iter().any(|s| s.starts_with("track")), "its pane came back: {:?}", inbox(&eff));
+}
+
+#[test]
+fn a_busy_threads_pane_rehello_adopts_without_a_new_entry() {
+    let k = key("L", "t1");
+    let mut h = H::with(osc_cfg);
+    h.input(InputKind::Restore { baseline: busy_baseline(), journal: ActionJournal::new() });
+    h.connect_with(1, Role::Pane, Some(k.clone()), Some(3));
+    h.t3.threads.insert("L".into(), vec![row("t1", "failed", "r1", t0())]);
+    h.envs(vec![local()]);
+    let eff = h.serve();
+    assert_eq!(inbox(&eff), ["signal L:t1 TurnEnd(false)"], "no InboxTrack");
+    assert_eq!(osc_to(&eff, 1), ["TurnEnd(false)"]);
+}
+
+#[test]
+fn past_the_grace_nothing_worth_showing_is_forgotten() {
+    let mut h = H::with(osc_cfg);
+    h.input(InputKind::Restore { baseline: busy_baseline(), journal: ActionJournal::new() });
+    // still the same turn: nothing raised while its pane is awaited
+    h.t3.threads.insert("L".into(), vec![row("t1", "running", "r1", t0())]);
+    h.envs(vec![local()]);
+    h.serve();
+    let mut eff = h.advance(25);
+    eff.extend(h.serve());
+    assert!(inbox(&eff).is_empty(), "{:?}", inbox(&eff));
+    // what comes next makes a new entry (the reply-ready notification opens one)
+    set_status(&mut h, "t1", "completed", "r1", 30);
+    let mut eff = h.advance(3);
+    eff.extend(h.serve());
+    let sig = inbox(&eff);
+    assert_eq!(sig.first().map(String::as_str), Some("track L:t1"), "{sig:?}");
+}
+
+#[test]
+fn waiting_escapes_are_bounded() {
+    let mut h = H::with(osc_cfg);
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r0", t0())]);
+    h.envs(vec![local()]);
+    h.serve();
+    // many turns while no pane connects
+    for i in 1..30 {
+        set_status(&mut h, "t1", "running", &format!("r{i}"), i * 20);
+        h.advance(3);
+        h.serve();
+        set_status(&mut h, "t1", "failed", &format!("r{i}"), i * 20 + 10);
+        h.advance(3);
+        h.serve();
+    }
+    assert_eq!(h.hub.osc_pending(&key("L", "t1")), t3z_hub::PENDING_CAP);
+    let eff = h.connect_with(1, Role::Pane, Some(key("L", "t1")), None);
+    let got = osc_to(&eff, 1);
+    assert_eq!(got.len(), t3z_hub::PENDING_CAP);
+    assert_eq!(got.last().map(String::as_str), Some("TurnEnd(false)"), "the latest kept");
+}
+
+#[test]
+fn the_recipient_is_the_pane_in_the_inbox_session() {
+    let k = key("L", "t1");
+    let mut h = H::with(osc_cfg);
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
+    h.envs(vec![local()]);
+    h.serve();
+    // a leftover pane from another session first, then this session's
+    h.input(InputKind::ClientConnected { client: 1 });
+    let hello = |pane: u32, sess: &str, key: Option<t3z_model::ThreadKey>, role: Role| t3z_proto::Request::Hello(t3z_proto::Hello {
+        role,
+        version: harness::VERSION.into(),
+        protocol: t3z_proto::PROTOCOL_VERSION,
+        pid: 1,
+        zellij: Some(t3z_proto::request::Zellij { session: sess.into(), pane_id: pane }),
+        key,
+    });
+    h.req(1, hello(4, "old", Some(k.clone()), Role::Pane));
+    h.input(InputKind::ClientConnected { client: 2 });
+    h.req(2, hello(5, "s", Some(k.clone()), Role::Pane));
+    h.input(InputKind::ClientConnected { client: 3 });
+    h.req(3, hello(1, "s", None, Role::Inbox));
+    assert_eq!(h.hub.osc_recipients(), vec![(k.clone(), 2)]);
+    set_status(&mut h, "t1", "running", "r2", 10);
+    h.advance(3);
+    let eff = h.serve();
+    assert_eq!(osc_to(&eff, 2), ["TurnStart"]);
+    assert!(osc_to(&eff, 1).is_empty());
 }

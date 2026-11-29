@@ -14,7 +14,7 @@ use t3z_proto::{ErrorKind, Event};
 enum Step {
     Connect(u64, u8),
     Gone(u64),
-    Open { c: u64, k: u8, since: Option<u8>, osc: bool },
+    Open { c: u64, k: u8, since: Option<u8> },
     Close { c: u64, k: u8 },
     ListSub { c: u64, all: bool },
     Viewing { c: u64, k: u8, focused: bool },
@@ -44,7 +44,7 @@ fn step() -> impl Strategy<Value = Step> {
     prop_oneof![
         (c.clone(), 0u8..5).prop_map(|(c, r)| Step::Connect(c, r)),
         c.clone().prop_map(Step::Gone),
-        (c.clone(), k.clone(), proptest::option::of(0u8..30), any::<bool>()).prop_map(|(c, k, since, osc)| Step::Open { c, k, since, osc }),
+        (c.clone(), k.clone(), proptest::option::of(0u8..30)).prop_map(|(c, k, since)| Step::Open { c, k, since }),
         (c.clone(), k.clone()).prop_map(|(c, k)| Step::Close { c, k }),
         (c.clone(), any::<bool>()).prop_map(|(c, all)| Step::ListSub { c, all }),
         (c.clone(), k.clone(), any::<bool>()).prop_map(|(c, k, focused)| Step::Viewing { c, k, focused }),
@@ -167,8 +167,8 @@ impl World {
                 self.last.retain(|(cl, _), _| *cl != c);
                 self.h.gone(c)
             }
-            Step::Open { c, k, since, osc } if live(&c) => {
-                let mut p = json!({"key": World::key(k), "osc": osc});
+            Step::Open { c, k, since } if live(&c) => {
+                let mut p = json!({"key": World::key(k)});
                 if let Some(s) = since {
                     p["since"] = s.into();
                 }

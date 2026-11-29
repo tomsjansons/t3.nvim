@@ -8,7 +8,7 @@ use serde_json::{Map, Value};
 use t3z_model::ThreadKey;
 
 /// Who is connecting. Decides which events a client gets (`focus` goes to `main`, `osc` to the
-/// key's OSC recipient, …).
+/// key's notifier pane, …).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
@@ -92,9 +92,6 @@ pub struct ThreadOpen {
     /// Resume after this `seq` instead of replaying everything (after a reconnect).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since: Option<u64>,
-    /// Ask to be the key's `osc` recipient (transitional layout: the chat's own pane).
-    #[serde(default)]
-    pub osc: bool,
 }
 
 /// `thread.more`: scroll back past the initial history.
