@@ -58,6 +58,9 @@ pub struct EnvStatus {
     /// It runs an older T3 that t3z reads project by project.
     #[serde(default)]
     pub legacy: bool,
+    /// Its first listing hasn't come back yet.
+    #[serde(default)]
+    pub loading: bool,
 }
 
 /// `envs`.

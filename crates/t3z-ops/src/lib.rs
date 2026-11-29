@@ -17,7 +17,7 @@ pub mod uploads;
 pub use files::{expand_user, FileSpec, Kind, Prepared};
 pub use images::{remote_cache_path, text_key, ImageMap};
 pub use remote::{shell_quote, ssh_host, RemoteFiles, SshRemoteFiles, MAX_FETCH};
-pub use send::{send_with_files, SendCtx};
+pub use send::{launch_with_files, send_with_files, stage_files, SendCtx, Staged};
 pub use uploads::{PreparedUpload, T3Uploads, Uploads};
 
 #[cfg(test)]

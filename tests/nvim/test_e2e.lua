@@ -4,6 +4,9 @@
 local T = dofile(vim.fn.fnamemodify(debug.getinfo(1, "S").source:sub(2), ":p:h") .. "/helpers.lua")
 local client = require("t3.client")
 local t3 = require("t3")
+local app = require("t3.app")
+local list = require("t3.list")
+vim.cmd("runtime plugin/t3.lua")
 
 local BIN, FAKE = vim.env.T3Z_E2E_BIN, vim.env.T3Z_E2E_FAKE
 if not (BIN and FAKE and vim.fn.executable(BIN) == 1 and vim.fn.executable(FAKE) == 1) then
@@ -13,6 +16,8 @@ end
 
 local procs = {}
 T.after_each = function()
+  vim.cmd("stopinsert")
+  app.reset()
   for _, chat in pairs(t3._chats()) do
     for _, b in ipairs({ chat.tbuf, chat.ibuf }) do
       if vim.api.nvim_buf_is_valid(b) then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
@@ -47,11 +52,11 @@ end
 --- A fake T3 and a real daemon on a socket in a temp dir.
 local function start(items, status)
   local dir = T.tmpdir()
-  local env = { dir = dir, world = dir .. "/world.json", sock = dir .. "/sock" }
+  local env = { dir = dir, world = dir .. "/world.json", sock = dir .. "/sock", calls = dir .. "/calls.jsonl" }
   write_world(env.world, items, status)
   vim.fn.writefile({ "tok-e2e" }, dir .. "/token")
   local origin
-  local fake = vim.system({ FAKE, "--token", "tok-e2e", "--world", env.world }, {
+  local fake = vim.system({ FAKE, "--token", "tok-e2e", "--world", env.world, "--log", env.calls }, {
     stdin = true,
     stdout = function(_, data) if data and not origin then origin = data:match("(http://%S+)") end end,
   })
@@ -140,6 +145,47 @@ T.test("the daemon dies and comes back: the chat reconnects and replays once", f
   T.eq(chat.client.state, "up")
   T.eq(count(chat, "hi there"), 1, "replayed, not doubled: " .. vim.inspect(T.lines(chat.tbuf)))
   T.eq(count(chat, "hello from e2e"), 1)
+  no_errors(notes)
+end)
+
+--- The state-changing calls the fake T3 got.
+local function fake_calls(env)
+  local out = {}
+  for _, l in ipairs(vim.fn.filereadable(env.calls) == 1 and vim.fn.readfile(env.calls) or {}) do
+    table.insert(out, vim.json.decode(l))
+  end
+  return out
+end
+
+T.test(":T3 shows the fake T3's threads, and s settles through the real daemon", function()
+  local env = start(world_items())
+  local notes = T.capture_notify()
+  vim.cmd("T3")
+  T.wait(function() return list.line_of("L:t1") ~= nil end, "the list row", 15000)
+  local lines = T.lines(list.buf)
+  T.eq(lines[1], " DONE")
+  T.match(lines[2], "^ ✓ e2e thr.* proj · %d+s$")
+  T.eq(vim.api.nvim_get_current_win(), app.list_win)
+  -- <CR> opens it: the chat shows the transcript, the reply has focus
+  vim.api.nvim_win_set_cursor(app.list_win, { list.line_of("L:t1"), 0 })
+  vim.api.nvim_feedkeys(vim.keycode("<CR>"), "mx", false)
+  T.wait(function() return t3._chats()["L:t1"] ~= nil end, "the chat")
+  local chat = t3._chats()["L:t1"]
+  T.wait(function() return count(chat, "hi there") > 0 end, "the transcript", 15000)
+  T.eq(vim.api.nvim_get_current_win(), app.reply_win)
+  vim.cmd("stopinsert")
+  -- s in the list settles through the real daemon
+  vim.api.nvim_set_current_win(app.list_win)
+  vim.api.nvim_win_set_cursor(app.list_win, { list.line_of("L:t1"), 0 })
+  vim.api.nvim_feedkeys("s", "mx", false)
+  T.wait(function()
+    for _, c in ipairs(fake_calls(env)) do
+      if c.tool == "t3_thread_organize" then return true end
+    end
+  end, "the settle at the fake", 15000)
+  local c = fake_calls(env)[1]
+  T.eq({ c.tool, c.args.action, c.args.threadId }, { "t3_thread_organize", "settle", "t1" })
+  T.wait(function() return T.notified(notes, "settled: e2e thread") end, "the daemon's note")
   no_errors(notes)
 end)
 

@@ -24,7 +24,7 @@ pub struct World {
     pub threads: Vec<Obj>,
     /// Thread id → transcript items.
     pub items: HashMap<String, Vec<Value>>,
-    /// Messages sent (`t3_thread_send` / `t3_thread_send_attachments` args).
+    /// Messages sent (`t3_thread_send` / `t3_thread_send_attachments` / `t3_thread_launch` args).
     pub sent: Vec<(String, Obj)>,
     /// Reads take this long (a slow server).
     pub read_delay: Option<Duration>,
@@ -104,6 +104,11 @@ pub fn install(fake: &FakeMcp, world: Arc<Mutex<World>>) {
         let page: Vec<Value> = items.iter().filter(|i| i.i("position") > after).take(limit).cloned().collect();
         let more = items.iter().filter(|i| i.i("position") > after).count() > page.len();
         ToolReply::Ok(json!({"thread": thread, "items": page, "hasMore": more}))
+    });
+    let w = world.clone();
+    fake.on("t3_thread_launch", move |args| {
+        lock(&w).sent.push(("t3_thread_launch".to_string(), args.clone()));
+        ToolReply::Ok(json!({"threadId": "t-new"}))
     });
     for tool in ["t3_thread_send", "t3_thread_send_attachments"] {
         let w = world.clone();

@@ -596,7 +596,7 @@ fn snooze_presets_resolve_now() {
     let r = replies_to(&eff, 1).remove(0).unwrap();
     let ids: Vec<&str> = r["choices"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
     // 2026-11-29 12:00 UTC is a Sunday: tomorrow 09:00 and monday 09:00 are the same minute
-    assert_eq!(ids, ["after:60", "after:180", "at:today:18:00", "at:tomorrow:09:00", "custom"]);
+    assert_eq!(ids, ["after:60", "after:180", "at:today:18:00", "at:tomorrow:09:00", "t3z:custom"]);
     // T3's own presets from its settings
     h.input(InputKind::Settings { settings: json!({"snoozePresets": [{"kind": "after", "minutes": 15}]}) });
     let eff = h.req_json(1, "snooze.presets", json!({"key": "L:t1"}));
@@ -634,6 +634,108 @@ fn launch_reuses_the_newest_model_and_titles_from_the_first_line() {
     let eff = h.reply(c.corr, Ok(obj(json!({"threadId": "t9"}))));
     assert_eq!(replies_to(&eff, 1), vec![Ok(json!({"key": "L:t9"}))]);
     assert!(h.pending.iter().any(|c| c.tool == "t3_thread_list"), "the list is fetched again");
+}
+
+#[test]
+fn launch_with_files_goes_through_ops_and_answers_with_the_key() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "launch", json!({"env": "L", "project": "p1", "message": "look at this", "files": [{"path": "/tmp/a.png"}]}));
+    assert!(!eff.iter().any(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_launch")), "the op launches");
+    let (corr, op) = eff.iter().find_map(|e| if let Effect::Ops { corr, op } = e { Some((*corr, op.clone())) } else { None }).unwrap();
+    match &op {
+        Op::LaunchWithFiles { env, args, files } => {
+            assert!(env.local);
+            assert_eq!(args["projectId"], "p1");
+            assert_eq!(args["message"], "look at this");
+            assert_eq!(args["title"], "look at this");
+            assert_eq!(files.len(), 1);
+        }
+        o => panic!("{o:?}"),
+    }
+    assert!(replies_to(&eff, 1).is_empty(), "answered when done");
+    let eff = h.input(InputKind::OpsResult { corr, result: Ok("t9".into()), files: vec!["/tmp/a.png".into()] });
+    assert_eq!(replies_to(&eff, 1), vec![Ok(json!({"key": "L:t9"}))]);
+    assert!(events_to(&eff, 1).iter().any(|e| matches!(e, Event::Info(m) if m.msg == "started with 1 file(s)")));
+    assert!(eff.iter().any(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_list")), "the list is fetched again");
+    // a failure answers with its kind, and nothing was launched
+    let eff = h.req_json(1, "launch", json!({"env": "L", "project": "p1", "message": "m", "files": [{"path": "/nope"}]}));
+    let corr = eff.iter().find_map(|e| if let Effect::Ops { corr, .. } = e { Some(*corr) } else { None }).unwrap();
+    let eff = h.input(InputKind::OpsResult { corr, result: Err(t3z_hub::ErrorInfo::new(ErrorKind::NotFound, "no such file: /nope")), files: vec![] });
+    assert!(replies_to(&eff, 1).remove(0).is_err());
+}
+
+#[test]
+fn list_sub_again_refetches_every_machine() {
+    let mut h = H::new();
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
+    h.t3.threads.insert("R".into(), vec![]);
+    let eff = h.envs(vec![local(), remote()]);
+    // before the first listing comes back, a machine is loading
+    let st = |eff: &[Effect]| -> Vec<(String, bool)> {
+        events_to(eff, 1).iter().filter_map(|e| if let Event::Envs(e) = e { Some(e.envs.iter().map(|s| (s.id.clone(), s.loading)).collect::<Vec<_>>()) } else { None }).next_back().unwrap_or_default()
+    };
+    drop(eff);
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "list.sub", json!({}));
+    assert_eq!(st(&eff), [("L".to_string(), true), ("R".to_string(), true)]);
+    let eff = h.serve();
+    assert_eq!(st(&eff), [("L".to_string(), false), ("R".to_string(), false)]);
+    assert!(!h.pending.iter().any(|c| c.tool == "t3_thread_list"), "both listed, none due yet");
+    // the first list.sub doesn't refetch; another one from the same client does, every machine
+    let eff = h.req_json(1, "list.sub", json!({}));
+    assert!(matches!(events_to(&eff, 1).first(), Some(Event::Threads(Threads::Full { .. }))));
+    let envs: std::collections::BTreeSet<String> =
+        h.pending.iter().filter(|c| c.tool == "t3_thread_list" || c.tool == "t3_project_list").map(|c| c.env.clone()).collect();
+    assert_eq!(envs.into_iter().collect::<Vec<_>>(), ["L", "R"]);
+}
+
+#[test]
+fn launch_passes_the_clients_request_id_and_refuses_too_many_files() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    h.req_json(1, "launch", json!({"env": "L", "project": "p1", "message": "go", "client_request_id": "nv-1"}));
+    assert_eq!(h.take("t3_thread_launch").args["clientRequestId"], "nv-1");
+    h.req_json(1, "launch", json!({"env": "L", "project": "p1", "message": "go"}));
+    assert!(h.take("t3_thread_launch").args.get("clientRequestId").is_none());
+    // with files the op gets it in its launch arguments
+    let eff = h.req_json(1, "launch", json!({"env": "L", "project": "p1", "message": "go", "client_request_id": "nv-2", "files": [{"path": "/a.png"}]}));
+    let (corr, op) = eff.iter().find_map(|e| if let Effect::Ops { corr, op } = e { Some((*corr, op.clone())) } else { None }).unwrap();
+    assert!(matches!(&op, Op::LaunchWithFiles { args, .. } if args["clientRequestId"] == "nv-2"));
+    // the op's note says where the files went
+    let out = json!({"threadId": "t7", "note": "started; 1 file(s) copied to box:/tmp/t3z"}).to_string();
+    let eff = h.input(InputKind::OpsResult { corr, result: Ok(out), files: vec!["/a.png".into()] });
+    assert_eq!(replies_to(&eff, 1), vec![Ok(json!({"key": "L:t7"}))]);
+    assert!(events_to(&eff, 1).iter().any(|e| matches!(e, Event::Info(m) if m.msg == "started; 1 file(s) copied to box:/tmp/t3z")));
+    // more than T3 takes: refused before anything is uploaded
+    let nine: Vec<serde_json::Value> = (0..9).map(|i| json!({"path": format!("/f{i}")})).collect();
+    for (m, p) in [
+        ("launch", json!({"env": "L", "project": "p1", "message": "go", "files": nine})),
+        ("send", json!({"key": "L:t1", "text": "go", "files": nine})),
+    ] {
+        let eff = h.req_json(1, m, p);
+        assert!(!eff.iter().any(|e| matches!(e, Effect::Ops { .. } | Effect::CallT3 { .. })), "{m}");
+        let e = replies_to(&eff, 1).remove(0).unwrap_err();
+        assert!(e.message.contains("at most 8"), "{m}: {e:?}");
+    }
+}
+
+#[test]
+fn unsnooze_and_custom_are_namespaced() {
+    let mut h = H::new();
+    let mut r = row("t1", "completed", "r1", t0());
+    r.insert("snoozedUntil".into(), "2026-11-30T00:00:00Z".into());
+    h.t3.threads.insert("L".into(), vec![r]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "snooze.presets", json!({"key": "L:t1"}));
+    let r = replies_to(&eff, 1).remove(0).unwrap();
+    let ids: Vec<&str> = r["choices"].as_array().unwrap().iter().map(|c| c["id"].as_str().unwrap()).collect();
+    assert_eq!(ids.first(), Some(&"t3z:unsnooze"));
+    assert_eq!(ids.last(), Some(&"t3z:custom"));
+    h.req_json(1, "snooze", json!({"key": "L:t1", "preset_id": "t3z:unsnooze"}));
+    assert_eq!(h.take("t3_thread_organize").args["action"], "unsnooze");
 }
 
 #[test]

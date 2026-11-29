@@ -400,6 +400,7 @@ impl Daemon {
             Effect::Ops { corr, op } => {
                 let (what, send) = match &op {
                     Op::SendWithFiles { .. } => ("send", true),
+                    Op::LaunchWithFiles { .. } => ("launch", true),
                     Op::FetchImage { .. } => ("image fetch", false),
                     Op::Login => ("sign-in", false),
                 };

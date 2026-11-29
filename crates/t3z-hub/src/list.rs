@@ -70,6 +70,8 @@ pub(crate) struct EnvPoll {
     refetch: bool,
     /// The last listing included settled threads.
     listed_all: bool,
+    /// A fetch has finished (or failed) at least once.
+    loaded: bool,
 }
 
 impl EnvPoll {
@@ -86,6 +88,7 @@ impl EnvPoll {
             next_at: now,
             refetch: false,
             listed_all: false,
+            loaded: false,
         }
     }
 
@@ -97,6 +100,7 @@ impl EnvPoll {
             error: self.error.clone(),
             skipped: self.skipped,
             legacy: self.legacy,
+            loading: !self.loaded && self.error.is_none(),
         }
     }
 }
@@ -354,6 +358,7 @@ impl<Tz: TimeZone> Hub<Tz> {
         e.legacy = j.legacy;
         e.skipped = j.skipped;
         e.listed_all = j.all;
+        e.loaded = true;
         e.next_at = if std::mem::take(&mut e.refetch) { now } else { now + every };
         let coverage = if j.skipped > 0 {
             Coverage::Partial
@@ -386,6 +391,7 @@ impl<Tz: TimeZone> Hub<Tz> {
         let Some(e) = self.env_mut(id) else { return };
         e.job = None;
         e.error = Some(err.message);
+        e.loaded = true;
         e.next_at = if std::mem::take(&mut e.refetch) { now } else { now + every };
         self.envs_broadcast();
     }
@@ -401,19 +407,23 @@ impl<Tz: TimeZone> Hub<Tz> {
         t3z_model::list::visible(rows, all, self.now)
     }
 
+    /// `list.sub`: the rows in full, then deltas. From a client that is already subscribed it is
+    /// also a refetch (the list's `R`): every machine is read again now.
     pub(crate) fn list_sub(&mut self, reply: Reply, all: bool) {
         let client = reply.client;
         let rows = self.visible_rows(all);
         let sent = rows.iter().filter_map(|r| Some((ThreadKey::of(r).ok()?, row_hash(r)))).collect();
         let Some(c) = self.clients.get_mut(&client) else { return };
+        let again = c.list.is_some();
         c.list = Some(ListView { all, sent });
         self.reply_ok(&reply, crate::io::empty());
         if self.notify(client, Event::Threads(Threads::Full { full: rows })) {
             let envs = self.env_statuses();
             self.notify(client, Event::Envs(Envs { envs }));
         }
-        if all {
-            let ids: Vec<String> = self.envs.iter().filter(|e| !e.listed_all).map(|e| e.env.id.clone()).collect();
+        if again || all {
+            let ids: Vec<String> =
+                self.envs.iter().filter(|e| again || !e.listed_all).map(|e| e.env.id.clone()).collect();
             for id in ids {
                 self.refetch(&id);
             }

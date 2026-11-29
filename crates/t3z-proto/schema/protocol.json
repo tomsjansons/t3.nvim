@@ -132,6 +132,11 @@
           "description": "It runs an older T3 that t3z reads project by project.",
           "type": "boolean"
         },
+        "loading": {
+          "default": false,
+          "description": "Its first listing hasn't come back yet.",
+          "type": "boolean"
+        },
         "local": {
           "description": "This machine.",
           "type": "boolean"
@@ -635,12 +640,19 @@
     "Launch": {
       "description": "`launch`: start a new thread.",
       "properties": {
+        "client_request_id": {
+          "description": "The client's id for this launch, passed to T3 as `clientRequestId`: a retry with the same\nid (after a timeout or a lost answer) starts the thread only once.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "env": {
           "description": "Where.",
           "type": "string"
         },
         "files": {
-          "description": "Attachments.",
+          "description": "Attachments (at most [`MAX_FILES`]).",
           "items": {
             "$ref": "#/$defs/FileRef"
           },
@@ -1561,7 +1573,7 @@
       "description": "One choice in `snooze.presets`' result.",
       "properties": {
         "id": {
-          "description": "What to pass as `snooze{preset_id}`; `\"unsnooze\"` and `\"custom\"` are the two extras.",
+          "description": "What to pass as `snooze{preset_id}`; [`UNSNOOZE`] and [`CUSTOM`] are t3z's two extras\n(namespaced, so no T3 preset id can clash with them).",
           "type": "string"
         },
         "label": {

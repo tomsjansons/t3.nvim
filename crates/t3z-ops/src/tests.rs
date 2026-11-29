@@ -13,6 +13,7 @@ struct FakeUploads {
     posted: Mutex<Vec<(String, String, Vec<u8>)>>,
     attachments: Mutex<Vec<(String, String, Vec<Value>)>>,
     texts: Mutex<Vec<(String, String, String)>>,
+    launches: Mutex<Vec<Value>>,
     fail_post: bool,
 }
 
@@ -36,6 +37,11 @@ impl Uploads for FakeUploads {
     fn send_text(&self, env: Option<&str>, thread_id: &str, message: &str) -> R<()> {
         self.texts.lock().unwrap().push((env.unwrap_or("").into(), thread_id.into(), message.into()));
         Ok(())
+    }
+    fn launch(&self, args: &Value) -> R<t3z_model::Obj> {
+        let mut l = self.launches.lock().unwrap();
+        l.push(args.clone());
+        Ok(t3z_model::obj(json!({"threadId": format!("new-{}", l.len())})))
     }
 }
 
@@ -371,6 +377,50 @@ fn remote_send_ssh_failure_explains_hosts_json() {
         )
     );
     assert!(s.up.texts.lock().unwrap().is_empty(), "nothing sent");
+}
+
+#[test]
+fn local_launch_carries_the_attachments() {
+    let s = Setup::new();
+    let img = s.file("shot.png", b"PNG");
+    let (remote, images, hosts) = (s.ssh.remote(), s.images(), s.dir.path().join("hosts.json"));
+    let e = env(true);
+    let ctx = SendCtx { env: &e, thread_id: "", uploads: &s.up, remote: &remote, images: &images, hosts_file: &hosts };
+    let (tid, note) = launch_with_files(&ctx, json!({"projectId": "p1", "message": "look", "title": "look"}), std::slice::from_ref(&img)).unwrap();
+    assert_eq!((tid.as_str(), note.as_str()), ("new-1", "started with 1 attachment(s)"));
+    let args = s.up.launches.lock().unwrap()[0].clone();
+    assert_eq!(args["message"], "look");
+    assert_eq!(args["projectId"], "p1");
+    assert_eq!(args["attachments"], json!([{"type": "image", "id": "att-1", "name": "shot.png", "mimeType": "image/png", "sizeBytes": 3}]));
+    assert!(s.up.attachments.lock().unwrap().is_empty() && s.up.texts.lock().unwrap().is_empty(), "one launch, no extra message");
+    assert_eq!(s.images().load()["by_text"][text_key("new-1", "look")], json!([img.path]));
+}
+
+#[test]
+fn remote_launch_copies_first_and_tells_the_agent() {
+    let s = Setup::new();
+    let f = s.file("log.txt", b"LOG");
+    let (remote, images, hosts) = (s.ssh.remote(), s.images(), s.dir.path().join("hosts.json"));
+    let e = env(false);
+    let ctx = SendCtx { env: &e, thread_id: "", uploads: &s.up, remote: &remote, images: &images, hosts_file: &hosts };
+    let (tid, note) = launch_with_files(&ctx, json!({"environmentId": "e-remote", "message": "read it"}), &[f]).unwrap();
+    assert_eq!((tid.as_str(), note.as_str()), ("new-1", "started; 1 file(s) copied to devbox:/tmp/t3z"));
+    assert_eq!(s.ssh.calls(), 1);
+    let args = s.up.launches.lock().unwrap()[0].clone();
+    assert!(args.get("attachments").is_none());
+    let msg = args["message"].as_str().unwrap();
+    assert!(msg.starts_with("read it\n\n[Attached file \"log.txt\" is saved at: /tmp/t3z/"), "{msg}");
+}
+
+#[test]
+fn launch_with_a_missing_file_launches_nothing() {
+    let s = Setup::new();
+    let (remote, images, hosts) = (s.ssh.remote(), s.images(), s.dir.path().join("hosts.json"));
+    let e = env(true);
+    let ctx = SendCtx { env: &e, thread_id: "", uploads: &s.up, remote: &remote, images: &images, hosts_file: &hosts };
+    let bad = FileSpec { path: "/nope/x.png".into(), name: None };
+    assert!(launch_with_files(&ctx, json!({"message": "m"}), &[bad]).is_err());
+    assert!(s.up.launches.lock().unwrap().is_empty());
 }
 
 #[test]

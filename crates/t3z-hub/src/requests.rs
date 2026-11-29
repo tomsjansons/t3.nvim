@@ -13,7 +13,8 @@ use t3z_model::requests::{request_ids, request_questions};
 use t3z_model::{obj, Get, Obj, ThreadKey};
 use t3z_proto::event::{PendingRequest, Questions};
 use t3z_proto::request::{Launch, Role, Send, Snooze, SnoozeWhen, Viewing};
-use t3z_proto::response::{Launched, Projects, SnoozeChoice, SnoozeChoices, Status, Welcome};
+use t3z_proto::request::MAX_FILES;
+use t3z_proto::response::{Launched, Projects, SnoozeChoice, SnoozeChoices, Status, Welcome, CUSTOM, UNSNOOZE};
 use t3z_proto::{ErrorKind, Event, FileRef, ProtoError, Request, PROTOCOL_VERSION};
 
 fn shutting_down() -> ProtoError {
@@ -22,6 +23,10 @@ fn shutting_down() -> ProtoError {
 
 fn bad(msg: impl Into<String>) -> ProtoError {
     ProtoError::bad_request(msg)
+}
+
+fn too_many(n: usize) -> ProtoError {
+    bad(format!("{n} attachments: T3 takes at most {MAX_FILES} per message"))
 }
 
 fn iso(t: DateTime<Utc>) -> String {
@@ -116,6 +121,9 @@ impl<Tz: TimeZone> Hub<Tz> {
     }
 
     fn send(&mut self, reply: Reply, p: Send) {
+        if p.files.len() > MAX_FILES {
+            return self.reply_err(&reply, too_many(p.files.len()));
+        }
         let key = p.key;
         if !p.files.is_empty() {
             let env = self.env_of(key.env());
@@ -192,12 +200,12 @@ impl<Tz: TimeZone> Hub<Tz> {
         let local = now.with_timezone(&self.cfg.tz);
         let mut choices = vec![];
         if self.row(key).is_some_and(|r| is_snoozed(r, now)) {
-            choices.push(SnoozeChoice { id: "unsnooze".into(), label: "Unsnooze".into(), until: None });
+            choices.push(SnoozeChoice { id: UNSNOOZE.into(), label: "Unsnooze".into(), until: None });
         }
         for r in resolve_all(&self.presets, &local) {
             choices.push(SnoozeChoice { id: r.id, label: format!("{}  {}", r.label, r.when_label), until: Some(r.until) });
         }
-        choices.push(SnoozeChoice { id: "custom".into(), label: "Custom: hours…".into(), until: None });
+        choices.push(SnoozeChoice { id: CUSTOM.into(), label: "Custom: hours…".into(), until: None });
         self.reply_with(&reply, &SnoozeChoices { choices });
     }
 
@@ -205,7 +213,7 @@ impl<Tz: TimeZone> Hub<Tz> {
         let now = self.now;
         let until = match p.when {
             SnoozeWhen::Until { until } => until,
-            SnoozeWhen::Preset { preset_id } if preset_id == "unsnooze" => {
+            SnoozeWhen::Preset { preset_id } if preset_id == UNSNOOZE => {
                 return self.organize(reply, &p.key, "unsnooze", None, "unsnoozed".into());
             }
             SnoozeWhen::Preset { preset_id } => {
@@ -236,15 +244,18 @@ impl<Tz: TimeZone> Hub<Tz> {
     /// `launch`, as the board did it: a title from the first line (older servers need one),
     /// and, unless the project has a default model, the newest thread's model on that machine.
     fn launch(&mut self, reply: Reply, p: Launch) {
-        if !p.files.is_empty() {
-            // TODO(06): launch, then send the files
-            return self.reply_err(&reply, bad("launch with files is not supported yet"));
+        if p.files.len() > MAX_FILES {
+            return self.reply_err(&reply, too_many(p.files.len()));
         }
         let env = self.env_of(&p.env);
         let msg = p.message;
         let title = if msg.trim().is_empty() { "New thread".to_string() } else { one_line(msg.trim().lines().next().unwrap_or(""), 60) };
-        let mut args = json!({"environmentId": list_env_arg(&env), "projectId": p.project, "message": msg,
+        let mut args = json!({"environmentId": list_env_arg(&env), "projectId": p.project, "message": msg.clone(),
                               "title": title, "generateTitle": true});
+        if let Some(id) = p.client_request_id.filter(|id| !id.is_empty()) {
+            // a retry of the same launch (the client's id) starts one thread, not two
+            args["clientRequestId"] = Value::from(id);
+        }
         let poll = self.envs.iter().find(|e| e.env.id == p.env);
         let proj = poll.and_then(|e| e.projects.iter().find(|pr| pr.st("id") == p.project));
         if !proj.is_some_and(|pr| pr.b("defaultModelSelection")) {
@@ -254,7 +265,30 @@ impl<Tz: TimeZone> Hub<Tz> {
                 args["modelSelection"] = json!({"instanceId": last.get("providerInstanceId"), "model": last.st("model")});
             }
         }
+        if !p.files.is_empty() {
+            // the attachments go with the first message: uploaded (this machine) or copied over
+            // SSH (linked machines) by the op, which then launches
+            let op = Op::LaunchWithFiles { env, args, files: p.files };
+            self.op(op, crate::calls::Call::LaunchFiles { reply, env: p.env, message: msg });
+            return;
+        }
         self.request_call(reply, &p.env.clone(), "t3_thread_launch", args, LAUNCH_TIMEOUT, Then::Launch { env: p.env });
+    }
+
+    /// A launch answered with the new thread's id: answer the client, fetch the list again.
+    /// With files: remember the images sent with the first message, and say where they went.
+    pub(crate) fn launched(&mut self, reply: Reply, env: String, tid: String, sent: Option<(String, Vec<String>, String)>) {
+        match ThreadKey::new(env.clone(), tid) {
+            Ok(key) => {
+                if let Some((message, files, note)) = sent {
+                    self.remember_sent(&key, &message, &files);
+                    self.info(reply.client, Some(&key), note);
+                }
+                self.reply_with(&reply, &Launched { key })
+            }
+            Err(_) => self.reply_err(&reply, ProtoError::t3("t3_thread_launch", "no thread id in the answer")),
+        }
+        self.refetch(&env);
     }
 
     fn viewing(&mut self, reply: Reply, p: Viewing) {
@@ -330,11 +364,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             }
             Then::Launch { env } => {
                 let tid = d.st("threadId").to_string();
-                match ThreadKey::new(env.clone(), tid) {
-                    Ok(key) => self.reply_with(&reply, &Launched { key }),
-                    Err(_) => self.reply_err(&reply, ProtoError::t3("t3_thread_launch", "no thread id in the answer")),
-                }
-                self.refetch(&env);
+                self.launched(reply, env, tid, None);
             }
         }
     }

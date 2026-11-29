@@ -94,24 +94,40 @@ function R.on_write(chat, command)
   vim.bo[chat.ibuf].modified = false
 end
 
---- Make the reply buffer in an 8-row split below.
-function R.create(chat, command)
-  vim.cmd("botright 8split")
-  chat.ibuf = vim.api.nvim_create_buf(false, false)
-  vim.api.nvim_win_set_buf(0, chat.ibuf)
-  vim.bo[chat.ibuf].buftype = "acwrite"
-  vim.bo[chat.ibuf].filetype = "markdown"
-  pcall(vim.api.nvim_buf_set_name, chat.ibuf, "t3-reply://" .. (chat.key or chat.thread))
-  vim.bo[chat.ibuf].modified = false
-  local iwin = vim.api.nvim_get_current_win()
-  vim.wo[iwin].number = false
-  vim.wo[iwin].relativenumber = false
-  vim.wo[iwin].winfixheight = true
-  vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = chat.ibuf, callback = function() R.on_write(chat, command) end })
-  -- Ctrl+V in the reply: paste a clipboard image as an attachment, else the usual Ctrl+V
+--- The reply window's options.
+function R.setup_win(win)
+  vim.wo[win].number = false
+  vim.wo[win].relativenumber = false
+  vim.wo[win].winfixheight = true
+end
+
+--- An acwrite markdown buffer whose :w calls on_write, with Ctrl+V pasting a clipboard
+--- image as an attachment line (`holder.ibuf` is the buffer). Shared by replies and the new
+--- thread's draft.
+function R.make_buffer(holder, name, on_write)
+  local buf = vim.api.nvim_create_buf(false, false)
+  holder.ibuf = buf
+  vim.bo[buf].buftype = "acwrite"
+  vim.bo[buf].filetype = "markdown"
+  vim.bo[buf].bufhidden = "hide"
+  pcall(vim.api.nvim_buf_set_name, buf, name)
+  vim.bo[buf].modified = false
+  vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = buf, callback = on_write })
+  -- Ctrl+V: paste a clipboard image as an attachment, else the usual Ctrl+V
   vim.keymap.set("i", "<C-v>", function()
-    if not R.paste_image(chat) then vim.api.nvim_feedkeys(vim.keycode("<C-v>"), "n", false) end
-  end, { buffer = chat.ibuf, desc = "T3: paste clipboard image (else literal insert)" })
+    if not R.paste_image(holder) then vim.api.nvim_feedkeys(vim.keycode("<C-v>"), "n", false) end
+  end, { buffer = buf, desc = "T3: paste clipboard image (else literal insert)" })
+  return buf
+end
+
+--- Make the reply buffer, in an 8-row split below unless `in_window` is false.
+function R.create(chat, command, in_window)
+  if in_window ~= false then vim.cmd("botright 8split") end
+  R.make_buffer(chat, "t3-reply://" .. (chat.key or chat.thread), function() R.on_write(chat, command) end)
+  if in_window ~= false then
+    vim.api.nvim_win_set_buf(0, chat.ibuf)
+    R.setup_win(vim.api.nvim_get_current_win())
+  end
   return chat.ibuf
 end
 

@@ -3,7 +3,7 @@
 //! world file.
 //!
 //! ```text
-//! cargo run -p t3z-mcp --example fake_server --features fake -- --token TOK --world world.json
+//! cargo run -p t3z-mcp --example fake_server --features fake -- --token TOK --world world.json [--log calls.jsonl]
 //! ```
 //!
 //! It prints its origin (`http://127.0.0.1:<port>`) on the first line of stdout and serves until
@@ -15,8 +15,10 @@
 //!  "items": {"t1": [{"itemId": "a", "position": 0, "type": "user_message", "status": "completed", "text": "hi"}]}}
 //! ```
 //!
-//! Only reads are answered from the world; sends are acknowledged and recorded nowhere, and
-//! every other state-changing tool fails.
+//! Only reads are answered from the world. Sends, `t3_thread_organize`, `t3_thread_interrupt`
+//! and `t3_thread_launch` (which answers `threadId: "t-new"`) are acknowledged without changing
+//! it, and with `--log` each is appended to that file as a `{"tool", "args"}` JSON line. Every
+//! other state-changing tool fails.
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -30,11 +32,12 @@ fn world(path: &PathBuf) -> Obj {
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let (mut token, mut path) = ("tok".to_string(), None);
+    let (mut token, mut path, mut log) = ("tok".to_string(), None, None::<PathBuf>);
     while let Some(a) = args.next() {
         match a.as_str() {
             "--token" => token = args.next().expect("--token TOKEN"),
             "--world" => path = Some(PathBuf::from(args.next().expect("--world FILE"))),
+            "--log" => log = Some(PathBuf::from(args.next().expect("--log FILE"))),
             other => panic!("unknown argument {other:?}"),
         }
     }
@@ -73,8 +76,21 @@ fn main() {
         let page: Vec<Value> = newer.iter().take(limit).map(|v| (*v).clone()).collect();
         ToolReply::Ok(json!({"thread": thread, "items": page, "hasMore": newer.len() > page.len()}))
     });
-    for tool in ["t3_thread_send", "t3_thread_send_attachments"] {
-        fake.reply(tool, json!({"ok": true}));
+    for tool in ["t3_thread_send", "t3_thread_send_attachments", "t3_thread_organize", "t3_thread_interrupt", "t3_thread_launch"] {
+        let log = log.clone();
+        fake.on(tool, move |args| {
+            if let Some(l) = &log {
+                let line = json!({"tool": tool, "args": Value::Object(args.clone())}).to_string() + "\n";
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(l) {
+                    let _ = f.write_all(line.as_bytes());
+                }
+            }
+            if tool == "t3_thread_launch" {
+                ToolReply::Ok(json!({"threadId": "t-new"}))
+            } else {
+                ToolReply::Ok(json!({"ok": true}))
+            }
+        });
     }
 
     println!("{}", fake.origin());

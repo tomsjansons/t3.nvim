@@ -451,8 +451,9 @@ pub(crate) fn request() -> impl Strategy<Value = Request> {
         (k(), s(), obj()).prop_map(|(key, request_id, answers)| Request::Answer(Answer { key, request_id, answers })),
         (k(), prop::option::of(any::<bool>())).prop_map(|(key, on)| Request::Verbose(Verbose { key, on })),
         s().prop_map(|env| Request::Projects(EnvParams { env })),
-        (s(), s(), s(), files())
-            .prop_map(|(env, project, message, files)| Request::Launch(Launch { env, project, message, files })),
+        (s(), s(), s(), files(), prop::option::of(s())).prop_map(|(env, project, message, files, client_request_id)| {
+            Request::Launch(Launch { env, project, message, files, client_request_id })
+        }),
         (prop::option::of(k()), any::<bool>()).prop_map(|(key, focused)| Request::Viewing(Viewing { key, focused })),
         kp().prop_map(Request::TermOpen),
         Just(Request::Login(NoParams {})),
@@ -485,7 +486,7 @@ pub(crate) fn event() -> impl Strategy<Value = Event> {
             .prop_map(|v| Event::Envs(Envs {
                 envs: v
                     .into_iter()
-                    .map(|(id, label, local, error, skipped, legacy)| EnvStatus { id, label, local, error, skipped, legacy })
+                    .map(|(id, label, local, error, skipped, legacy)| EnvStatus { id, label, local, error, skipped, legacy, loading: false })
                     .collect()
             })),
         (prop::option::of(k()), prop::option::of(any::<u64>())).prop_map(|(key, seq)| Event::Reset(Reset { key, seq })),

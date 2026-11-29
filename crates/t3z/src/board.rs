@@ -719,7 +719,8 @@ impl Board {
         self.refetch(env);
     }
 
-    // TODO(06): the nvim app replaces this hard-coded menu with T3's presets (t3z_model::snooze).
+    // TODO(07): deleted with the board. The nvim app (list.lua `z`) already uses T3's presets
+    // through the daemon's `snooze.presets`.
     fn snooze_menu(&mut self, keys: &mut Keys, t: &Obj) {
         use chrono::{Datelike, Local, TimeZone};
         let now = Local::now();
