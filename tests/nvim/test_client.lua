@@ -5,15 +5,15 @@ local Fake = require("fake_daemon")
 local client = require("t3.client")
 local proto = require("t3.proto")
 
-local FAKE_BIN = T.root .. "/tests/nvim/fake_t3z.sh"
+local FAKE_BIN = T.root .. "/tests/nvim/fake_t3code-nvim.sh"
 local live = {} -- clients and fakes to clean up
 
 local function setup(opts)
   opts = opts or {}
   local dir = T.tmpdir()
   local sock = dir .. "/sock"
-  local log = dir .. "/t3z.log"
-  vim.env.FAKE_T3Z_LOG = log
+  local log = dir .. "/t3code-nvim.log"
+  vim.env.FAKE_T3CODE_NVIM_LOG = log
   local notes = {}
   local c = client.new(vim.tbl_extend("force", {
     socket = sock, bin = FAKE_BIN, version = "0.2.0+100", idle_close_ms = 0,
@@ -42,7 +42,7 @@ local function log_lines(path)
 end
 
 T.test("hello says role, version, protocol and the Zellij pane", function()
-  vim.env.ZELLIJ_SESSION_NAME, vim.env.ZELLIJ_PANE_ID = "t3zt-s", "7"
+  vim.env.ZELLIJ_SESSION_NAME, vim.env.ZELLIJ_PANE_ID = "t3nt-s", "7"
   local s = setup()
   local done
   s.c:request("status", nil, function(err, st) done = { err, st } end)
@@ -52,16 +52,16 @@ T.test("hello says role, version, protocol and the Zellij pane", function()
   T.eq(h.role, "aux")
   T.eq(h.version, "0.2.0+100")
   T.eq(h.protocol, proto.PROTOCOL)
-  T.eq(h.zellij, { session = "t3zt-s", pane_id = 7 })
+  T.eq(h.zellij, { session = "t3nt-s", pane_id = 7 })
   T.eq(s.fake.frames[1].method, "hello", "hello comes first")
   T.eq(s.c.state, "up")
   vim.env.ZELLIJ_SESSION_NAME, vim.env.ZELLIJ_PANE_ID = nil, nil
 end)
 
-T.test("T3Z_ROLE=main and set_role make a main client", function()
-  vim.env.T3Z_ROLE = "main"
+T.test("T3CODE_NVIM_ROLE=main and set_role make a main client", function()
+  vim.env.T3CODE_NVIM_ROLE = "main"
   local s = setup()
-  vim.env.T3Z_ROLE = nil
+  vim.env.T3CODE_NVIM_ROLE = nil
   T.eq(s.c.role, "main")
   s.c:request("status", nil, function() end)
   T.wait(function() return #s.fake.hellos == 1 end, "hello")
@@ -117,7 +117,7 @@ T.test("unknown and malformed events are ignored", function()
   T.eq(got, { "fine" })
 end)
 
-T.test("no daemon: t3z serve --detach is started and the call goes through", function()
+T.test("no daemon: t3code-nvim serve --detach is started and the call goes through", function()
   local s = setup({ fake = false })
   local done
   s.c:request("status", nil, function(err, st) done = { err, st } end)
@@ -158,7 +158,7 @@ T.test("a newer daemon: told once to restart Neovim, nothing shut down", functio
   T.eq(s.c.state, "outdated")
   T.eq(#s.fake:got("shutdown"), 0)
   T.eq(#s.notes, 1)
-  T.match(s.notes[1].msg, "^t3: t3z was updated: the daemon runs 0%.2%.0%+300, this Neovim speaks for 0%.2%.0%+200 %(.*fake_t3z%.sh%); restart Neovim$")
+  T.match(s.notes[1].msg, "^t3: t3code%-nvim was updated: the daemon runs 0%.2%.0%+300, this Neovim speaks for 0%.2%.0%+200 %(.*fake_t3code%-nvim%.sh%); restart Neovim$")
   s.c:request("status", nil, function(err) table.insert(errs, err) end)
   T.eq(#errs, 2)
   T.eq(errs[2].kind, "version")
@@ -261,7 +261,7 @@ end)
 T.test("version_of runs --print-version once per binary path and mtime", function()
   local dir = T.tmpdir()
   vim.env.XDG_CACHE_HOME = dir .. "/cache"
-  local bin = dir .. "/t3z"
+  local bin = dir .. "/t3code-nvim"
   vim.fn.writefile({ "#!/bin/sh", "echo x >> " .. dir .. "/calls", "echo 1.2.3+42" }, bin)
   vim.fn.setfperm(bin, "rwxr-xr-x")
   T.eq(client.version_of(bin), "1.2.3+42")
@@ -271,16 +271,16 @@ T.test("version_of runs --print-version once per binary path and mtime", functio
   vim.uv.fs_utime(bin, os.time() + 5, os.time() + 5)
   T.eq(client.version_of(bin), "1.2.4+43")
   T.eq(#vim.fn.readfile(dir .. "/calls"), 2)
-  T.ok(vim.fn.filereadable(dir .. "/cache/nvim/t3z-version.json") == 1, "cached on disk")
+  T.ok(vim.fn.filereadable(dir .. "/cache/nvim/t3code-nvim-version.json") == 1, "cached on disk")
   local v, why = client.version_of(dir .. "/missing")
   T.eq(v, nil)
-  T.match(why, "no t3z binary")
+  T.match(why, "no t3code%-nvim binary")
 end)
 
 T.test("the version is read once and kept: a rebuild makes this Neovim outdated", function()
   local dir = T.tmpdir()
   vim.env.XDG_CACHE_HOME = dir .. "/cache"
-  local bin = dir .. "/t3z"
+  local bin = dir .. "/t3code-nvim"
   vim.fn.writefile({ "#!/bin/sh", "echo 0.2.0+100" }, bin)
   vim.fn.setfperm(bin, "rwxr-xr-x")
   local s = setup({ client = { version = false, bin = bin } })
@@ -359,12 +359,12 @@ end)
 T.test("a missing binary: chats keep retrying until it is there", function()
   local dir = T.tmpdir()
   vim.env.XDG_CACHE_HOME = dir .. "/cache"
-  local bin = dir .. "/t3z"
+  local bin = dir .. "/t3code-nvim"
   local s = setup({ client = { bin = bin, max_backoff_ms = 200 } })
   s.c.version = nil
   s.c:open("L:t", {}, function() end)
   T.wait(function() return s.c.state == "down" end, "down")
-  T.match(s.notes[1].msg, "no t3z binary")
+  T.match(s.notes[1].msg, "no t3code%-nvim binary")
   vim.fn.writefile({ "#!/bin/sh", "echo 0.2.0+100" }, bin)
   vim.fn.setfperm(bin, "rwxr-xr-x")
   T.wait(function() return #s.fake:got("thread.open") == 1 end, "the open", 5000)
@@ -374,13 +374,13 @@ end)
 T.test("the version cache keeps one entry per binary", function()
   local dir = T.tmpdir()
   vim.env.XDG_CACHE_HOME = dir .. "/cache"
-  local bin = dir .. "/t3z"
+  local bin = dir .. "/t3code-nvim"
   vim.fn.writefile({ "#!/bin/sh", "echo 1.0.0+1" }, bin)
   vim.fn.setfperm(bin, "rwxr-xr-x")
   client.version_of(bin)
   vim.uv.fs_utime(bin, os.time() + 9, os.time() + 9)
   client.version_of(bin)
-  local disk = vim.json.decode(table.concat(vim.fn.readfile(dir .. "/cache/nvim/t3z-version.json"), ""))
+  local disk = vim.json.decode(table.concat(vim.fn.readfile(dir .. "/cache/nvim/t3code-nvim-version.json"), ""))
   T.eq(vim.tbl_count(disk), 1)
 end)
 

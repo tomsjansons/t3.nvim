@@ -32,6 +32,7 @@ local live, notes, real_select, real_input, real_open = {}, nil, vim.ui.select, 
 local function setup(rows, envs, fake_opts)
   local dir = T.tmpdir()
   local fake = Fake.start(dir .. "/sock", fake_opts)
+  vim.g.t3_drafts_dir = dir .. "/drafts"
   fake.rows, fake.envs = rows or {}, envs or { LOCAL }
   fake:on("list.sub", function(_, conn)
     vim.schedule(function()
@@ -39,7 +40,7 @@ local function setup(rows, envs, fake_opts)
       conn:event("envs", { envs = fake.envs })
     end)
   end)
-  local c = client.new({ socket = dir .. "/sock", bin = T.root .. "/tests/nvim/fake_t3z.sh", version = "0.2.0+100",
+  local c = client.new({ socket = dir .. "/sock", bin = T.root .. "/tests/nvim/fake_t3code-nvim.sh", version = "0.2.0+100",
                          idle_close_ms = 0 })
   client.set(c)
   table.insert(live, fake)
@@ -60,6 +61,8 @@ T.after_each = function()
   live = {}
   vim.ui.select, vim.ui.input, vim.ui.open = real_select, real_input, real_open
   vim.g.t3_max_followed = nil
+  vim.g.t3_drafts_dir = nil
+  vim.fn.delete(require("t3.recent").path())
   pcall(vim.cmd, "silent! tabonly!")
 end
 
@@ -107,7 +110,7 @@ T.test("rows group in state order, newest first, with headers and right-aligned 
     if out.keys[i] then table.insert(order, out.keys[i]) elseif l ~= "" then table.insert(heads, vim.trim(l)) end
   end
   T.eq(heads, { "NEEDS YOU", "LIMITED", "FAILED", "DONE", "WORKING", "IDLE" })
-  T.eq(order, { "L:c", "L:h", "L:g", "L:f", "L:b", "L:d", "L:e", "L:a" }, "running before waiting, as t3z_model::list::visible")
+  T.eq(order, { "L:c", "L:h", "L:g", "L:f", "L:b", "L:d", "L:e", "L:a" }, "running before waiting, as t3code_nvim_model::list::visible")
   local c = out.lines[2]
   T.match(c, "^ ◆ title c +proj · 2h$")
   T.eq(vim.fn.strdisplaywidth(c), 49, "fits the window: " .. c)
@@ -290,10 +293,10 @@ T.test("z: T3's presets from snooze.presets, Unsnooze, and Custom → a span", f
   fake:on("snooze.presets", function(p)
     T.eq(p, { key = "L:a" })
     return { choices = {
-      { id = "t3z:unsnooze", label = "Unsnooze" },
+      { id = "t3code-nvim:unsnooze", label = "Unsnooze" },
       { id = "after:60", label = "1 hour  13:00", ["until"] = "2026-11-29T13:00:00Z" },
       { id = "at:tomorrow:09:00", label = "Tomorrow  Mon 09:00", ["until"] = "2026-11-30T07:00:00Z" },
-      { id = "t3z:custom", label = "Custom: hours…" },
+      { id = "t3code-nvim:custom", label = "Custom: hours…" },
     } }
   end)
   local shown, pick
@@ -308,11 +311,11 @@ T.test("z: T3's presets from snooze.presets, Unsnooze, and Custom → a span", f
   T.wait(function() return last(fake, "snooze") end, "snooze")
   T.eq(shown, { "Unsnooze", "1 hour  13:00", "Tomorrow  Mon 09:00", "Custom: hours from now…" })
   T.eq(last(fake, "snooze"), { key = "L:a", preset_id = "at:tomorrow:09:00" })
-  pick = "t3z:unsnooze"
+  pick = "t3code-nvim:unsnooze"
   press("z")
   T.wait(function() return last(fake, "unsnooze") end, "unsnooze")
   T.eq(last(fake, "unsnooze"), { key = "L:a" })
-  pick = "t3z:custom"
+  pick = "t3code-nvim:custom"
   vim.ui.input = function(_, cb) cb(" 3 ") end
   press("z")
   T.wait(function() return #fake:got("snooze") == 2 end, "custom")
@@ -323,7 +326,7 @@ T.test("z: T3's presets from snooze.presets, Unsnooze, and Custom → a span", f
   T.sleep(50)
   T.eq(#fake:got("snooze"), 2)
   fake:on("snooze", function() return nil, { code = -32600, message = "not a duration: soon", data = { kind = "bad_request" } } end)
-  pick = "t3z:custom"
+  pick = "t3code-nvim:custom"
   vim.ui.input = function(_, cb) cb("soon") end
   press("z")
   T.wait(function() return T.notified(notes, "not a duration: soon") end, "the error")
@@ -375,7 +378,7 @@ T.test("n with one reachable machine skips the machine picker; :w launches, then
   vim.cmd("write")
   T.wait(function() return #fake:got("launch") == 2 end, "the retry")
   local p = last(fake, "launch")
-  T.match(p.client_request_id, "^t3z%-nvim%-")
+  T.match(p.client_request_id, "^t3code%-nvim%-")
   T.eq(p.client_request_id, first.client_request_id, "the retry reuses the id")
   p.client_request_id = nil
   T.eq(p, { env = "L", project = "p1", message = "fix the bug", files = { { path = img, name = "shot.png" } } })
@@ -409,6 +412,108 @@ T.test("n with several machines: unreachable ones are listed with why and can't 
   vim.cmd("stopinsert")
   vim.cmd("write")
   T.eq(#fake:got("launch"), 0)
+end)
+
+T.test("drafts: a new thread's text is listed under DRAFTS, kept on disk, reopened from the list, discarded with d", function()
+  local fake = start_app({ row("a", "idle") })
+  fake:on("projects", function() return { projects = { { id = "p1", title = "web" } } } end)
+  vim.ui.select = function(items, _, cb) cb(items[1]) end
+  press("n")
+  T.wait(function() return vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()):match("t3%-new://L/p1$") end, "the draft")
+  vim.cmd("stopinsert")
+  local draft = vim.api.nvim_get_current_buf()
+  T.ok(not vim.tbl_contains(lines(), " DRAFTS"), "an empty draft isn't listed")
+  vim.api.nvim_buf_set_lines(draft, 0, -1, false, { "refactor the parser", "carefully" })
+  vim.api.nvim_exec_autocmds("TextChanged", { buffer = draft })
+  T.wait(function() return list.line_of("t3-new://L/p1") ~= nil end, "the DRAFTS row")
+  T.eq(lines()[1], " DRAFTS")
+  T.match(lines()[2], "^ ✎ refactor.*web · %d+s$")
+  T.eq(lines()[4], " IDLE")
+  local file = vim.g.t3_drafts_dir .. "/L%2Fp1.json"
+  T.wait(function() return vim.fn.filereadable(file) == 1 end, "the draft on disk")
+  local saved = vim.json.decode(table.concat(vim.fn.readfile(file), "\n"))
+  T.eq(saved.lines, { "refactor the parser", "carefully" })
+  -- away to a thread, back to the draft from the list
+  app.open("L:a")
+  T.eq(app.current, "L:a")
+  goto_key("t3-new://L/p1")
+  press("<CR>")
+  vim.cmd("stopinsert")
+  T.eq(vim.api.nvim_get_current_win(), app.reply_win)
+  T.eq(vim.api.nvim_win_get_buf(app.reply_win), draft)
+  -- thread keys on a draft say what it is
+  goto_key("t3-new://L/p1")
+  press("s")
+  T.ok(T.notified(notes, "that's a draft"))
+  T.eq(#fake:got("settle"), 0)
+  -- a new Neovim: the draft comes back from disk, with its launch id
+  app.reset()
+  pcall(vim.api.nvim_buf_delete, draft, { force = true })
+  app.start()
+  T.wait(function() return list.line_of("t3-new://L/p1") ~= nil end, "the restored draft")
+  T.wait(function() return #list.envs > 0 end, "the envs")
+  local d = app.drafts["t3-new://L/p1"]
+  T.eq(T.lines(d.ibuf), { "refactor the parser", "carefully" })
+  T.eq(d.request_id, saved.request_id)
+  -- n on the same project goes back to it
+  press("n")
+  T.wait(function() return vim.api.nvim_get_current_buf() == d.ibuf end, "the same draft")
+  vim.cmd("stopinsert")
+  -- d discards it, after asking
+  goto_key("t3-new://L/p1")
+  local asked
+  vim.ui.select = function(items, o, cb) asked = o.prompt; cb(items[1]) end
+  press("d")
+  T.eq(asked, "Discard this draft?")
+  T.ok(list.line_of("t3-new://L/p1") == nil, "gone from the list")
+  T.ok(vim.fn.filereadable(file) == 0, "gone from disk")
+  T.ok(not vim.api.nvim_buf_is_valid(d.ibuf))
+end)
+
+T.test("n offers the last 3 machine + project pairs started, then the machines", function()
+  local recent = require("t3.recent")
+  local envs = { LOCAL, { id = "far", label = "box", ["local"] = false }, { id = "dead", label = "old", ["local"] = false, error = "no route" } }
+  local fake = start_app({}, envs)
+  recent.add({ id = "dead", label = "old" }, { id = "p0", title = "gone" })
+  recent.add(envs[2], { id = "p8", title = "infra" })
+  recent.add(LOCAL, { id = "p1", title = "web", workspaceRoot = "/w/web" })
+  recent.add(envs[2], { id = "p8", title = "infra" })
+  recent.add(LOCAL, { id = "p2", title = "api" })
+  T.eq(#recent.load(), 3, "only 3 kept")
+  local calls = {}
+  vim.ui.select = function(items, o, cb)
+    table.insert(calls, { prompt = o.prompt, items = vim.tbl_map(o.format_item, items) })
+    cb(items[2])
+  end
+  press("n")
+  T.wait(function() return vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()):match("t3%-new://far/p8$") end, "the draft")
+  T.eq(#calls, 1, "straight to the draft")
+  T.eq(calls[1].prompt, "New thread")
+  T.eq(calls[1].items, { "↺ api · here", "↺ infra · box", "↺ web · here  /w/web",
+                         "here (this machine)", "box", "old  — unreachable: no route" })
+  T.eq(#fake:got("projects"), 0)
+  -- a launch puts its pair first
+  fake:on("launch", function() return { key = "far:t-new" } end)
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { "go" })
+  vim.cmd("stopinsert")
+  vim.cmd("write")
+  T.wait(function() return app.current == "far:t-new" end, "launched")
+  T.eq(vim.tbl_map(function(r) return r.env .. "/" .. r.project end, recent.load()), { "far/p8", "L/p2", "L/p1" })
+end)
+
+T.test("n with one reachable machine still shows the list when it has a recent pair", function()
+  local fake = start_app({}, { LOCAL })
+  require("t3.recent").add(LOCAL, { id = "p1", title = "web" })
+  fake:on("projects", function() return { projects = { { id = "p2", title = "api" } } } end)
+  local calls = {}
+  vim.ui.select = function(items, o, cb)
+    table.insert(calls, { prompt = o.prompt, items = vim.tbl_map(o.format_item, items) })
+    cb(items[#items])
+  end
+  press("n")
+  T.wait(function() return #calls == 2 end, "list, then projects")
+  T.eq(calls[1].items, { "↺ web · here", "here (this machine)" })
+  T.eq(calls[2].prompt, "Project on here")
 end)
 
 -- ── following, viewing, focus, questions ────────────────────────────────────
@@ -533,7 +638,7 @@ end)
 
 T.test("need_login: the list says so, and :T3Login signs in", function()
   local fake = setup()
-  fake:on("list.sub", function() return nil, { code = -32001, message = "T3 refused t3z's sign-in", data = { kind = "need_login" } } end)
+  fake:on("list.sub", function() return nil, { code = -32001, message = "T3 refused t3code-nvim's sign-in", data = { kind = "need_login" } } end)
   app.start()
   T.wait(function() return list.need_login end, "need_login")
   T.eq(list.footer[1][1], " not signed in — :T3Login")

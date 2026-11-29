@@ -13,12 +13,13 @@ local L = {}
 
 -- ── pure: order, groups, lines ──────────────────────────────────────────────
 
---- State order (t3z_model::State::ALL) and group labels; running and waiting share WORKING.
+--- State order (t3code_nvim_model::State::ALL) and group labels; running and waiting share WORKING.
 L.ORDER = { needs_you = 1, limited = 2, failed = 3, done = 4, running = 5, waiting = 6, idle = 7, settled = 8 }
 L.GROUP = {
   needs_you = "NEEDS YOU", limited = "LIMITED", failed = "FAILED", done = "DONE",
   running = "WORKING", waiting = "WORKING", idle = "IDLE", settled = "SETTLED",
 }
+L.DRAFT_GLYPH = "✎"
 L.GLYPH = { needs_you = "◆", limited = "!", failed = "✗", done = "✓", running = "●", waiting = "◌", idle = "○", settled = "·" }
 --- Highlight per state (headers, and the glyph of a thread open in the app).
 L.HL = {
@@ -59,7 +60,7 @@ function L.parse_iso(s)
   return days * 86400 + tonumber(h) * 3600 + tonumber(mi) * 60 + tonumber(sec) - off
 end
 
---- How long before `now` (Unix seconds) that was: 5s, 3m, 2h, 4d (t3z_model::time::ago).
+--- How long before `now` (Unix seconds) that was: 5s, 3m, 2h, 4d (t3code_nvim_model::time::ago).
 function L.ago(s, now)
   local t = L.parse_iso(s)
   if not t then return "" end
@@ -110,11 +111,38 @@ function L.fit(s, w)
 end
 
 --- The list's lines. state: { rows (key -> row), now, width, multi (several machines),
---- open (key -> true: followed in the app), envs, need_login, show_all }. Returns
+--- open (key -> true: followed in the app), envs, need_login, show_all, drafts ({key, title,
+--- project, env_label, env_local, updatedAt}: new threads not started yet, listed first) }. Returns
 --- { lines, keys (line -> key), hls ({line, col_start, col_end, group}), footer ({text, hl}) }.
 function L.render(st)
   local width = math.max(20, st.width or 40) - 1
   local lines, keys, hls = {}, {}, {}
+  local function where_of(r)
+    local where = r.project or ""
+    if st.multi and not r.env_local then
+      local m = r.env_label or r.env or ""
+      where = where == "" and m or (m .. "/" .. where)
+    end
+    return where
+  end
+  local function row_line(glyph, title, meta)
+    title = L.fit(title, math.max(8, width - width_of(meta) - 4))
+    local head = " " .. glyph .. " " .. title
+    local pad = math.max(1, width - width_of(head) - width_of(meta))
+    return head .. string.rep(" ", pad) .. meta
+  end
+  if st.drafts and #st.drafts > 0 then
+    lines[#lines + 1] = " DRAFTS"
+    hls[#hls + 1] = { #lines, 0, -1, "T3Draft" }
+    for _, d in ipairs(st.drafts) do
+      local meta = L.fit(where_of(d), math.max(8, math.floor(width / 3))) .. " · " .. L.ago(d.updatedAt, st.now)
+      local line = row_line(L.DRAFT_GLYPH, d.title or "", meta)
+      lines[#lines + 1] = line
+      keys[#lines] = d.key
+      hls[#hls + 1] = { #lines, 1, 1 + #L.DRAFT_GLYPH, st.open and st.open[d.key] and "T3Draft" or "T3Dim" }
+      hls[#hls + 1] = { #lines, #line - #meta, -1, "T3Meta" }
+    end
+  end
   local last
   for _, e in ipairs(L.sorted(st.rows or {})) do
     local r, state = e.row, state_of(e.row)
@@ -125,19 +153,10 @@ function L.render(st)
       hls[#hls + 1] = { #lines, 0, -1, L.HL[state] }
       last = group
     end
-    local where = r.project or ""
-    if st.multi and not r.env_local then
-      local m = r.env_label or r.env or ""
-      where = where == "" and m or (m .. "/" .. where)
-    end
     local snoozed = L.is_snoozed(r, st.now)
-    local meta = (snoozed and "zz " or "") .. L.fit(where, math.max(8, math.floor(width / 3))) .. " · " .. L.ago(r.updatedAt, st.now)
+    local meta = (snoozed and "zz " or "") .. L.fit(where_of(r), math.max(8, math.floor(width / 3))) .. " · " .. L.ago(r.updatedAt, st.now)
     local glyph = L.GLYPH[state]
-    local title = L.fit(r.title ~= nil and r.title ~= vim.NIL and r.title or "untitled",
-      math.max(8, width - width_of(meta) - 4))
-    local head = " " .. glyph .. " " .. title
-    local pad = math.max(1, width - width_of(head) - width_of(meta))
-    local line = head .. string.rep(" ", pad) .. meta
+    local line = row_line(glyph, r.title ~= nil and r.title ~= vim.NIL and r.title or "untitled", meta)
     lines[#lines + 1] = line
     keys[#lines] = e.key
     hls[#hls + 1] = { #lines, 1, 1 + #glyph, st.open and st.open[e.key] and L.HL[state] or "T3Dim" }
@@ -172,7 +191,7 @@ local function define_highlights()
   for group, link in pairs({
     T3NeedsYou = "DiagnosticWarn", T3Limited = "DiagnosticWarn", T3Failed = "DiagnosticError",
     T3Done = "DiagnosticOk", T3Working = "DiagnosticInfo", T3Idle = "Comment", T3Settled = "Comment",
-    T3Meta = "Comment", T3Dim = "Comment",
+    T3Meta = "Comment", T3Dim = "Comment", T3Draft = "Special",
   }) do
     vim.api.nvim_set_hl(0, group, { link = link, default = true })
   end
@@ -188,8 +207,8 @@ L.ctx = nil       -- the app: { client(), open(key, opts), preview(key), is_open
 L.preview_ms = 250
 L.tick_ms = 30000 -- redraw this often while shown: ages, snoozes that end
 
---- t3z's own `snooze.presets` choices (t3z_proto::response::{UNSNOOZE, CUSTOM}).
-L.UNSNOOZE, L.CUSTOM = "t3z:unsnooze", "t3z:custom"
+--- t3code-nvim's own `snooze.presets` choices (t3code_nvim_proto::response::{UNSNOOZE, CUSTOM}).
+L.UNSNOOZE, L.CUSTOM = "t3code-nvim:unsnooze", "t3code-nvim:custom"
 
 --- For tests: the current time in Unix seconds.
 L.now = function() return os.time() end
@@ -219,8 +238,9 @@ function L.redraw()
   local open = {}
   if L.ctx and L.ctx.open_keys then open = L.ctx.open_keys() end
   local multi = #L.envs > 1
+  local drafts = L.ctx and L.ctx.drafts and L.ctx.drafts() or nil
   local out = L.render({ rows = L.rows, now = L.now(), width = width, multi = multi, open = open,
-                         envs = L.envs, need_login = L.need_login, show_all = L.show_all })
+                         envs = L.envs, need_login = L.need_login, show_all = L.show_all, drafts = drafts })
   -- row order before, to find where a removed key's neighbour is
   local old_keys = L.keys
   L.keys = out.keys
@@ -391,9 +411,15 @@ end
 
 -- ── actions ─────────────────────────────────────────────────────────────────
 
+--- Whether a list key is a draft's (a new thread not started yet), not a thread's.
+function L.is_draft(key) return type(key) == "string" and key:match("^t3%-new://") ~= nil end
+
 local function with_row(fn)
   return function()
     local row, key = L.current_row()
+    if L.is_draft(key) then
+      return vim.notify("t3: that's a draft: <CR> to write it (:w starts the thread), d to discard it", vim.log.levels.WARN)
+    end
     if not row then return vim.notify("t3: no thread here", vim.log.levels.WARN) end
     fn(row, key)
   end
@@ -401,7 +427,21 @@ end
 
 L.actions = {}
 
-L.actions.open = with_row(function(_, key) L.ctx.open(key, { focus = true, insert = true }) end)
+local open_thread = with_row(function(_, key) L.ctx.open(key, { focus = true, insert = true }) end)
+L.actions.open = function()
+  local key = L.current_key()
+  if L.is_draft(key) then return L.ctx.open(key, { focus = true, insert = true }) end
+  open_thread()
+end
+
+--- d on a draft: discard it, after asking.
+L.actions.discard = function()
+  local key = L.current_key()
+  if not L.is_draft(key) then return vim.notify("t3: d discards a draft; this isn't one", vim.log.levels.WARN) end
+  vim.ui.select({ "Discard", "Keep" }, { prompt = "Discard this draft?" }, function(choice)
+    if choice == "Discard" and L.ctx.discard then L.ctx.discard(key) end
+  end)
+end
 
 L.actions.settle = with_row(function(row, key)
   local settled = row.state == "settled" or row.settled == true
@@ -465,9 +505,11 @@ L.actions.stop = with_row(function(_, key) client():request("stop", { key = key 
 --- The thread's terminal session (t3.term): every pane a shell on its machine, in its worktree.
 L.actions.term = with_row(function(_, key) require("t3.term").open(client(), key) end)
 
---- New thread: pick the machine (skipped when only one can be reached; unreachable ones are
---- listed with why, and can't be picked), then the project, then write the first message in
---- a `t3-new://` buffer.
+--- New thread: pick the machine (unreachable ones are listed with why, and can't be picked),
+--- then the project, then write the first message in a `t3-new://` buffer. The first list also
+--- offers the last machine + project pairs threads were started on (t3.recent) whose machine
+--- can be reached; picking one goes straight to the draft. With one reachable machine and no
+--- such pair, the first list is skipped.
 L.actions.new = function()
   local reachable, items = {}, {}
   for _, e in ipairs(L.envs) do
@@ -496,15 +538,29 @@ L.actions.new = function()
       end)
     end)
   end
-  if #reachable == 1 then return pick_project(reachable[1]) end
+  local by_id, recents = {}, {}
+  for _, e in ipairs(reachable) do by_id[e.id] = e end
+  for _, r in ipairs(require("t3.recent").load()) do
+    local env = by_id[r.env]
+    if env then
+      table.insert(recents, { env = env, project = { id = r.project, title = r.title, workspaceRoot = r.root } })
+    end
+  end
+  if #reachable == 1 and #recents == 0 then return pick_project(reachable[1]) end
+  local first = vim.list_extend(vim.list_slice(recents, 1), items)
   local function pick_machine()
-    vim.ui.select(items, {
-      prompt = "Machine",
+    vim.ui.select(first, {
+      prompt = #recents > 0 and "New thread" or "Machine",
       format_item = function(it)
+        if it.project then
+          return "↺ " .. (it.project.title or it.project.id) .. " · " .. it.env.label
+            .. (it.project.workspaceRoot and ("  " .. it.project.workspaceRoot) or "")
+        end
         return it.env.label .. (it.env["local"] and " (this machine)" or "") .. (it.bad and ("  — " .. it.bad) or "")
       end,
     }, function(it)
       if not it then return end
+      if it.project then return L.ctx.draft(it.env, it.project) end
       if it.bad then
         vim.notify("t3: " .. it.env.label .. " can't be used now: " .. it.bad, vim.log.levels.WARN)
         return vim.schedule(pick_machine)
@@ -523,7 +579,8 @@ L.HELP = {
   " s                settle / unsettle",
   " z                snooze (T3's presets)",
   " a                show all (settled, snoozed, subagents)",
-  " n                new thread",
+  " n                new thread (kept under DRAFTS until :w starts it)",
+  " d                discard the draft under the cursor",
   " o                open in the browser",
   " A                answer its questions",
   " S                stop the running turn",
@@ -557,7 +614,7 @@ end
 
 L.KEYS = {
   ["<CR>"] = "open", l = "open", s = "settle", z = "snooze", a = "toggle_all", n = "new", o = "web",
-  A = "answer", S = "stop", r = "retitle", t = "term", R = "refetch", ["g?"] = "help",
+  A = "answer", S = "stop", r = "retitle", t = "term", R = "refetch", ["g?"] = "help", d = "discard",
 }
 
 --- The list buffer (made once).

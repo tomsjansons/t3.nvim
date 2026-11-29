@@ -40,7 +40,7 @@ end
 
 --- A fresh temp dir (short: Unix socket paths are limited to ~108 bytes).
 function T.tmpdir()
-  local d = vim.fn.trim(vim.fn.system({ "mktemp", "-d", "/tmp/t3zn.XXXXXX" }))
+  local d = vim.fn.trim(vim.fn.system({ "mktemp", "-d", "/tmp/t3nn.XXXXXX" }))
   return d
 end
 
