@@ -44,10 +44,12 @@ mod images;
 pub mod io;
 mod life;
 mod list;
+pub mod park;
 mod requests;
 mod signals;
 mod timers;
 
+pub use calls::{op_timeout, GRACE};
 pub use io::{ClientId, Corr, Effect, ErrorInfo, InboxEvent, Input, InputKind, Lane, Op, Persist};
 
 /// Turns an attention into the escape sequences for its OSC recipient (the transitional
@@ -174,6 +176,12 @@ pub struct Hub<Tz: TimeZone = Utc> {
     pub(crate) presets: Vec<Preset>,
     pub(crate) pane_active: HashMap<u32, bool>,
     pub(crate) timers: timers::Timers,
+    /// The first environment list arrived.
+    pub(crate) envs_ready: bool,
+    /// The last failure to read it (cleared by the next list).
+    pub(crate) envs_error: Option<ErrorInfo>,
+    /// Requests waiting for the list.
+    pub(crate) parked: Vec<park::Parked>,
 }
 
 impl<Tz: TimeZone> Hub<Tz> {
@@ -200,6 +208,9 @@ impl<Tz: TimeZone> Hub<Tz> {
             presets: t3z_model::snooze::default_presets(),
             pane_active: HashMap::new(),
             timers: timers::Timers::new(now),
+            envs_ready: false,
+            envs_error: None,
+            parked: vec![],
         }
     }
 
@@ -221,6 +232,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             InputKind::Restore { baseline, journal } => self.restore(baseline, journal),
             InputKind::ImageMap { map } => self.set_image_map(map),
             InputKind::Settings { settings } => self.presets = t3z_model::snooze::presets_from_settings(&settings),
+            InputKind::EnvsFailed { error } => self.envs_failed(error),
             InputKind::Stop { graceful } => self.shutdown(graceful),
         }
         self.schedule();

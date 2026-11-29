@@ -14,6 +14,7 @@ pub fn daemonize(log: &Path) -> io::Result<()> {
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir)?;
     }
+    rotate(log);
     let out = std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(log)?;
     let null = std::fs::File::open("/dev/null")?;
     unsafe {
@@ -35,8 +36,24 @@ pub fn daemonize(log: &Path) -> io::Result<()> {
         libc::dup2(null.as_raw_fd(), 0);
         libc::dup2(out.as_raw_fd(), 1);
         libc::dup2(out.as_raw_fd(), 2);
+        // nothing inherited from whoever started us stays open (a client's sockets, pipes)
+        libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32);
     }
+    std::mem::forget(out); // closed by close_range already
+    std::mem::forget(null);
     Ok(())
+}
+
+/// The largest log kept as is: past it, it becomes `<log>.1` (replacing an older one).
+pub const LOG_MAX: u64 = 5 << 20;
+
+/// Rotate the log when it has grown past [`LOG_MAX`].
+pub fn rotate(log: &Path) {
+    if std::fs::metadata(log).is_ok_and(|m| m.len() > LOG_MAX) {
+        let mut old = log.as_os_str().to_owned();
+        old.push(".1");
+        let _ = std::fs::rename(log, old);
+    }
 }
 
 /// Ignore SIGHUP: the terminal or Zellij pane that started us going away is no reason to stop.
@@ -82,5 +99,21 @@ pub(crate) fn signal_thread(tx: Sender<Msg>) {
     });
     if let Err(e) = spawned {
         crate::log!("could not start the signal thread: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn big_logs_rotate_to_dot_one() {
+        let d = tempfile::tempdir().unwrap();
+        let log = d.path().join("daemon.log");
+        std::fs::write(&log, b"small").unwrap();
+        super::rotate(&log);
+        assert!(log.exists(), "small logs stay");
+        std::fs::write(&log, vec![b'x'; (super::LOG_MAX + 1) as usize]).unwrap();
+        super::rotate(&log);
+        assert!(!log.exists());
+        assert!(d.path().join("daemon.log.1").exists());
     }
 }

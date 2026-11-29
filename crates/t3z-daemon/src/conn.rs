@@ -19,6 +19,8 @@ use t3z_proto::{codec, Decoder, ErrorKind, Frame, ProtoError};
 pub(crate) enum Out {
     /// A frame; `counted` when the hub queued it (and wants `ClientDrained` for it).
     Frame(Frame, bool),
+    /// Hang up once what is queued before this is written.
+    Close,
 }
 
 /// The hub thread's handle on a client's writer.
@@ -36,6 +38,11 @@ impl Writer {
     /// Queue a frame the transport answers by itself (not counted by the hub).
     pub fn send_raw(&self, f: Frame) {
         let _ = self.tx.send(Out::Frame(f, false));
+    }
+
+    /// Close the connection after the frames already queued.
+    pub fn close_after(&self) {
+        let _ = self.tx.send(Out::Close);
     }
 
     /// Close the connection now, even if the writer is stuck on a full socket (the reader
@@ -148,7 +155,12 @@ fn writer(client: ClientId, mut stream: UnixStream, rx: Receiver<Out>, tx: &Send
             }
         }
         let (mut frames, mut bytes, mut buf) = (0u64, 0u64, Vec::new());
-        for Out::Frame(f, counted) in batch {
+        let mut close = false;
+        for o in batch {
+            let Out::Frame(f, counted) = o else {
+                close = true;
+                break;
+            };
             let line = match codec::encode(&f) {
                 Ok(l) => l,
                 Err(e) => {
@@ -173,6 +185,10 @@ fn writer(client: ClientId, mut stream: UnixStream, rx: Receiver<Out>, tx: &Send
             return;
         }
         if frames > 0 && tx.send(Msg::Drained { client, frames, bytes }).is_err() {
+            return;
+        }
+        if close {
+            let _ = stream.shutdown(Shutdown::Both);
             return;
         }
     }

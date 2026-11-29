@@ -41,6 +41,11 @@ pub(crate) fn env_loader(factory: Arc<Factory>, tx: Sender<Msg>, nudge: Receiver
                     crate::log!("reading the environments: {e}");
                     last_err = e.msg().to_string();
                 }
+                // the hub tells the user once per distinct failure, and unblocks waiting requests
+                if tx.send(Msg::EnvsFailed(crate::pool::error_info(&e))).is_err() {
+                    return;
+                }
+                last = None; // the next list goes out even if unchanged: it clears the failure
                 pause = backoff;
                 backoff = (backoff * 2).min(Duration::from_secs(30));
             }

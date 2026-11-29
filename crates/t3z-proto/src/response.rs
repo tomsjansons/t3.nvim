@@ -85,4 +85,11 @@ pub struct Status {
     pub uptime_secs: u64,
     /// Environments.
     pub envs: Vec<EnvStatus>,
+    /// T3 accepts t3z's token (false after the environment list was refused for it; `login`).
+    #[serde(default = "yes")]
+    pub signed_in: bool,
+}
+
+fn yes() -> bool {
+    true
 }

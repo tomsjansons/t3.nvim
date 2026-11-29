@@ -124,6 +124,15 @@ impl<Tz: TimeZone> Hub<Tz> {
         for gone in old.into_keys() {
             self.life.known.remove(&gone);
         }
+        self.envs_ready = true;
+        self.envs_error = None;
+        // followers opened before (or across) a relabel read their machine afresh
+        let keys: Vec<ThreadKey> = self.follows.keys().cloned().collect();
+        for k in keys {
+            let env = self.env_of(k.env());
+            self.follow_env(&k, env);
+        }
+        self.unpark();
         self.env_tick();
         self.list_broadcast();
         self.envs_broadcast();

@@ -19,7 +19,8 @@
 //! replies still go out; finally writers get a moment to flush and every connection is closed.
 use crate::conn::{self, LiveWriters, Writer};
 use crate::inbox::{InboxSink, LifecycleSink};
-use crate::ops::{op_timeout, OpsCtx};
+use crate::ops::OpsCtx;
+use t3z_hub::op_timeout;
 use crate::pool::{timed_out, Job, Pools};
 use crate::socket::Lock;
 use crate::{background, store, DaemonConfig, Factory};
@@ -38,6 +39,8 @@ use t3z_proto::Frame;
 
 /// Slack past a call's own timeout before the watchdog answers for it.
 const SLACK: Duration = Duration::from_secs(2);
+/// Undecodable frames answered per client before it is disconnected.
+const RAW_CAP: u32 = 64;
 /// How long writers get to flush at exit.
 const FLUSH: Duration = Duration::from_secs(1);
 
@@ -54,6 +57,7 @@ pub(crate) enum Msg {
     OpsResult { corr: Corr, result: Result<String, ErrorInfo>, files: Vec<String> },
     OpsNote { corr: Corr, msg: String },
     Envs(Vec<Env>),
+    EnvsFailed(ErrorInfo),
     ImageMap(Value),
     Settings(Value),
     /// SIGTERM / SIGINT (or a test's stop): shut down; a second one skips the drain.
@@ -184,6 +188,10 @@ struct Daemon {
     /// Set once shutting down: the drain's deadline.
     draining: Option<Instant>,
     stop_accept: Arc<AtomicBool>,
+    /// Our socket file's inode.
+    ino: Option<u64>,
+    /// Frames the transport answered by itself, per client (a flood of bad lines is cut off).
+    raw: HashMap<ClientId, u32>,
     /// The accept loop (joined when it stops, so the listener is closed by then).
     acceptor: Option<std::thread::JoinHandle<()>>,
     /// Released before connections close, so a client that saw us go can start a successor.
@@ -224,6 +232,8 @@ impl Daemon {
             draining: None,
             stop_accept: Arc::new(AtomicBool::new(false)),
             acceptor: None,
+            ino,
+            raw: HashMap::new(),
             lock: Some(lock),
             _stop_watch: stop_watch,
             _envs_nudge: nudge_tx,
@@ -263,6 +273,7 @@ impl Daemon {
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             self.expire();
+            self.pools.reap();
             if self.tick_at.is_some_and(|t| t <= Utc::now()) {
                 self.tick_at = None;
                 self.feed(InputKind::Tick);
@@ -296,13 +307,21 @@ impl Daemon {
             }
             Msg::Frame { client, frame } => self.feed(InputKind::ClientFrame { client, frame }),
             Msg::Raw { client, frame } => {
-                if let Some(w) = self.writers.get(&client) {
+                let n = self.raw.entry(client).or_insert(0);
+                *n += 1;
+                if *n > RAW_CAP {
+                    if let Some(w) = self.writers.remove(&client) {
+                        crate::log!("client {client}: disconnected (too many bad frames)");
+                        w.close_after();
+                    }
+                } else if let Some(w) = self.writers.get(&client) {
                     w.send_raw(frame);
                 }
             }
             Msg::Drained { client, frames, bytes } => self.feed(InputKind::ClientDrained { client, frames, bytes }),
             Msg::Gone { client } => {
                 self.writers.remove(&client);
+                self.raw.remove(&client);
                 self.feed(InputKind::ClientGone { client });
             }
             Msg::T3Result { corr, result } => {
@@ -320,7 +339,11 @@ impl Daemon {
                     self.feed(InputKind::OpsNote { corr, msg });
                 }
             }
-            Msg::Envs(envs) => self.feed(InputKind::EnvsLoaded { envs }),
+            Msg::Envs(envs) => {
+                self.pools.set_known(envs.iter().map(|e| e.id.clone()));
+                self.feed(InputKind::EnvsLoaded { envs })
+            }
+            Msg::EnvsFailed(error) => self.feed(InputKind::EnvsFailed { error }),
             Msg::ImageMap(map) => self.feed(InputKind::ImageMap { map }),
             Msg::Settings(settings) => self.feed(InputKind::Settings { settings }),
             Msg::Stop { graceful } => {
@@ -426,7 +449,9 @@ impl Daemon {
         if let Some(t) = self.acceptor.take() {
             let _ = t.join();
         }
-        if remove_socket {
+        // only our own socket: never one a successor bound in its place
+        let ours = std::fs::symlink_metadata(&self.cfg.socket).ok().map(|m| std::os::unix::fs::MetadataExt::ino(&m));
+        if remove_socket && ours.is_some() && ours == self.ino {
             let _ = std::fs::remove_file(&self.cfg.socket);
         }
     }

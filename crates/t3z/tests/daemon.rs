@@ -188,3 +188,32 @@ fn ctl_spawns_calls_and_follows() {
     assert!(ok, "{out}");
     wait_for(10.0, "the socket to go", || !fx.socket().exists());
 }
+
+#[test]
+fn an_older_client_does_not_replace_a_newer_daemon() {
+    let fx = Fixture::new(vec![]);
+    let newer = format!("{}+{}", "99.0.0", u64::MAX / 2);
+    let mut d = foreground(&fx, &[("T3Z_SERVE_VERSION", newer.as_str())], &fx.path("d.log"));
+    let o = opts(&fx, &[]);
+    match connect_or_spawn(&o) {
+        Err(t3z_daemon::ClientError::Outdated { daemon }) => assert_eq!(daemon, newer),
+        Err(e) => panic!("{e}"),
+        Ok(_) => panic!("connected"),
+    }
+    assert!(d.try_wait().unwrap().is_none(), "the newer daemon keeps running");
+    unsafe { libc::kill(d.id() as i32, libc::SIGTERM) };
+    assert!(d.wait().unwrap().success());
+}
+
+#[test]
+fn test_overrides_need_t3z_test() {
+    let fx = Fixture::new(vec![]);
+    let mut d = foreground(&fx, &[("T3Z_SERVE_VERSION", "0.0.0-old"), ("T3Z_TEST", "0")], &fx.path("d.log"));
+    let mut o = opts(&fx, &[]);
+    o.spawn = None;
+    let c = connect_or_spawn(&o).expect("the override was ignored: versions match");
+    assert_eq!(c.welcome.clone().unwrap().version, bin_version());
+    drop(c);
+    unsafe { libc::kill(d.id() as i32, libc::SIGTERM) };
+    assert!(d.wait().unwrap().success());
+}

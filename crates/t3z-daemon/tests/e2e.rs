@@ -168,9 +168,7 @@ fn send_with_a_data_b64_file_goes_through_the_upload_sink() {
     let fx = chat();
     let (d, _) = start(&fx);
     let mut c = client(&fx, Role::Main);
-    // the hub reads a key on an environment it doesn't know yet as a linked machine: wait for the list
-    c.call("list.sub", json!({}), T).unwrap();
-    wait_row(&mut c, "t1");
+    // sent at once: the hub holds it until the environment list says L is this machine
     let data = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG fake image");
     let r = c.call("send", json!({"key": "L:t1", "text": "look", "files": [{"data_b64": data, "name": "shot.png"}]}), T);
     assert_eq!(r.unwrap(), json!({}));
@@ -355,6 +353,58 @@ fn snooze_presets_follow_t3s_settings_file() {
     wait_for(5.0, "the settings", || labels(&mut c).len() == 2);
     std::fs::write(fx.path("settings.json"), r#"{"snoozePresets":[{"kind":"after","minutes":15},{"kind":"after","minutes":30}]}"#).unwrap();
     wait_for(5.0, "the new settings", || labels(&mut c).len() == 3);
+    d.stop(true);
+    d.join();
+}
+
+#[test]
+fn a_daemon_whose_socket_was_replaced_stops_and_leaves_the_new_one() {
+    let fx = chat();
+    let (d, _) = start(&fx);
+    std::fs::remove_file(fx.socket()).unwrap();
+    let other = std::os::unix::net::UnixListener::bind(fx.socket()).unwrap();
+    assert_eq!(d.join(), Exit::Shutdown);
+    assert!(fx.socket().exists(), "a successor's socket is not ours to remove");
+    drop(other);
+}
+
+#[test]
+fn without_a_valid_token_requests_fail_fast_and_the_user_is_told() {
+    let fx = chat();
+    std::fs::write(fx.path("token"), "wrong\n").unwrap();
+    let (d, _) = start(&fx);
+    let mut c = client(&fx, Role::Cli);
+    let ev = c.wait_event(T, |m, p| m == "error" && p.st("code") == "need_login");
+    assert!(ev.is_some(), "the cli client hears about the sign-in");
+    let t0 = std::time::Instant::now();
+    match c.call("thread.open", json!({"key": "L:t1"}), T) {
+        Err(t3z_daemon::ClientError::Proto(e)) => assert_eq!(e.kind, t3z_proto::ErrorKind::NeedLogin),
+        r => panic!("{r:?}"),
+    }
+    assert!(t0.elapsed() < Duration::from_secs(3));
+    assert_eq!(c.call("status", json!({}), T).unwrap()["signed_in"], json!(false));
+    // signing in (a good token) clears it on the next read of the environments
+    std::fs::write(fx.path("token"), format!("{TOKEN}\n")).unwrap();
+    wait_for(40.0, "a signed-in status", || c.call("status", json!({}), T).unwrap()["signed_in"] == json!(true));
+    d.stop(true);
+    d.join();
+}
+
+#[test]
+fn a_flood_of_bad_frames_is_cut_off() {
+    let fx = chat();
+    let (d, _) = start(&fx);
+    let mut s = UnixStream::connect(fx.socket()).unwrap();
+    s.write_all(&b"nope\n".repeat(100)).unwrap();
+    s.set_read_timeout(Some(T)).unwrap();
+    let mut r = BufReader::new(s.try_clone().unwrap());
+    let mut n = 0;
+    let mut line = String::new();
+    while r.read_line(&mut line).map(|k| k > 0).unwrap_or(false) {
+        n += 1;
+        line.clear();
+    }
+    assert_eq!(n, 64, "answered up to the cap, then hung up on");
     d.stop(true);
     d.join();
 }

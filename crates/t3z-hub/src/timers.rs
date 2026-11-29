@@ -38,6 +38,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             self.timers.scheduled = None;
         }
         self.expire_calls();
+        self.expire_parked();
         if self.timers.shutting_down {
             return;
         }
@@ -90,7 +91,14 @@ impl<Tz: TimeZone> Hub<Tz> {
         let next = if self.timers.shutting_down {
             self.calls_deadline()
         } else {
-            [self.env_deadline(), self.follow_deadline(), self.persist_due(), self.idle_deadline(), self.calls_deadline()]
+            [
+                self.env_deadline(),
+                self.follow_deadline(),
+                self.persist_due(),
+                self.idle_deadline(),
+                self.calls_deadline(),
+                self.parked_deadline(),
+            ]
                 .into_iter()
                 .flatten()
                 .min()

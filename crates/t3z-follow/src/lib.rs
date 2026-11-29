@@ -218,6 +218,17 @@ pub struct Follower {
 }
 
 impl Follower {
+    /// The machine the thread lives on changed (the environment list arrived or was relabelled):
+    /// later rows and poll intervals use this one.
+    pub fn set_env(&mut self, env: Env) {
+        self.cfg.env = env;
+    }
+
+    /// The machine as configured.
+    pub fn env(&self) -> &Env {
+        &self.cfg.env
+    }
+
     /// A follower that starts with an initial poll.
     pub fn new(cfg: Config) -> Follower {
         Follower {

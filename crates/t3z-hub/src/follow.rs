@@ -430,6 +430,27 @@ impl<Tz: TimeZone> Hub<Tz> {
             .min()
     }
 
+    /// A follower's machine is known now (or was relabelled): use it, and show the chat's
+    /// header again with it.
+    pub(crate) fn follow_env(&mut self, key: &ThreadKey, env: Env) {
+        let Some(f) = self.follows.get_mut(key) else { return };
+        if f.env == env {
+            return;
+        }
+        f.f.set_env(env.clone());
+        f.env = env.clone();
+        let last = f.backlog.iter().rev().find_map(|s| match s {
+            Stored::Ev(Event::Meta(m)) => Some(m.clone()),
+            _ => None,
+        });
+        if let Some(mut m) = last {
+            m.seq = self.seq(key);
+            m.machine = env.label.clone();
+            m.local = env.local;
+            self.push(key, Stored::Ev(Event::Meta(m)));
+        }
+    }
+
     /// `verbose`: toggle (or set) reasoning for this client's chat.
     pub(crate) fn verbose(&mut self, reply: Reply, key: ThreadKey, on: Option<bool>) {
         let Some(sub) = self.clients.get_mut(&reply.client).and_then(|c| c.threads.get_mut(&key)) else {

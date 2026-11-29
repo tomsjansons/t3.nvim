@@ -36,12 +36,18 @@ pub fn serve(a: ServeArgs) -> R<()> {
     }
     process::scrub_zellij_env();
     process::ignore_sighup();
-    match t3z_daemon::bind(cfg).map_err(local)? {
-        None => Ok(()), // another daemon has the lock: it serves, we leave quietly
-        Some(b) => {
+    // Another daemon holds the lock: if it answers, it serves and we leave quietly. If it
+    // doesn't, it is draining on its way out: wait for its lock (up to 8 s) and take over.
+    let until = Instant::now() + Duration::from_secs(8);
+    loop {
+        if let Some(b) = t3z_daemon::bind(cfg.clone()).map_err(local)? {
             b.run(Sinks::default());
-            Ok(())
+            return Ok(());
         }
+        if std::os::unix::net::UnixStream::connect(&cfg.socket).is_ok() || Instant::now() >= until {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 

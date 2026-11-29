@@ -13,10 +13,10 @@ pub(crate) const TIMEOUT: Duration = Duration::from_secs(60);
 /// `t3_thread_launch` can take a while (worktrees).
 pub(crate) const LAUNCH_TIMEOUT: Duration = Duration::from_secs(120);
 /// How long past its own timeout a call may stay unanswered before the hub gives up on it.
-pub(crate) const GRACE: Duration = Duration::from_secs(10);
+pub const GRACE: Duration = Duration::from_secs(10);
 /// How long an op may take before the hub gives up on it: sends with files (uploads, SSH
 /// copies), image fetches, a sign-in (the user has to finish it in a browser).
-pub(crate) fn op_timeout(op: &Op) -> Duration {
+pub fn op_timeout(op: &Op) -> Duration {
     match op {
         Op::SendWithFiles { .. } => Duration::from_secs(300),
         Op::FetchImage { .. } => Duration::from_secs(120),

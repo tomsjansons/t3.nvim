@@ -4,24 +4,14 @@ use crate::pool::error_info;
 use crate::runtime::Msg;
 use crate::{DaemonConfig, Factory};
 use std::io::Write;
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 use std::sync::Arc;
-use std::time::Duration;
 use t3z_hub::{Corr, ErrorInfo, Op};
 use t3z_mcp::{T3Error, R};
 use t3z_ops::{expand_user, send_with_files, FileSpec, ImageMap, RemoteFiles, SendCtx, SshRemoteFiles, T3Uploads};
 use t3z_proto::{ErrorKind, FileRef};
-
-/// How long the runtime waits for an op before answering "timed out" itself.
-pub(crate) fn op_timeout(op: &Op) -> Duration {
-    match op {
-        Op::SendWithFiles { .. } => Duration::from_secs(300),
-        Op::FetchImage { .. } => Duration::from_secs(120),
-        Op::Login => Duration::from_secs(900),
-    }
-}
 
 /// What every op needs.
 #[derive(Clone)]
@@ -32,12 +22,36 @@ pub(crate) struct OpsCtx {
     /// Re-read the environments now (after a sign-in).
     pub envs_nudge: Sender<()>,
     pub remote: Arc<dyn RemoteFiles>,
+    /// Image fetches go to a small pool ([`FETCHERS`] threads): a chat full of remote images
+    /// must not start a thread (and an SSH transfer) per image.
+    /// (`None` in the fetchers' own copies, so the pool ends with the daemon's.)
+    fetches: Option<Sender<(Corr, Op)>>,
 }
+
+/// Threads fetching images.
+pub const FETCHERS: usize = 4;
 
 impl OpsCtx {
     pub fn new(cfg: Arc<DaemonConfig>, factory: Arc<Factory>, results: Sender<Msg>, envs_nudge: Sender<()>) -> OpsCtx {
-        let remote = Arc::new(SshRemoteFiles::new(cfg.cache_dir.clone()));
-        OpsCtx { cfg, factory, results, envs_nudge, remote }
+        let remote: Arc<dyn RemoteFiles> = Arc::new(SshRemoteFiles::new(cfg.cache_dir.clone()));
+        let (fetches, rx) = std::sync::mpsc::channel::<(Corr, Op)>();
+        let rx = Arc::new(std::sync::Mutex::new(rx));
+        let ctx = OpsCtx { cfg, factory, results, envs_nudge, remote, fetches: None };
+        for i in 0..FETCHERS {
+            let (rx, ctx) = (rx.clone(), ctx.clone());
+            let spawned = std::thread::Builder::new().name(format!("t3z-fetch-{i}")).spawn(move || loop {
+                let job = rx.lock().unwrap_or_else(|p| p.into_inner()).recv();
+                let Ok((corr, op)) = job else { return };
+                let (result, files) = ctx.run(corr, op);
+                if ctx.results.send(Msg::OpsResult { corr, result, files }).is_err() {
+                    return;
+                }
+            });
+            if let Err(e) = spawned {
+                crate::log!("could not start an image fetcher: {e}");
+            }
+        }
+        OpsCtx { fetches: Some(fetches), ..ctx }
     }
 
     /// Run an op in the background; its result comes back as [`Msg::OpsResult`].
@@ -48,6 +62,11 @@ impl OpsCtx {
                 let _ = self.results.send(Msg::OpsResult { corr, result: Ok(local.clone()), files: vec![] });
                 return;
             }
+            if self.fetches.as_ref().is_none_or(|f| f.send((corr, op)).is_err()) {
+                let result = Err(ErrorInfo::new(ErrorKind::Transport, "no image fetcher"));
+                let _ = self.results.send(Msg::OpsResult { corr, result, files: vec![] });
+            }
+            return;
         }
         let ctx = self.clone();
         let spawned = std::thread::Builder::new().name(format!("t3z-op-{corr}")).spawn(move || {
@@ -118,16 +137,21 @@ impl OpsCtx {
     }
 }
 
-/// Write an inline attachment to `dir` (created mode 700) as a fresh file of mode 600.
+/// Write an inline attachment to `dir` (ours, mode 700: checked) as a fresh file of mode 600,
+/// never following a symlink.
 pub fn spool(dir: &Path, name: &str, data_b64: &str) -> R<PathBuf> {
     use base64::Engine;
     let data = base64::engine::general_purpose::STANDARD
         .decode(data_b64.trim())
         .map_err(|e| T3Error::Local(format!("{name}: bad base64: {e}")))?;
     let local = |e: std::io::Error| T3Error::Local(format!("spooling {name}: {e}"));
-    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(local)?;
+    crate::socket::ensure_dir(dir).map_err(local)?;
     let path = dir.join(format!("{}-{}", t3z_model::text::take(&t3z_ops::proc::random_hex(), 12), safe_name(name)));
-    let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).map_err(local)?;
+    let mut f = std::fs::OpenOptions::new().write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(&path).map_err(local)?;
     f.write_all(&data).map_err(local)?;
     Ok(path)
 }
@@ -164,5 +188,16 @@ mod tests {
         assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
         assert!(spool(&dir, "x", "not base64!").is_err());
+    }
+}
+
+#[cfg(test)]
+mod spool_tests {
+    #[test]
+    fn a_spool_dir_that_is_a_symlink_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir(d.path().join("real")).unwrap();
+        std::os::unix::fs::symlink(d.path().join("real"), d.path().join("link")).unwrap();
+        assert!(super::spool(&d.path().join("link"), "a.png", "aGk=").is_err());
     }
 }

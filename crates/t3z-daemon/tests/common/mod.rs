@@ -172,6 +172,7 @@ impl Fixture {
             ("T3Z_SPOOL_DIR".into(), p("spool")),
             ("T3Z_PERSIST_SECS".into(), "0.2".into()),
             ("T3Z_IDLE_EXIT_SECS".into(), "60".into()),
+            ("T3Z_TEST".into(), "1".into()),
         ]
     }
 }

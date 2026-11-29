@@ -3,9 +3,9 @@ mod harness;
 
 use harness::*;
 use serde_json::json;
-use t3z_hub::{Effect, InboxEvent, InputKind, Lane, Op, Persist};
+use t3z_hub::{Effect, ErrorInfo, InboxEvent, InputKind, Lane, Op, Persist};
 use t3z_lifecycle::{Action, ActionJournal, Resource, Verb};
-use t3z_model::{obj, State};
+use t3z_model::{obj, Env, State};
 use t3z_proto::event::Threads;
 use t3z_proto::request::Role;
 use t3z_proto::{ErrorKind, Event};
@@ -1143,4 +1143,76 @@ fn thread_more_on_an_older_server_goes_on_from_zero() {
     assert_eq!(r["first"], 0, "nothing older left to read");
     let minus: Vec<_> = h.log.iter().filter(|e| matches!(e, Effect::CallT3 { args, .. } if args["afterPosition"] == -1)).collect();
     assert!(minus.len() <= 1, "tried -1 at most once: {minus:?}");
+}
+
+// ── waiting for the environment list ──────────────────────────────────────
+
+#[test]
+fn requests_needing_the_environments_wait_for_them() {
+    let mut h = H::new();
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
+    h.connect(1, Role::Main);
+    // a send with files before the list: parked, not sent down the SSH path
+    let eff = h.req_json(1, "send", json!({"key": "L:t1", "text": "x", "files": [{"path": "/tmp/a.png"}]}));
+    assert!(replies_to(&eff, 1).is_empty() && !eff.iter().any(|e| matches!(e, Effect::Ops { .. })), "{eff:?}");
+    // requests that don't need it still answer at once
+    assert_eq!(replies_to(&h.req_json(1, "status", json!({})), 1).len(), 1);
+    let eff = h.envs(vec![local()]);
+    let op = eff.iter().find_map(|e| if let Effect::Ops { op: Op::SendWithFiles { env, .. }, .. } = e { Some(env.clone()) } else { None });
+    assert_eq!(op.map(|e| e.local), Some(true), "run once the list is in, as this machine");
+}
+
+#[test]
+fn parked_requests_give_up_after_five_seconds() {
+    let mut h = H::new();
+    h.connect(1, Role::Main);
+    assert!(replies_to(&h.req_json(1, "thread.open", json!({"key": "L:t1"})), 1).is_empty());
+    let sched = h.log.iter().rev().find_map(|e| if let Effect::ScheduleTick { at } = e { Some(*at) } else { None });
+    assert!(sched.is_some_and(|t| t <= t0() + chrono::Duration::seconds(5)));
+    let r = replies_to(&h.advance(5), 1);
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].as_ref().unwrap_err().data.as_ref().unwrap()["kind"], json!("transport"));
+    // later ones don't wait any more
+    assert_eq!(replies_to(&h.req_json(1, "thread.open", json!({"key": "L:t1"})), 1).len(), 1);
+}
+
+#[test]
+fn a_failed_environment_list_answers_parked_requests_and_tells_the_user() {
+    let mut h = H::new();
+    h.connect(1, Role::Main);
+    h.connect(2, Role::Aux);
+    h.req_json(1, "thread.open", json!({"key": "L:t1"}));
+    let err = ErrorInfo::new(ErrorKind::NeedLogin, "not signed in: run `t3z login`");
+    let eff = h.input(InputKind::EnvsFailed { error: err.clone() });
+    let r = replies_to(&eff, 1);
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].as_ref().unwrap_err().data.as_ref().unwrap()["kind"], json!("need_login"));
+    assert!(events_to(&eff, 1).iter().any(|e| matches!(e, Event::Error(m) if m.code == Some(ErrorKind::NeedLogin))));
+    assert!(events_to(&eff, 2).is_empty(), "aux clients aren't alerted");
+    // the same failure again: no second alert; a new cli client hears it on hello
+    assert!(events_to(&h.input(InputKind::EnvsFailed { error: err }), 1).is_empty());
+    let eff = h.connect(3, Role::Cli);
+    assert!(events_to(&eff, 3).iter().any(|e| matches!(e, Event::Error(m) if m.code == Some(ErrorKind::NeedLogin))));
+    let st = replies_to(&h.req_json(3, "status", json!({})), 3);
+    assert_eq!(st[0].as_ref().unwrap()["signed_in"], json!(false));
+    // a list clears it
+    h.envs(vec![local()]);
+    let st = replies_to(&h.req_json(3, "status", json!({})), 3);
+    assert_eq!(st[0].as_ref().unwrap()["signed_in"], json!(true));
+}
+
+#[test]
+fn followers_take_their_machine_from_a_later_list() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    let eff = open(&mut h, 1, None, false);
+    assert!(events_to(&eff, 1).iter().any(|e| matches!(e, Event::Meta(m) if m.machine == "here")));
+    // the machine is relabelled
+    h.envs(vec![Env { label: "renamed".into(), ..local() }]);
+    h.t3.items.get_mut(&key("L", "t1")).unwrap().push(item("c", 2, "assistant_message", "more"));
+    h.connect(2, Role::Aux);
+    h.advance(5);
+    let eff = h.serve();
+    let evs: Vec<Event> = [events_to(&eff, 1), events_to(&h.log, 1)].concat();
+    assert!(evs.iter().any(|e| matches!(e, Event::Meta(m) if m.machine == "renamed")), "{evs:?}");
 }

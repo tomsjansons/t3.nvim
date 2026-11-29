@@ -58,7 +58,11 @@ pub fn prepare_dir(sock: &Path) -> io::Result<()> {
 
 /// Take the lock without waiting: `None` when another daemon holds it.
 pub fn try_lock(path: &Path) -> io::Result<Option<Lock>> {
-    let f = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).mode(0o600).open(path)?;
+    let f = std::fs::OpenOptions::new().read(true).write(true).create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+        .open(path)?;
     if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
         return Ok(Some(Lock { _file: f }));
     }
@@ -76,7 +80,11 @@ pub fn bind(path: &Path) -> io::Result<UnixListener> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => {}
         Err(e) => return Err(e),
     }
-    let l = UnixListener::bind(path)?;
+    // no window in which the socket is reachable by others
+    let old = unsafe { libc::umask(0o077) };
+    let l = UnixListener::bind(path);
+    unsafe { libc::umask(old) };
+    let l = l?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     Ok(l)
 }

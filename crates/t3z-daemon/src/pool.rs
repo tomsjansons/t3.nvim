@@ -9,7 +9,7 @@
 use crate::runtime::Msg;
 use crate::Factory;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -41,34 +41,65 @@ pub fn timed_out(what: &str) -> ErrorInfo {
     ErrorInfo::new(ErrorKind::Transport, format!("{what}: timed out"))
 }
 
+/// A lane unused this long is stopped (its workers exit); the next call starts it again.
+pub const LANE_IDLE: Duration = Duration::from_secs(600);
+
+/// The lane key for an environment the list doesn't name: they share one pool, so a client
+/// naming made-up environments can't make the daemon start threads without end.
+const UNKNOWN: &str = "?";
+
+struct LaneQ {
+    tx: Sender<Job>,
+    used: Instant,
+}
+
 /// Every environment's lanes, started on first use.
 pub(crate) struct Pools {
     factory: Arc<Factory>,
     results: Sender<Msg>,
     workers: HashMap<Lane, usize>,
-    lanes: HashMap<(String, Lane), Sender<Job>>,
+    lanes: HashMap<(String, Lane), LaneQ>,
+    known: HashSet<String>,
 }
 
 impl Pools {
     pub fn new(factory: Arc<Factory>, results: Sender<Msg>, poll_workers: usize, interactive_workers: usize) -> Pools {
         let workers = HashMap::from([(Lane::Poll, poll_workers.max(1)), (Lane::Interactive, interactive_workers.max(1))]);
-        Pools { factory, results, workers, lanes: HashMap::new() }
+        Pools { factory, results, workers, lanes: HashMap::new(), known: HashSet::new() }
+    }
+
+    /// The environments in the loaded list (each gets its own lanes).
+    pub fn set_known(&mut self, envs: impl IntoIterator<Item = String>) {
+        self.known = envs.into_iter().collect();
     }
 
     /// Queue a call on `env`'s `lane`.
     pub fn submit(&mut self, env: &str, lane: Lane, job: Job) {
-        let key = (env.to_string(), lane);
-        if !self.lanes.contains_key(&key) {
-            let tx = self.start_lane(env, lane);
-            self.lanes.insert(key.clone(), tx);
+        let name = if self.known.contains(env) { env } else { UNKNOWN };
+        let key = (name.to_string(), lane);
+        let mut job = job;
+        for _ in 0..2 {
+            if !self.lanes.contains_key(&key) {
+                let tx = self.start_lane(name, lane);
+                self.lanes.insert(key.clone(), LaneQ { tx, used: Instant::now() });
+            }
+            let q = self.lanes.get_mut(&key).expect("inserted above");
+            q.used = Instant::now();
+            match q.tx.send(job) {
+                Ok(()) => return,
+                Err(e) => {
+                    // every worker of the lane died (a panic): start it again
+                    job = e.0;
+                    self.lanes.remove(&key);
+                }
+            }
         }
-        let tx = &self.lanes[&key];
-        if let Err(e) = tx.send(job) {
-            // every worker of the lane died (a panic): answer now, start afresh next time
-            let job = e.0;
-            let _ = self.results.send(Msg::T3Result { corr: job.corr, result: Err(ErrorInfo::new(ErrorKind::Transport, "worker gone")) });
-            self.lanes.remove(&key);
-        }
+        let _ = self.results.send(Msg::T3Result { corr: job.corr, result: Err(ErrorInfo::new(ErrorKind::Transport, "no T3 worker")) });
+    }
+
+    /// Stop lanes idle for [`LANE_IDLE`]: their workers finish what is queued, then exit.
+    pub fn reap(&mut self) {
+        self.lanes.retain(|_, q| q.used.elapsed() < LANE_IDLE);
     }
 
     fn start_lane(&self, env: &str, lane: Lane) -> Sender<Job> {

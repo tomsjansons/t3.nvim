@@ -15,7 +15,7 @@ use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
+use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 use serde_json::Value;
 use t3z_model::ThreadKey;
@@ -41,11 +41,33 @@ impl SpawnCmd {
     /// This executable's `serve --detach --socket <socket>`.
     pub fn current_exe(socket: &std::path::Path) -> io::Result<SpawnCmd> {
         Ok(SpawnCmd {
-            program: std::env::current_exe()?,
+            program: daemon_program()?,
             args: vec!["serve".into(), "--detach".into(), "--socket".into(), socket.as_os_str().to_owned()],
             env: vec![],
         })
     }
+}
+
+/// The `t3z` to start a daemon with: this executable, unless it was replaced on disk (Linux
+/// then names it `… (deleted)`); then the path we were started as, else `t3z` on `PATH`. The
+/// replacement is a newer build, which is what a new daemon should run.
+pub fn daemon_program() -> io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    if !exe.to_string_lossy().ends_with(" (deleted)") && exe.is_file() {
+        return Ok(exe);
+    }
+    let argv0 = std::env::args_os().next().map(PathBuf::from);
+    if let Some(p) = argv0.as_ref().filter(|p| p.components().count() > 1 && p.is_file()) {
+        return Ok(p.clone());
+    }
+    let name = argv0.as_ref().and_then(|p| p.file_name()).map(|n| n.to_owned()).unwrap_or_else(|| "t3z".into());
+    for dir in std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()) {
+        let p = dir.join(&name);
+        if p.is_file() {
+            return Ok(p);
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::NotFound, format!("{} was replaced and no t3z is on PATH", exe.display())))
 }
 
 /// What to connect to and how to introduce ourselves.
@@ -59,7 +81,8 @@ pub struct ConnectOpts {
     pub version: String,
     /// How to start a daemon when none answers; `None` never spawns.
     pub spawn: Option<SpawnCmd>,
-    /// How long to keep trying to reach a daemon (3 s).
+    /// How long to keep trying to reach a daemon: 8 s, longer than a predecessor's graceful
+    /// drain (5 s) plus its flush (1 s), so a client arriving mid-shutdown reaches the successor.
     pub wait: Duration,
     /// Our Zellij pane, if any.
     pub zellij: Option<Zellij>,
@@ -76,7 +99,7 @@ impl ConnectOpts {
             socket,
             role,
             version: crate::config::build_version(),
-            wait: Duration::from_secs(3),
+            wait: Duration::from_secs(8),
             zellij: None,
             key: None,
         }
@@ -105,6 +128,11 @@ pub enum ClientError {
     Timeout,
     /// The daemon hung up.
     Closed,
+    /// The daemon runs a newer t3z than this client: the client should restart.
+    Outdated {
+        /// The daemon's version.
+        daemon: String,
+    },
 }
 
 impl std::fmt::Display for ClientError {
@@ -114,6 +142,7 @@ impl std::fmt::Display for ClientError {
             ClientError::Proto(e) => write!(f, "{} ({})", e.message, e.kind.as_str()),
             ClientError::Timeout => f.write_str("no answer from the daemon"),
             ClientError::Closed => f.write_str("the daemon hung up"),
+            ClientError::Outdated { daemon } => write!(f, "t3z was updated (the daemon runs {daemon}); restart this client"),
         }
     }
 }
@@ -148,7 +177,8 @@ impl Conn {
     pub fn connect(socket: &std::path::Path) -> io::Result<Conn> {
         let stream = UnixStream::connect(socket)?;
         let mut r = stream.try_clone()?;
-        let (tx, rx) = channel();
+        // bounded: a client that stops taking events stalls its reader, and the daemon resets it
+        let (tx, rx) = sync_channel(1024);
         std::thread::Builder::new().name("t3z-client-read".into()).spawn(move || {
             let mut dec = Decoder::new();
             let mut buf = vec![0u8; 64 * 1024];
@@ -303,6 +333,13 @@ impl Conn {
     }
 }
 
+impl Drop for Conn {
+    fn drop(&mut self) {
+        // ends the reader thread too, and tells the daemon at once
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
 /// No daemon there (yet): worth spawning one and retrying.
 fn absent(e: &io::Error) -> bool {
     matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused)
@@ -352,13 +389,27 @@ fn connect_retrying(opts: &ConnectOpts) -> Result<Conn, ClientError> {
 }
 
 /// Connect to the daemon, starting or replacing it as needed, and say hello.
+///
+/// A daemon of another version is replaced only by a newer client ([`crate::config::replaces`]);
+/// an older client gets [`ClientError::Outdated`] and should restart.
 pub fn connect_or_spawn(opts: &ConnectOpts) -> Result<Conn, ClientError> {
     for attempt in 0..2 {
         let mut c = connect_retrying(opts)?;
         match c.hello(opts.hello(), Duration::from_secs(10)) {
             Ok(_) => return Ok(c),
-            Err(ClientError::Proto(e)) if e.kind == ErrorKind::Version && attempt == 0 && opts.spawn.is_some() => {
-                // an older (or newer) daemon: ask it to go, then start ours
+            Err(ClientError::Proto(e)) if e.kind == ErrorKind::Version => {
+                let daemon = c
+                    .call("status", Value::Null, Duration::from_secs(5))
+                    .ok()
+                    .and_then(|s| s.get("version").and_then(|v| v.as_str()).map(String::from))
+                    .unwrap_or_default();
+                if !crate::config::replaces(&opts.version, &daemon) {
+                    return Err(ClientError::Outdated { daemon });
+                }
+                if attempt == 1 || opts.spawn.is_none() {
+                    return Err(ClientError::Proto(e));
+                }
+                // an older daemon: ask it to go, then start ours
                 let _ = c.request(&Request::Shutdown(Shutdown { graceful: true }), Duration::from_secs(5));
                 c.wait_closed(Duration::from_secs(10));
             }
