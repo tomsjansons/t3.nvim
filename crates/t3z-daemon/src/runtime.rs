@@ -208,6 +208,10 @@ fn hub_config(cfg: &DaemonConfig) -> HubConfig<chrono::Local> {
     h.persist_every = cfg.persist_every;
     h.queue = cfg.queue;
     h.remote_cache_dir = cfg.remote_cache().to_string_lossy().into_owned();
+    // the transitional layout (chunk 05): a chat's own pane carries its inbox signals, so the
+    // key's OSC recipient gets the escapes to write to its terminal
+    // TODO(07): the Zellij inbox's notifier panes take over and this goes
+    h.osc = Some(Box::new(t3z_signals::osc::encode));
     h
 }
 

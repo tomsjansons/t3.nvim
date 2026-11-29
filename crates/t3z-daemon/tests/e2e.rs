@@ -417,3 +417,29 @@ fn a_daemon_whose_socket_was_removed_stops_by_itself() {
     assert_eq!(d.join(), Exit::Shutdown, "unreachable daemons don't linger");
     assert!(fx.cache().join("signals.json").exists(), "it saved its baseline first");
 }
+
+#[test]
+fn the_osc_recipient_gets_the_zellij_escapes() {
+    let fx = chat();
+    let (d, _) = start(&fx);
+    let mut c = client(&fx, Role::Aux);
+    c.call("thread.open", json!({"key": "L:t1", "osc": true}), T).unwrap();
+    until_text(&mut c, "L:t1", "hi there");
+    fx.world(|w| w.set_status("t1", "running", "r2"));
+    let f = c
+        .wait_event(T, |m, p| m == "osc" && p.st("data") == "\x1b]133;C\x07")
+        .expect("a turn start ends with 133;C");
+    assert_eq!(note(&f).unwrap().1.st("key"), "L:t1");
+    // a second client that asks for the role doesn't get it while the first holds it
+    let mut c2 = client(&fx, Role::Aux);
+    c2.call("thread.open", json!({"key": "L:t1", "osc": true}), T).unwrap();
+    fx.world(|w| w.set_status("t1", "completed", "r2"));
+    c.wait_event(T, |m, p| m == "osc" && p.st("data").starts_with("\x1b]133;D;")).expect("the turn end");
+    let mut got = vec![];
+    while let Some(f) = c2.next_event(Duration::from_millis(300)) {
+        got.push(f);
+    }
+    assert!(!got.iter().filter_map(note).any(|(m, _)| m == "osc"), "{got:?}");
+    d.stop(true);
+    d.join();
+}
