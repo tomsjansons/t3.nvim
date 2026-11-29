@@ -1,14 +1,14 @@
-# t3z: T3 Code in Zellij, wired into the Zellij inbox
+# t3code.nvim: T3 Code in Zellij, wired into the Zellij inbox
 
 The T3 server (desktop app or `t3 up` service) stays the single source of truth, so the phone
-and web clients (T3 Connect) keep working unchanged. `t3z` is one more client:
+and web clients (T3 Connect) keep working unchanged. `t3code-nvim` is one more client:
 
 | piece | how |
 |---|---|
 | API | the local server's MCP endpoint (`/mcp`), the same one the `t3` CLI and T3 agents use |
 | other machines | every linked environment (`t3 environment list`) through that same API |
-| sign-in | `t3z login` (or `:T3Login`): T3's own approval page for outside MCP clients (OAuth). Pick **Full access**, or messages to full-access threads are refused. Lasts 30 days; t3z asks again when it expires. Token in `~/.config/t3z/token` (mode 600) |
-| logic | one daemon, `t3z serve`, started on demand: polling, state, sends, SSH, signals |
+| sign-in | `t3code-nvim login` (or `:T3Login`): T3's own approval page for outside MCP clients (OAuth). Pick **Full access**, or messages to full-access threads are refused. Lasts 30 days; t3code-nvim asks again when it expires. Token in `~/.config/t3code-nvim/token` (mode 600) |
+| logic | one daemon, `t3code-nvim serve`, started on demand: polling, state, sends, SSH, signals |
 | UI | Neovim (`nvim/lua/t3`): a thread list, a chat and a reply buffer per thread |
 | inbox | a notifier pane per thread in a "T3 inbox" tab, which Zellij's attention tracker lists |
 | terminals | a Zellij session per thread, `t3@<machine>-<tag>`, whose every pane is a shell on the thread's machine in its worktree (SSH for linked machines) |
@@ -16,28 +16,28 @@ and web clients (T3 Connect) keep working unchanged. `t3z` is one more client:
 ## Build
 
 ```sh
-cargo build --release          # -> target/release/t3z; link or copy it onto your PATH
-ln -s ~/dev/t3-zellij/target/release/t3z ~/.local/bin/t3z
+cargo build --release          # -> target/release/t3code-nvim; link or copy it onto your PATH
+ln -s ~/dev/t3code.nvim/target/release/t3code-nvim ~/.local/bin/t3code-nvim
 ```
 
 Needs Zellij 0.46.1 or newer and Neovim 0.10+ (0.12+ for images). The Neovim plugin is the
-repo's `nvim/` directory; `t3z up` puts it on the runtime path itself. In any other Neovim:
-`set rtp^=~/dev/t3-zellij/nvim`.
+repo's `nvim/` directory; `t3code-nvim up` puts it on the runtime path itself. In any other Neovim:
+`set rtp^=~/dev/t3code.nvim/nvim`.
 
 ## Use
 
 ```sh
-t3z                   # create or attach the Zellij session "t3" ($T3Z_SESSION)
-t3z up --fresh        # kill and recreate it (after an update or a layout change)
-t3z up --app          # in the Zellij desktop terminal (tray, desktop notifications)
-t3z up --write-layout # just write ~/.config/zellij/layouts/t3.kdl ($T3Z_LAYOUT)
-t3z list [--all]      # status of every thread on every machine (no daemon needed)
-t3z login             # sign t3z in to T3
-t3z term-session <thread>   # the thread's terminal session (see Terminals)
-t3z term-session --prune    # kill terminal sessions of threads that are done (--dry-run)
+t3code-nvim                   # create or attach the Zellij session "t3" ($T3CODE_NVIM_SESSION)
+t3code-nvim up --fresh        # kill and recreate it (after an update or a layout change)
+t3code-nvim up --app          # in the Zellij desktop terminal (tray, desktop notifications)
+t3code-nvim up --write-layout # just write ~/.config/zellij/layouts/t3.kdl ($T3CODE_NVIM_LAYOUT)
+t3code-nvim list [--all]      # status of every thread on every machine (no daemon needed)
+t3code-nvim login             # sign t3code-nvim in to T3
+t3code-nvim term-session <thread>   # the thread's terminal session (see Terminals)
+t3code-nvim term-session --prune    # kill terminal sessions of threads that are done (--dry-run)
 ```
 
-Run from inside Zellij, `t3z up` goes to the T3 tab if the session you're in has one, else
+Run from inside Zellij, `t3code-nvim up` goes to the T3 tab if the session you're in has one, else
 switches to `t3` if it exists, else adds the two T3 tabs to the session you're in. `--fresh`
 refuses to run inside the session it would kill.
 
@@ -46,9 +46,9 @@ refuses to run inside the session it would kill.
 - **T3** tab: Neovim running the app, `require('t3').app({main=true})`: the thread list on the
   left, the selected thread's chat top right, its reply below. This Neovim is the daemon's
   `main` client: inbox jumps open threads here.
-- **T3 inbox** tab: a stack whose first pane is `t3z inbox-pane` (it lists what wants your
+- **T3 inbox** tab: a stack whose first pane is `t3code-nvim inbox-pane` (it lists what wants your
   attention, and keeps the daemon alive while the session lives). Every thread that starts a
-  turn, asks something or fails gets a notifier pane (`t3z notify-pane`) added to this stack,
+  turn, asks something or fails gets a notifier pane (`t3code-nvim notify-pane`) added to this stack,
   named `<state> [<machine>: ]<title> [<tag>]`. You never need to look at this tab.
 
 ### The list (`t3://threads`)
@@ -89,20 +89,20 @@ States: ◆ needs you · ! limited · ✗ failed · ✓ done · ● working · �
 | `:T3 <thread> [env]` | open one thread here, in any Neovim |
 | `:T3Answer` `:T3Settle` `:T3Stop` `:T3Open` `:T3Verbose` `:T3More` | act on the chat you're in |
 | `:T3Attach <file>` / `:T3Paste` | attach a file / the clipboard image to the reply |
-| `:T3Login` | sign t3z in (opens the approval page) |
+| `:T3Login` | sign t3code-nvim in (opens the approval page) |
 | `:T3Term [thread]` | the terminal session of the chat you're in, the list's thread, or `[thread]` (`<env>:<id>`, or an id on the chat's machine) |
 
 **Images and files**: in the reply, **Ctrl+V** pastes a clipboard image (`wl-paste`, or `xclip`
 on X11; with no image it does what it normally does). Each attachment is a line `![name](/path)`
 in your reply: delete or move it like text. On `:w`, threads on this machine get real T3
 attachments; threads on linked machines can't carry attachments over a link yet, so the file is
-copied over SSH to `/tmp/t3z/` there and the message says where it is. The SSH host is the
-machine's T3 name unless `~/.config/t3z/hosts.json` maps it:
+copied over SSH to `/tmp/t3code-nvim/` there and the message says where it is. The SSH host is the
+machine's T3 name unless `~/.config/t3code-nvim/hosts.json` maps it:
 `{"my-desktop": "desktop.tailnet"}`.
 
 **Images in the transcript** (kitty graphics): images you sent and any `![…](path)` whose file
 exists here are drawn under their line; on linked machines they are copied over SSH into
-`~/.cache/t3z/remote/` first. Images attached from the T3 app or phone don't show (T3's API
+`~/.cache/t3code-nvim/remote/` first. Images attached from the T3 app or phone don't show (T3's API
 returns those messages without them). `vim.g.t3_images = false` turns it off;
 `vim.g.t3_cell = { 9, 19 }` is the cell size in pixels. `tools/kitty-test` checks a terminal.
 
@@ -120,7 +120,7 @@ client that writes the thread's signals to its own terminal, where Zellij reads 
 | usage limit reached | `OSC 777;notify` | Needs You |
 | turn failed | `OSC 133;D;1` | Failed |
 
-- **Jumping.** `go-to-next-attention` (or picking an entry) focuses a notifier pane; t3z sees
+- **Jumping.** `go-to-next-attention` (or picking an entry) focuses a notifier pane; t3code-nvim sees
   that in `zellij events`, opens the thread in the T3 tab's Neovim, and bounces focus back
   (inbox home pane, then Neovim). The inbox tab flashes for a moment; only that entry clears.
   Opening the inbox tab by hand is no jump, unless the pane it focuses is an entry that asks.
@@ -129,41 +129,41 @@ client that writes the thread's signals to its own terminal, where Zellij reads 
 - **Seen.** A thread whose chat is in a focused Neovim window, in a tab some client shows,
   raises no notifications, and opening it clears its entry (`mark-pane-seen`).
 - **Snoozed** threads (T3's `snoozedUntil`) only raise real questions.
-- **Done instead of Needs You:** `T3Z_DONE=done` reports finished turns as green Done (Zellij
+- **Done instead of Needs You:** `T3CODE_NVIM_DONE=done` reports finished turns as green Done (Zellij
   only shows Done for turns longer than its `done_threshold_secs`, 10 s by default).
 - **Entries go** when the thread is settled, archived or gone, after 30 minutes seen and quiet,
   or when you close the pane. At most 40 at once (the one seen longest ago makes room).
-- **Choosing inboxes:** `~/.config/t3z/t3z.toml` (`$T3Z_CONFIG`):
+- **Choosing inboxes:** `~/.config/t3code-nvim/t3code-nvim.toml` (`$T3CODE_NVIM_CONFIG`):
   ```toml
   inbox = ["zellij"]   # the default; [] for none
   ```
-  The Zellij inbox works in the session whose `t3z inbox-pane` (else whose `main` Neovim) is
+  The Zellij inbox works in the session whose `t3code-nvim inbox-pane` (else whose `main` Neovim) is
   connected, addressed by name (`zellij --session <name> …`), whatever the daemon's own
   environment says.
 
 ## Terminals
 
-`t` on a thread in the list (or `:T3Term`, or `t3z term-session <thread>` in a shell) takes you
+`t` on a thread in the list (or `:T3Term`, or `t3code-nvim term-session <thread>` in a shell) takes you
 to that thread's own Zellij session, `t3@<machine>-<tag>` (one per thread, created the first
 time). Every pane in it, the first one, each new pane and each new tab, is a fresh login shell
 on the thread's machine, starting in the thread's worktree (else its project's root, else
 home): a local shell for this machine, `ssh -tt <host>` for a linked one (`hosts.json` as for
-attachments, sharing t3z's SSH connection). Commands you run there raise their attention in
+attachments, sharing t3code-nvim's SSH connection). Commands you run there raise their attention in
 that session's own inbox.
 
 - **How:** the session's Zellij config is yours (`$ZELLIJ_CONFIG_FILE`,
   `$ZELLIJ_CONFIG_DIR/config.kdl` or `~/.config/zellij/config.kdl`) with `default_shell`
-  replaced by a wrapper, `~/.cache/t3z/shell/<session>.sh`, which runs `t3z term --key <thread>
-  …`. Both, and `~/.cache/t3z/zellij/<session>.{kdl,json}`, are rewritten every time the
+  replaced by a wrapper, `~/.cache/t3code-nvim/shell/<session>.sh`, which runs `t3code-nvim term --key <thread>
+  …`. Both, and `~/.cache/t3code-nvim/zellij/<session>.{kdl,json}`, are rewritten every time the
   session is opened, so config changes and moved worktrees are picked up.
 - **From Neovim in Zellij** the daemon creates the session in the background and Neovim
   switches its client there (`zellij action switch-session`). Outside Zellij it tells you what
-  to run (`zellij attach t3@…`). `t3z term-session` attaches from a shell, or switches when run
+  to run (`zellij attach t3@…`). `t3code-nvim term-session` attaches from a shell, or switches when run
   inside Zellij.
 - **Back to T3:** the session manager (`Ctrl o` `w` in Zellij's default keys, or your binding),
-  which lists `t3` and every `t3@…`; or detach (`Ctrl o` `d`) and run `t3z` / `zellij attach t3`.
+  which lists `t3` and every `t3@…`; or detach (`Ctrl o` `d`) and run `t3code-nvim` / `zellij attach t3`.
   From a shell in Zellij: `zellij action switch-session t3`.
-- **Which transport, per machine** (`~/.config/t3z/t3z.toml`), tried in order, the first that
+- **Which transport, per machine** (`~/.config/t3code-nvim/t3code-nvim.toml`), tried in order, the first that
   works opens:
   ```toml
   [term]
@@ -174,70 +174,70 @@ that session's own inbox.
   # prefix = "t3@"             # session name prefix
   ```
 - **T3's own terminals** (the shells the T3 app shows, reachable without SSH) are not a transport
-  yet; [`docs/t3rpc-findings.md`](docs/t3rpc-findings.md) records how they work and what t3z
+  yet; [`docs/t3rpc-findings.md`](docs/t3rpc-findings.md) records how they work and what t3code-nvim
   would need.
   `t3rpc` (T3's own terminals, what the phone uses) is reserved for later and is skipped.
 - **SSH agent:** the session's shells get the `SSH_AUTH_SOCK` of whoever opened it (the
-  Neovim that pressed `t`, or the shell that ran `t3z term-session`), written into the wrapper
+  Neovim that pressed `t`, or the shell that ran `t3code-nvim term-session`), written into the wrapper
   each time, so `ssh` to a linked machine can use your agent. Nothing else of that
   environment is passed on; the rest comes from the daemon's (or the creating shell's).
-- **When sessions go** is the lifecycle policy (`crates/t3z-lifecycle`): a thread you settle
-  from t3z kills its session; one T3 settles on a PR merge, or that is settled elsewhere, keeps
-  it; an archived or deleted thread's session is killed. Tune it in `t3z.toml` (restart the
-  daemon after: `t3z ctl shutdown`):
+- **When sessions go** is the lifecycle policy (`crates/t3code-nvim-lifecycle`): a thread you settle
+  from t3code-nvim kills its session; one T3 settles on a PR merge, or that is settled elsewhere, keeps
+  it; an archived or deleted thread's session is killed. Tune it in `t3code-nvim.toml` (restart the
+  daemon after: `t3code-nvim ctl shutdown`):
   ```toml
   [lifecycle]
-  on_manual_settle = "kill"    # settled from t3z (s in the list, :T3Settle); or "keep"
+  on_manual_settle = "kill"    # settled from t3code-nvim (s in the list, :T3Settle); or "keep"
   on_auto_settle = "keep"      # settled by T3 when a linked PR merged
   on_other_settle = "keep"     # settled from the phone, the web app, an idle rule …
   ```
-  Anything beyond these verbs is code: `DefaultPolicy::on` in `crates/t3z-lifecycle/src/policy.rs`
-  (the crate docs show how to wrap or replace it). `t3z term-session --prune [--dry-run]`
+  Anything beyond these verbs is code: `DefaultPolicy::on` in `crates/t3code-nvim-lifecycle/src/policy.rs`
+  (the crate docs show how to wrap or replace it). `t3code-nvim term-session --prune [--dry-run]`
   applies the same policy to sessions left over from while no daemon was running.
 
 ## The daemon
 
-Every Neovim and every inbox pane talks to one `t3z serve` on `$XDG_RUNTIME_DIR/t3z/sock`
-(`$T3Z_SOCKET`), started on demand by whichever client finds none. It holds all T3 logic:
+Every Neovim and every inbox pane talks to one `t3code-nvim serve` on `$XDG_RUNTIME_DIR/t3code-nvim/sock`
+(`$T3CODE_NVIM_SOCKET`), started on demand by whichever client finds none. It holds all T3 logic:
 sign-in, linked machines, polling (this machine's list every 2 s, linked ones every 10 s; open
 chats every 1 s / 3 s, slower when idle), signals, sends and SSH. It speaks JSON-RPC 2.0 in JSON
-lines (`crates/t3z-proto/schema/protocol.json`). It logs to `~/.cache/t3z/daemon.log`, persists
-its signal baseline in `~/.cache/t3z/signals.json` (a restart repeats nothing and loses no
+lines (`crates/t3code-nvim-proto/schema/protocol.json`). It logs to `~/.cache/t3code-nvim/daemon.log`, persists
+its signal baseline in `~/.cache/t3code-nvim/signals.json` (a restart repeats nothing and loses no
 failure), and exits 10 minutes after its last client; in a `t3` session the inbox home pane is
 always connected, so it lives as long as the session.
 
-`t3z ctl <method> [params] [--follow]` is a debug client (`t3z ctl status`).
+`t3code-nvim ctl <method> [params] [--follow]` is a debug client (`t3code-nvim ctl status`).
 
 ### Upgrades
 
-Each client speaks for the t3z binary it was started from. When a client of a newer build
+Each client speaks for the t3code-nvim binary it was started from. When a client of a newer build
 connects, the older daemon is asked to finish in-flight sends and make way, and the new one
 starts. An inbox pane that meets a newer daemon re-runs itself as the daemon's executable when
 that is another build than its own; otherwise (its own binary was rebuilt in place) it says
-"t3z was updated: run `t3z up --fresh`" and checks again every 30 s. A Neovim started before a
-rebuild is told to restart (the message names both versions). After an upgrade, `t3z up
+"t3code-nvim was updated: run `t3code-nvim up --fresh`" and checks again every 30 s. A Neovim started before a
+rebuild is told to restart (the message names both versions). After an upgrade, `t3code-nvim up
 --fresh`, run from outside the session, rebuilds it so the layout points at the new binary.
 
 ## Layout of the code
 
-Crates under `crates/`: pure ones (`t3z-model`, `t3z-render`, `t3z-follow`, `t3z-signals`,
-`t3z-lifecycle`, `t3z-proto`, `t3z-hub`, the daemon's sans-IO core) and IO ones (`t3z-mcp`,
-`t3z-ops`, `t3z-inbox` (the inbox seam), `t3z-inbox-zellij`, `t3z-term` (terminal targets,
-routes, the ssh/local backends and the Zellij session host), `t3z-daemon`, `t3z` the binary).
+Crates under `crates/`: pure ones (`t3code-nvim-model`, `t3code-nvim-render`, `t3code-nvim-follow`, `t3code-nvim-signals`,
+`t3code-nvim-lifecycle`, `t3code-nvim-proto`, `t3code-nvim-hub`, the daemon's sans-IO core) and IO ones (`t3code-nvim-mcp`,
+`t3code-nvim-ops`, `t3code-nvim-inbox` (the inbox seam), `t3code-nvim-inbox-zellij`, `t3code-nvim-term` (terminal targets,
+routes, the ssh/local backends and the Zellij session host), `t3code-nvim-daemon`, `t3code-nvim` the binary).
 See `docs/rebuild-plan.md`.
 
 Tests: `cargo test --workspace`; `tests/nvim/run.sh` (headless Neovim against a fake daemon,
-plus end-to-end runs with the real daemon and a fake T3); `T3Z_ZELLIJ_TESTS=1
+plus end-to-end runs with the real daemon and a fake T3); `T3CODE_NVIM_ZELLIJ_TESTS=1
 tools/zellij-inbox-test` (a throwaway Zellij session with real notifier panes, checking the
 inbox's attention fields, jumps, the bounce and that nothing outlives the session);
-`T3Z_ZELLIJ_TESTS=1 tools/zellij-term-session-test` (throwaway `t3zt-*` terminal sessions:
+`T3CODE_NVIM_ZELLIJ_TESTS=1 tools/zellij-term-session-test` (throwaway `t3nt-*` terminal sessions:
 first pane, new pane and new tab run the wrapper in the worktree, the switch from inside Zellij,
 `term.open`, prune, and the kill on settle).
 
 ## Limits
 
 - Permission approvals can't be answered over this API: `o` / `:T3Open`, or the phone.
-- Older linked servers (e.g. 0.1.6) need workarounds that `t3 update` there removes: t3z lists
+- Older linked servers (e.g. 0.1.6) need workarounds that `t3 update` there removes: t3code-nvim lists
   their threads project by project, reads the end of recently finished threads to tell
   waiting / limited, and some of their threads (those with linked PRs, it seems) can't be read
   through the link at all (counted at the bottom of the list).
@@ -248,5 +248,5 @@ first pane, new pane and new tab run the wrapper in the worktree, the switch fro
 - Polling: `/mcp` has no push.
 - Terminals on linked machines go over SSH only (T3's own terminal RPC isn't reachable through
   the link yet), so they need an SSH login there (`hosts.json` for the host name).
-- `--prune` can tell a settle t3z made only for a day (the action journal's span); older ones
+- `--prune` can tell a settle t3code-nvim made only for a day (the action journal's span); older ones
   count as settled elsewhere, which the default policy keeps.

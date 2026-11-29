@@ -2,7 +2,7 @@
 //! that parse to the same value; the handshake never panics.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
-use t3z_proto::{decode_line, Event, Frame, Request, Session};
+use t3code_nvim_proto::{decode_line, Event, Frame, Request, Session};
 
 fuzz_target!(|data: &[u8]| {
     let mut session = Session::new("0.2.0");

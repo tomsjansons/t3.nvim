@@ -80,7 +80,7 @@ local function image_type(types)
   end
 end
 
---- Attach the clipboard's image, if it holds one. Image pixels are saved to /tmp/t3z; copied
+--- Attach the clipboard's image, if it holds one. Image pixels are saved to /tmp/t3code-nvim; copied
 --- image files are attached by their path. Returns true if it attached something, false if the
 --- clipboard holds no image, or nil and a message if it holds one that couldn't be read.
 function R.paste_image(chat)
@@ -90,9 +90,9 @@ function R.paste_image(chat)
   if vim.v.shell_error ~= 0 then return false end
   local mime = image_type(types)
   if mime then
-    vim.fn.mkdir("/tmp/t3z", "p")
+    vim.fn.mkdir("/tmp/t3code-nvim", "p")
     local ext = (mime:match("^image/x%-(%w+)") or mime:match("^image/(%w+)") or "img"):gsub("jpeg", "jpg")
-    local path = string.format("/tmp/t3z/paste-%s-%04d.%s", os.date("%H%M%S"), math.random(9999), ext)
+    local path = string.format("/tmp/t3code-nvim/paste-%s-%04d.%s", os.date("%H%M%S"), math.random(9999), ext)
     run(c.get(mime), path)
     if vim.fn.getfsize(path) > 0 then
       R.add_attachment(chat, path, "pasted image")
