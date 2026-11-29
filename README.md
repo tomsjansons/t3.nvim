@@ -173,6 +173,9 @@ that session's own inbox.
   local = ["local"]            # this machine (default)
   # prefix = "t3@"             # session name prefix
   ```
+- **T3's own terminals** (the shells the T3 app shows, reachable without SSH) are not a transport
+  yet; [`docs/t3rpc-findings.md`](docs/t3rpc-findings.md) records how they work and what t3z
+  would need.
   `t3rpc` (T3's own terminals, what the phone uses) is reserved for later and is skipped.
 - **SSH agent:** the session's shells get the `SSH_AUTH_SOCK` of whoever opened it (the
   Neovim that pressed `t`, or the shell that ran `t3z term-session`), written into the wrapper

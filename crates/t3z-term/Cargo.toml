@@ -17,3 +17,6 @@ toml = { version = "0.8", default-features = false, features = ["parse"] }
 chrono.workspace = true
 proptest.workspace = true
 tempfile.workspace = true
+# Only for `examples/t3rpc_probe.rs` (the chunk 09 spike); not linked into the library.
+ureq.workspace = true
+tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
