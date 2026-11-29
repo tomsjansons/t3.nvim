@@ -3,6 +3,7 @@
 -- :T3Answer / :T3Stop / :T3Settle / :T3Open / :T3Verbose / :T3More   act on the chat you're in
 -- :T3Login   sign t3code-nvim in to T3 (opens the approval page)
 -- :T3Term [thread]   the thread's terminal session (a Zellij session of shells on its machine)
+-- :T3AskDemo [long]   the question form on fake questions (answers are shown, not sent)
 local cmd = vim.api.nvim_create_user_command
 
 cmd("T3", function(o)
@@ -21,3 +22,8 @@ for name, action in pairs({ T3Answer = "answer", T3Stop = "stop", T3Settle = "se
                             T3Open = "open", T3Verbose = "verbose", T3More = "more" }) do
   cmd(name, function() require("t3").command(action) end, { desc = "T3: " .. action })
 end
+
+cmd("T3AskDemo", function(o) require("t3.ask").demo(o.args == "long") end, {
+  nargs = "?", complete = function() return { "long" } end,
+  desc = "T3: try the question form on fake questions (long: ten of them)",
+})

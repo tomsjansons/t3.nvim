@@ -87,8 +87,15 @@ States: ◆ needs you · ! limited · ✗ failed · ✓ done · ● working · �
   the thread live. The winbar shows state, title, machine and what the agent is doing.
 - **Reply** (bottom): an ordinary buffer; **`:w` sends it**. Drafts survive switching threads.
   `/answer`, `/settle`, `/stop`, `/open`, `/v`, `/more` typed alone and `:w` work too.
-- Questions are asked as soon as the focused thread needs you (unless you're typing), with
-  `vim.ui.select` / `vim.ui.input`, so your picker.
+- Questions are asked as soon as the focused thread needs you (unless you're typing), in a
+  float holding one markdown buffer for the whole request: a `## N.` section per question
+  (wrapped in full), its options as `- [ ]` lines with their descriptions, and an `Other:` line
+  for your own answer, which may run on over several lines. It's an ordinary buffer, so every
+  motion and insert-mode key works. `<Space>`/`x` ticks an option (a single choice clears the
+  others), `<Tab>`/`<S-Tab>` go option to option, `]]`/`[[` question to question, and the title
+  counts what's answered. **`:w` sends** (it names any unanswered question and goes there; `:w!`
+  sends anyway); `:q` cancels and the question stays open for `A`. Typed text wins over a tick on
+  a single-choice question; multi-select answers are sent as `A, B`.
 
 | command | |
 |---|---|
@@ -98,6 +105,7 @@ States: ◆ needs you · ! limited · ✗ failed · ✓ done · ● working · �
 | `:T3Attach <file>` / `:T3Paste` | attach a file / the clipboard image to the reply |
 | `:T3Login` | sign t3code-nvim in (opens the approval page) |
 | `:T3Term [thread]` | the terminal session of the chat you're in, the list's thread, or `[thread]` (`<env>:<id>`, or an id on the chat's machine) |
+| `:T3AskDemo [long]` | the question form on fake questions (`long`: ten of them); answers are shown, not sent |
 
 **Images and files**: in the reply, **Ctrl+V** pastes a clipboard image (`wl-paste`, or `xclip`
 on X11; with no image it does what it normally does). Each attachment is a line `![name](/path)`
