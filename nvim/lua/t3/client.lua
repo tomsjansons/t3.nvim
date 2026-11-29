@@ -119,6 +119,7 @@ function M.new(opts)
   self.subs = {}     -- key -> { params, on_event, last_seq }
   self.handlers = {} -- method -> { fn, … } (events without a key, and every `reset`)
   self.listeners = {} -- fn(state, msg) on status changes
+  self.holds = {}    -- name -> true: reasons to stay connected (the app's list)
   self.parts, self.part_len = {}, 0 -- a partial frame
   self.backoff = 50
   self.failing_since = nil
@@ -252,7 +253,14 @@ end
 
 --- Whether there is a reason to be connected.
 function Client:wanted()
-  return self.role == "main" or next(self.subs) ~= nil or #self.queue > 0 or next(self.pending) ~= nil
+  return self.role == "main" or next(self.subs) ~= nil or next(self.holds) ~= nil or #self.queue > 0
+    or next(self.pending) ~= nil
+end
+
+--- Stay connected (and reconnect) while `name` is held, as an open chat does: the app's list.
+function Client:hold(name, on)
+  self.holds[name] = on and true or nil
+  self:touch()
 end
 
 --- The connection dropped: fail what was in flight, then reconnect (if still wanted).

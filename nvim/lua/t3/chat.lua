@@ -12,6 +12,12 @@ local STATE_HL = {
   idle = "Comment", settled = "Comment",
 }
 
+C.STATE_HL = STATE_HL
+
+--- Called with (chat, method, ev, prev_state) after every event a chat handles (the app
+--- listens: state changes, focus). Set by t3.app.
+C.hooks = {}
+
 local function esc(s) return (tostring(s or ""):gsub("%%", "%%%%")) end
 
 --- Write raw bytes to the terminal Neovim runs in (Zellij reads its inbox signals there).
@@ -32,6 +38,8 @@ function C.winbar(chat)
 end
 
 C.REPLY_BAR = "%#Comment# reply · :w send · :T3Answer · :T3Stop · :T3Settle · :T3Open%*"
+--- The reply's bar while a question waits and you were typing (the app didn't interrupt you).
+C.ASK_HINT = "%#DiagnosticWarn# ◆ question: A / :T3Answer %*" .. C.REPLY_BAR
 
 function C.redraw_bars(chat)
   for _, win in ipairs(vim.api.nvim_list_wins()) do
@@ -39,7 +47,7 @@ function C.redraw_bars(chat)
     if buf == chat.tbuf then
       vim.wo[win].winbar = C.winbar(chat)
     elseif buf == chat.ibuf then
-      vim.wo[win].winbar = C.REPLY_BAR
+      vim.wo[win].winbar = chat.ask_hint and C.ASK_HINT or C.REPLY_BAR
     end
   end
 end
@@ -121,6 +129,15 @@ end
 
 --- One event for this chat, from the daemon.
 function C.on_event(chat, method, ev)
+  local prev = chat.status and chat.status.state
+  C.handle(chat, method, ev)
+  for _, fn in ipairs(C.hooks) do
+    local ok, err = pcall(fn, chat, method, ev, prev)
+    if not ok then vim.notify("t3: " .. tostring(err), vim.log.levels.ERROR) end
+  end
+end
+
+function C.handle(chat, method, ev)
   if method == "reset" then
     C.clear(chat)
   elseif method == "append" then
@@ -134,6 +151,7 @@ function C.on_event(chat, method, ev)
   elseif method == "state" then
     chat.status = ev
     if ev.state ~= "settled" then chat.settled = false end
+    if ev.state ~= "needs_you" then chat.ask_hint = nil end
     if chat.meta and ev.title then chat.meta.title = ev.title end
     C.redraw_bars(chat)
     rename_pane(chat)
@@ -143,6 +161,10 @@ function C.on_event(chat, method, ev)
   elseif method == "image" then -- a remote image finished copying: reserve its space and draw it
     refresh_images(chat, true)
   elseif method == "questions" then
+    if chat.ask_hint then
+      chat.ask_hint = nil
+      C.redraw_bars(chat)
+    end
     require("t3.ask").run(chat, ev.requests or {})
   elseif method == "info" then
     vim.notify("t3: " .. ev.msg, vim.log.levels.INFO)
@@ -161,17 +183,23 @@ function C.on_event(chat, method, ev)
   end
 end
 
---- Make the transcript buffer in the current window.
-function C.create(chat)
+--- The transcript window's options.
+function C.setup_win(win)
+  for opt, v in pairs({ wrap = true, linebreak = true, number = false, relativenumber = false,
+                         signcolumn = "no", foldenable = false }) do
+    vim.wo[win][opt] = v
+  end
+end
+
+--- Make the transcript buffer, in the current window unless `in_window` is false.
+function C.create(chat, in_window)
   chat.tbuf = vim.api.nvim_create_buf(false, true)
   vim.bo[chat.tbuf].filetype = "markdown"
   vim.bo[chat.tbuf].modifiable = false
   vim.bo[chat.tbuf].bufhidden = "hide"
-  vim.api.nvim_win_set_buf(0, chat.tbuf)
-  local twin = vim.api.nvim_get_current_win()
-  for opt, v in pairs({ wrap = true, linebreak = true, number = false, relativenumber = false,
-                         signcolumn = "no", foldenable = false }) do
-    vim.wo[twin][opt] = v
+  if in_window ~= false then
+    vim.api.nvim_win_set_buf(0, chat.tbuf)
+    C.setup_win(vim.api.nvim_get_current_win())
   end
   if vim.g.t3_images ~= false then pcall(require("t3.image").attach, chat.tbuf) end
   return chat.tbuf

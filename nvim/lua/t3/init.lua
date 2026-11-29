@@ -5,7 +5,8 @@
 -- which this talks to over its socket (t3.client). This only draws.
 --
 -- Modules: client (the socket), proto (names, errors, versions), chat (transcript), reply
--- (the reply buffer), ask (questions), image (kitty images).
+-- (the reply buffer), ask (questions), image (kitty images), list (the thread list) and app
+-- (the T3 tab: list, chat and reply windows; `:T3` with no arguments).
 local client = require("t3.client")
 local proto = require("t3.proto")
 local chat_mod = require("t3.chat")
@@ -122,36 +123,9 @@ local function discard(chat, other)
   end
 end
 
---- Open a thread. opts: { thread, env?, key?, keep?, dedicated?, tag? }
----   key        "<env>:<thread>" instead of thread + env; with neither env nor key, this machine
----   keep       it was opened on purpose while settled: don't close on `settled`
----   dedicated  this Neovim exists only for the chat (the board's panes): quit when it's
----              settled, and carry its inbox signals (`thread.open{osc}`)
----   tag        the board's short tag for the pane (its name follows the thread's state)
-function M.open(opts)
-  if type(opts) == "string" then opts = { thread = opts } end
-  local env, thread = opts.env, opts.thread
-  if env == "" then env = nil end
-  if opts.key then env, thread = proto.split_key(opts.key) end
-  if not thread or thread == "" then
-    return vim.notify("t3: which thread?", vim.log.levels.ERROR)
-  end
-  local key = env and proto.key(env, thread) or nil
-  local existing = key and by_key[key]
-  if existing and vim.api.nvim_buf_is_valid(existing.tbuf) and vim.api.nvim_buf_is_valid(existing.ibuf) then
-    show(existing)
-    vim.cmd("startinsert")
-    return existing
-  end
-
-  local c = conn()
-  local origin = vim.api.nvim_get_current_win()
-  local chat = { thread = thread, env = env, key = key, keep = opts.keep, dedicated = opts.dedicated,
-                 tag = opts.tag, client = c }
-  chat_mod.create(chat)
-  reply.create(chat, M.command)
+--- Register a new chat's buffers and what happens when its transcript is wiped.
+local function track(chat)
   chats[chat.tbuf], chats[chat.ibuf] = chat, chat
-
   vim.api.nvim_create_autocmd("BufWipeout", {
     buffer = chat.tbuf,
     callback = function()
@@ -176,6 +150,79 @@ function M.open(opts)
       end)
     end,
   })
+end
+
+local function alive(chat)
+  return chat and not chat.closed and vim.api.nvim_buf_is_valid(chat.tbuf) and vim.api.nvim_buf_is_valid(chat.ibuf)
+end
+
+--- Follow an unfollowed chat again (the app evicted it): its transcript is replayed from the
+--- start, so it is emptied first.
+local function resume(chat)
+  if not chat.unfollowed then return end
+  chat.unfollowed = false
+  chat_mod.clear(chat)
+  subscribe(chat)
+end
+
+--- Stop following a chat but keep its buffers (and the reply's draft); `M.chat_for` or
+--- `M.open` follows it again, replaying its transcript.
+function M.unfollow(chat)
+  if not chat.key or chat.unfollowed then return end
+  chat.unfollowed = true
+  chat.client:close_thread(chat.key)
+end
+
+--- The chat for `key`, made (buffers only, no windows) and followed if there is none yet;
+--- an unfollowed one is followed again.
+function M.chat_for(key)
+  local existing = by_key[key]
+  if alive(existing) then
+    resume(existing)
+    return existing
+  end
+  local env, thread = proto.split_key(key)
+  local chat = { thread = thread, env = env, key = key, client = conn() }
+  chat_mod.create(chat, false)
+  reply.create(chat, M.command, false)
+  track(chat)
+  subscribe(chat)
+  return chat
+end
+
+--- The chat a buffer belongs to (transcript or reply), if any.
+function M.chat_of(buf) return chats[buf] end
+
+--- Open a thread. opts: { thread, env?, key?, keep?, dedicated?, tag? }
+---   key        "<env>:<thread>" instead of thread + env; with neither env nor key, this machine
+---   keep       it was opened on purpose while settled: don't close on `settled`
+---   dedicated  this Neovim exists only for the chat (the board's panes): quit when it's
+---              settled, and carry its inbox signals (`thread.open{osc}`)
+---   tag        the board's short tag for the pane (its name follows the thread's state)
+function M.open(opts)
+  if type(opts) == "string" then opts = { thread = opts } end
+  local env, thread = opts.env, opts.thread
+  if env == "" then env = nil end
+  if opts.key then env, thread = proto.split_key(opts.key) end
+  if not thread or thread == "" then
+    return vim.notify("t3: which thread?", vim.log.levels.ERROR)
+  end
+  local key = env and proto.key(env, thread) or nil
+  local existing = key and by_key[key]
+  if alive(existing) then
+    resume(existing)
+    show(existing)
+    vim.cmd("startinsert")
+    return existing
+  end
+
+  local c = conn()
+  local origin = vim.api.nvim_get_current_win()
+  local chat = { thread = thread, env = env, key = key, keep = opts.keep, dedicated = opts.dedicated,
+                 tag = opts.tag, client = c }
+  chat_mod.create(chat)
+  reply.create(chat, M.command)
+  track(chat)
 
   chat_mod.redraw_bars(chat)
   if key then
@@ -192,6 +239,7 @@ function M.open(opts)
         -- opened meanwhile (or before, without an env): show that one where this was asked for
         local win = vim.fn.bufwinid(chat.tbuf)
         discard(chat, other)
+        resume(other)
         return show(other, win ~= -1 and win or origin)
       end
       chat.env, chat.key = id, k
@@ -273,16 +321,18 @@ function M.login()
   M._login_pending = true
   conn():request("login", nil, function(err)
     M._login_pending = false
-    if err then vim.notify("t3: login: " .. proto.message_for(err), vim.log.levels.ERROR) end
+    if err then return vim.notify("t3: login: " .. proto.message_for(err), vim.log.levels.ERROR) end
+    -- a list refused for want of a sign-in subscribes again
+    local list = package.loaded["t3.list"]
+    if list and list.attached and list.need_login then list.subscribe() end
   end, { timeout_ms = 15 * 60 * 1000 })
 end
 
---- The T3 app. For now only its role: `app{main = true}` makes this Neovim the daemon's `main`
---- client (focus requests come here).
--- TODO(06): the list, layout, new thread, settle, snooze presets.
+--- The T3 app (t3.app): the thread list, a chat and its reply in one tab. opts: { main? }
+--- (`main`, or $T3Z_ROLE=main: this Neovim is the daemon's `main` client, the T3 tab's, and
+--- the app takes the whole tab).
 function M.app(opts)
-  opts = opts or {}
-  if opts.main then conn():set_role("main") end
+  return require("t3.app").start(opts)
 end
 
 M._chats = function() return by_key end
