@@ -1152,6 +1152,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "t3z-mcp"
+version = "0.2.0"
+dependencies = [
+ "base64",
+ "libc",
+ "serde_json",
+ "sha2",
+ "t3z-model",
+ "t3z-proto",
+ "ureq",
+ "url",
+]
+
+[[package]]
 name = "t3z-model"
 version = "0.2.0"
 dependencies = [
@@ -1162,6 +1176,20 @@ dependencies = [
  "serde",
  "serde_json",
  "sha1_smol",
+]
+
+[[package]]
+name = "t3z-ops"
+version = "0.2.0"
+dependencies = [
+ "mime_guess",
+ "serde_json",
+ "sha1_smol",
+ "t3z-mcp",
+ "t3z-model",
+ "t3z-proto",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]
