@@ -267,6 +267,8 @@ trait TermHost {                  // where it is shown
    - Whether t3z's OAuth token can get a websocket ticket with `terminal:*` scopes, or whether `t3z login` must request them.
    - How to reach a *linked* environment's server from here: a direct URL or tailnet, or the relay.
 
+   Answered in [`docs/t3rpc-findings.md`](t3rpc-findings.md) (chunk 09).
+
    Order: the `t3z-term` core with `SshBackend` and `LocalBackend` and `ZellijSessionHost` (one session per thread) ship first and don't wait for the spike. `T3RpcBackend` is added behind `TermRoute` once the spike succeeds.
 6. **Delete legacy code:** `board.rs` TUI, `tui.rs`, placeholder, selection file, `prompt_*`, the `bridge`/`watch` plain view, `rustyline`, the `up --tabs/--view/--stack-list/--board-width` flags, and the Python `t3z` plus `__pycache__`. Rewrite the README.
 
@@ -424,6 +426,7 @@ Behaviour such as "a settle you made by hand kills the terminal session, an auto
 - Remote command attention lands in the per-thread `t3@…` session's own inbox. That is accepted.
 - `ZellijSessionHost` regenerates the session config (your config plus `default_shell`) on every call.
 - The README documents the way back to the `t3` session.
+- Spike results (framing, credentials, reaching linked machines, `T3RpcBackend` design): [`docs/t3rpc-findings.md`](t3rpc-findings.md).
 
 ### Lifecycle (I3): keep the seam, shrink v1
 - `t3z-lifecycle` stays its own pure crate, because it is the user-requested extension point:
