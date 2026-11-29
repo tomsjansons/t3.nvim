@@ -498,6 +498,8 @@ end)
 
 L.actions.answer = with_row(function(_, key) client():request("questions", { key = key }, report("questions")) end)
 
+L.actions.retitle = with_row(function(_, key) client():request("retitle", { key = key }, report("retitle")) end)
+
 L.actions.stop = with_row(function(_, key) client():request("stop", { key = key }, report("stop")) end)
 
 --- The thread's terminal session (t3.term): every pane a shell on its machine, in its worktree.
@@ -582,6 +584,7 @@ L.HELP = {
   " o                open in the browser",
   " A                answer its questions",
   " S                stop the running turn",
+  " r                regenerate its title",
   " t                terminal session (shells on its machine)",
   " R                refetch",
   " g?               this help (q to close)",
@@ -611,7 +614,7 @@ end
 
 L.KEYS = {
   ["<CR>"] = "open", l = "open", s = "settle", z = "snooze", a = "toggle_all", n = "new", o = "web",
-  A = "answer", S = "stop", t = "term", R = "refetch", ["g?"] = "help", d = "discard",
+  A = "answer", S = "stop", r = "retitle", t = "term", R = "refetch", ["g?"] = "help", d = "discard",
 }
 
 --- The list buffer (made once).

@@ -74,6 +74,7 @@ listed at the bottom with the reason.
 | `o` | open in the browser |
 | `A` | answer its questions |
 | `S` | stop the running turn |
+| `r` | regenerate its title (T3 writes a new one from the conversation) |
 | `t` | its terminal session: switch to `t3@<machine>-<tag>` (see Terminals) |
 | `R` | refetch |
 | `g?` | help |

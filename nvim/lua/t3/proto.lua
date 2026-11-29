@@ -13,7 +13,7 @@ P.MAX_FRAME = 1024 * 1024
 P.METHODS = {
   "hello", "list.sub", "list.unsub", "thread.open", "thread.close", "thread.more", "send", "stop",
   "settle", "unsettle", "snooze.presets", "snooze", "unsnooze", "questions", "answer", "verbose",
-  "projects", "launch", "viewing", "term.open", "login", "status", "shutdown",
+  "projects", "launch", "viewing", "term.open", "retitle", "login", "status", "shutdown",
 }
 
 --- Event names (t3code_nvim_proto::Event::METHODS).

@@ -75,6 +75,12 @@ impl<Tz: TimeZone> Hub<Tz> {
                 let then = Then::Ack { key: Some(p.key.clone()), info: None, refetch: None, bump: true };
                 self.request_call(reply, p.key.env(), "t3_thread_interrupt", args, TIMEOUT, then);
             }
+            Request::Retitle(p) => {
+                let args = json!({"action": "regenerate_title", "environmentId": p.key.env(), "threadId": p.key.thread()});
+                let env = p.key.env().to_string();
+                let then = Then::Ack { key: Some(p.key.clone()), info: Some("regenerating the title".into()), refetch: Some(env), bump: false };
+                self.request_call(reply, p.key.env(), "t3_thread_update", args, TIMEOUT, then);
+            }
             Request::Settle(p) => {
                 // journal first: the listing that shows the settle classifies it as ours
                 let at = self.journal_settle(&p.key);
