@@ -9,6 +9,7 @@ license.workspace = true
 t3z-model.workspace = true
 t3z-mcp.workspace = true
 t3z-proto.workspace = true
+t3z-render.workspace = true
 mime_guess = "2"
 serde_json.workspace = true
 sha1_smol.workspace = true

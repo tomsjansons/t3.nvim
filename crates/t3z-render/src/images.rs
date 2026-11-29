@@ -28,6 +28,24 @@ pub fn md_image_re() -> &'static Regex {
     re(&R, r"^\s*!\[(.*?)\]\((/[^)\s]+)\)\s*$")
 }
 
+/// The image map's `by_text` key for a message t3z sent: `sha1(tid + "\n" + text.trim())`, hex.
+/// (`~/.cache/t3z/images.json`, shared with every earlier t3z, Python included.)
+pub fn text_key(tid: &str, text: &str) -> String {
+    sha1_smol::Sha1::from(format!("{tid}\n{}", text.trim())).digest().to_string()
+}
+
+/// The file name a fetched copy of `remote` on environment `env_id` gets in the remote image
+/// cache (`~/.cache/t3z/remote`): 16 hex digits of `sha1("<env>:<remote>")` plus the path's
+/// extension, lowercased.
+pub fn remote_cache_name(env_id: &str, remote: &str) -> String {
+    let digest = sha1_smol::Sha1::from(format!("{env_id}:{remote}")).digest().to_string();
+    let ext = std::path::Path::new(remote)
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy().to_lowercase()))
+        .unwrap_or_default();
+    format!("{}{ext}", &digest[..16])
+}
+
 /// Where the images in a transcript are on this machine. The binary implements it with the
 /// image map file, `is_file` checks and background SSH fetches; tests use a fake.
 pub trait ImageResolver {

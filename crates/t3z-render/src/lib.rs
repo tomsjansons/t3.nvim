@@ -7,7 +7,7 @@ mod images;
 mod md;
 mod plain;
 
-pub use images::{attached_re, is_image_path, md_image_re, rewrite_images, ImageResolver, IMAGE_EXTS};
+pub use images::{attached_re, is_image_path, md_image_re, remote_cache_name, rewrite_images, text_key, ImageResolver, IMAGE_EXTS};
 pub use md::render_md;
 pub use plain::render_item;
 
