@@ -7,7 +7,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::sync::Mutex;
 use std::time::Duration;
 
-pub const ACTIVE: &[&str] = &["preparing", "queued", "starting", "running"];
 pub const LEGACY_PER_PROJECT: i64 = 30; // newest threads per project fetched from an older linked server
 
 #[derive(Debug, Clone)]
@@ -179,12 +178,7 @@ fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-#[derive(Clone)]
-pub struct Env {
-    pub id: String,
-    pub label: String,
-    pub local: bool,
-}
+pub use t3z_model::state::Env;
 
 struct Session {
     sid: Option<String>,
@@ -429,152 +423,12 @@ impl T3 {
     }
 }
 
-// ── thread states ──────────────────────────────────────────────────────────
-pub fn thread_state(t: &Obj) -> &'static str {
-    let st = t.st("status");
-    if t.i("pendingRequestCount") > 0 {
-        return "needs_you";
-    }
-    if ACTIVE.contains(&st) {
-        return "running";
-    }
-    if t.b("settled") || t.b("archived") {
-        return "settled";
-    }
-    // newer servers report waits directly (status "waiting": the turn ended, background work is
-    // pending); for older ones `_tail` comes from the thread's last items
-    if st == "waiting" || t.b("pendingBackgroundTasks") || t.b("blockedOnThreadWait") || t.st("_tail") == "waiting" {
-        return "waiting";
-    }
-    if t.st("_tail") == "limited" {
-        return "limited";
-    }
-    if st == "failed" {
-        return "failed";
-    }
-    if ["completed", "cancelled", "interrupted", "rolled_back"].contains(&st) {
-        return "done";
-    }
-    "idle"
-}
-
-const WAIT_TOOLS: &[&str] = &["t3_background_wait", "t3_thread_wait"];
-
-/// For servers that don't report waits (0.1.6), from a thread's last items:
-/// "limited" if its latest turn hit a usage limit; "waiting" if background tasks or another
-/// thread it waits on are still pending. That can outlast the turn that started them: a Monitor
-/// wakes the thread, the turn ends, and T3 keeps it Waiting until the task stops.
-pub fn tail_state(items: &[Value], run_id: Option<&str>) -> Option<&'static str> {
-    use regex::Regex;
-    use std::sync::OnceLock;
-    static RE: OnceLock<(Regex, Regex, Regex)> = OnceLock::new();
-    let (re_false, re_matched, re_stop) = RE.get_or_init(|| {
-        (
-            Regex::new(r#"\\?"waiting\\?"\s*:\s*false"#).unwrap(),
-            Regex::new(r#"\\?"matched\\?"\s*:\s*\[([^\]]*)\]"#).unwrap(),
-            Regex::new(r"(?i)stopped|completed|finished|exited|failed|killed|cancel").unwrap(),
-        )
-    });
-    let text_of = |it: &Value| format!("{} {}", it.st("title"), it.st("text"));
-    let latest: Vec<&Value> = match run_id {
-        Some(r) => items.iter().filter(|i| i.s("runId") == Some(r)).collect(),
-        None => items.iter().collect(),
-    };
-    for it in latest.iter().rev() {
-        if it.st("type") == "error" && text_of(it).to_lowercase().contains("limit") {
-            return Some("limited");
-        }
-    }
-    let mut waiting = false;
-    for it in items {
-        let (typ, text) = (it.st("type"), text_of(it));
-        if (typ == "dynamic_tool" || typ == "mcp_tool_call") && WAIT_TOOLS.iter().any(|w| text.contains(w)) {
-            if re_false.is_match(&text) {
-                waiting = false;
-            } else if text.contains("t3_thread_wait") {
-                waiting = true;
-            } else {
-                waiting = match re_matched.captures(&text) {
-                    Some(m) => !m[1].trim().is_empty(),
-                    None => true,
-                };
-            }
-        } else if typ == "notification" && re_stop.is_match(&text) {
-            waiting = false;
-        }
-    }
-    waiting.then_some("waiting")
-}
+// ── thread states: see t3z-model ───────────────────────────────────────────
+pub use t3z_model::requests::{request_ids, request_questions};
+pub use t3z_model::state::{norm, set_state, set_tail, tail_state};
 
 /// Older server, finished turn, not settled, touched in the last week.
 pub fn needs_tail(t: &Obj) -> bool {
-    if t.contains_key("pendingBackgroundTasks") || t.b("settled") || ACTIVE.contains(&t.st("status")) {
-        return false;
-    }
-    match parse_iso(t.s("updatedAt")) {
-        Some(d) => Utc::now() - d < chrono::Duration::days(7),
-        None => false,
-    }
+    t3z_model::state::needs_tail(t, Utc::now())
 }
 
-pub fn norm(t: &Obj, env: &Env) -> Obj {
-    let mut t = t.clone();
-    t.insert("env".into(), env.id.clone().into());
-    t.insert("env_label".into(), env.label.clone().into());
-    t.insert("env_local".into(), env.local.into());
-    let state = thread_state(&t);
-    t.insert("state".into(), state.into());
-    let tag = short(&env.id, t.st("threadId"));
-    t.insert("tag".into(), tag.into());
-    t
-}
-
-pub fn set_state(t: &mut Obj) {
-    let s = thread_state(t);
-    t.insert("state".into(), s.into());
-}
-
-pub fn set_tail(t: &mut Obj, tail: Option<&str>) {
-    t.insert("_tail".into(), tail.map(Value::from).unwrap_or(Value::Null));
-}
-
-/// pending request ids, however the server spells the list
-pub fn request_ids(lst: &Obj) -> Vec<String> {
-    let v = ["requests", "requestIds", "pending"]
-        .iter()
-        .map(|k| lst.arr(k))
-        .find(|a| !a.is_empty())
-        .unwrap_or_default();
-    v.iter()
-        .filter_map(|r| match r {
-            Value::String(s) => Some(s.clone()),
-            _ => r.s("requestId").or(r.s("id")).map(String::from),
-        })
-        .collect()
-}
-
-pub fn request_questions(req: &Obj) -> Vec<Value> {
-    let q = req.arr("questions");
-    if !q.is_empty() {
-        return q;
-    }
-    req.get("request").map(|r| r.arr("questions")).unwrap_or_default()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn waiting_is_not_needs_you() {
-        let t = |v: Value| thread_state(&obj(v));
-        // 0.1.13: turn ended, a background task is pending
-        assert_eq!(t(json!({"status": "waiting", "pendingBackgroundTasks": [{}], "blockedOnThreadWait": false})), "waiting");
-        assert_eq!(t(json!({"status": "waiting"})), "waiting");
-        assert_eq!(t(json!({"status": "waiting", "pendingRequestCount": 1})), "needs_you");
-        assert_eq!(t(json!({"status": "running", "pendingRequestCount": 2})), "needs_you");
-        assert_eq!(t(json!({"status": "waiting", "settled": true})), "settled");
-        assert_eq!(t(json!({"status": "completed", "blockedOnThreadWait": true})), "waiting");
-    }
-}

@@ -3,6 +3,7 @@ use crate::api::*;
 use crate::util::*;
 use crate::tui::*;
 use crate::zellij::*;
+use t3z_model::snooze::parse_span;
 use chrono::Utc;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -242,26 +243,7 @@ impl Board {
     }
 
     fn visible(&self, threads: Vec<Obj>) -> Vec<Obj> {
-        let now = Utc::now();
-        let show_all = self.sh.show_all.load(Ordering::SeqCst);
-        let mut out: Vec<Obj> = threads
-            .into_iter()
-            .filter(|t| {
-                if t.st("relationshipToParent") == "subagent" && !show_all {
-                    return false;
-                }
-                let state = t.st("state");
-                if let Some(snooze) = parse_iso(t.s("snoozedUntil")) {
-                    if snooze > now && state != "needs_you" && state != "running" && !show_all {
-                        return false;
-                    }
-                }
-                !(state == "settled" && !show_all)
-            })
-            .collect();
-        let key = |t: &Obj| (state_order(t.st("state")), -(parse_iso(t.s("updatedAt")).unwrap_or(now).timestamp_millis()));
-        out.sort_by_key(key);
-        out
+        t3z_model::list::visible(threads, self.sh.show_all.load(Ordering::SeqCst), Utc::now())
     }
 
     // ── panes ──────────────────────────────────────────────────────────────
@@ -522,7 +504,7 @@ impl Board {
             if multi && !t.b("env_local") {
                 where_ = if where_.is_empty() { t.st("env_label").into() } else { format!("{}/{where_}", t.st("env_label")) };
             }
-            let snoozed = parse_iso(t.s("snoozedUntil")).map(|d| d > Utc::now()).unwrap_or(false);
+            let snoozed = t3z_model::list::is_snoozed(t, Utc::now());
             let meta = format!("{}{} · {}", if snoozed { "zz " } else { "" }, one_line(&where_, (w / 3).max(8)), ago(t.s("updatedAt")));
             let title = one_line(t.st("title"), (w as i64 - clen(&meta) as i64 - 6).max(8) as usize);
             let mark = if open_panes.contains_key(t.st("tag")) { c(s.col, s.glyph) } else { c(DIM, s.glyph) };
@@ -725,6 +707,7 @@ impl Board {
         self.refetch(env);
     }
 
+    // TODO(06): the nvim app replaces this hard-coded menu with T3's presets (t3z_model::snooze).
     fn snooze_menu(&mut self, keys: &mut Keys, t: &Obj) {
         use chrono::{Datelike, Local, TimeZone};
         let now = Local::now();
@@ -743,8 +726,7 @@ impl Board {
         if monday == 1 {
             opts.remove(3); // Sunday: Monday 9:00 is tomorrow 9:00
         }
-        let snoozed = parse_iso(t.s("snoozedUntil")).map(|d| d > Utc::now()).unwrap_or(false);
-        if snoozed {
+        if t3z_model::list::is_snoozed(t, Utc::now()) {
             opts.insert(0, ("Unsnooze".into(), None));
         }
         let items: Vec<String> = opts
@@ -904,39 +886,6 @@ impl Board {
         print!("\x1b[?25h\n");
         let _ = std::io::stdout().flush();
         Ok(())
-    }
-}
-
-/// "2", "1.5", "2h", "90m", "2d" -> a span of time (a bare number is hours).
-fn parse_span(s: &str) -> Option<chrono::Duration> {
-    let s = s.trim().to_lowercase().replace(' ', "");
-    let (num, unit) = match s.char_indices().find(|(_, ch)| ch.is_ascii_alphabetic()) {
-        Some((i, _)) => (&s[..i], &s[i..]),
-        None => (s.as_str(), "h"),
-    };
-    let n: f64 = num.replace(',', ".").parse().ok().filter(|n: &f64| *n > 0.0 && n.is_finite())?;
-    let mins = match unit {
-        "m" | "min" | "mins" | "minute" | "minutes" => n,
-        "h" | "hr" | "hrs" | "hour" | "hours" => n * 60.0,
-        "d" | "day" | "days" => n * 1440.0,
-        _ => return None,
-    };
-    (mins <= 60.0 * 24.0 * 365.0).then(|| chrono::Duration::seconds((mins * 60.0).round() as i64))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn spans() {
-        assert_eq!(parse_span("2"), Some(chrono::Duration::hours(2)));
-        assert_eq!(parse_span("1.5"), Some(chrono::Duration::minutes(90)));
-        assert_eq!(parse_span(" 90m "), Some(chrono::Duration::minutes(90)));
-        assert_eq!(parse_span("2d"), Some(chrono::Duration::days(2)));
-        assert_eq!(parse_span("3 hours"), Some(chrono::Duration::hours(3)));
-        assert_eq!(parse_span("soon"), None);
-        assert_eq!(parse_span("0"), None);
     }
 }
 

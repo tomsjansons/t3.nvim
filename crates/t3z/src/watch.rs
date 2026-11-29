@@ -1,7 +1,7 @@
 //! One thread, followed live: `t3z watch` (terminal view with a reply prompt) and `t3z bridge`
 //! (JSON lines for the Neovim view: events out on stdout, commands in on stdin).
 use crate::api::*;
-use crate::render::*;
+use t3z_render::*;
 use crate::util::*;
 use crate::zellij::*;
 use regex::Regex;
@@ -17,7 +17,6 @@ use std::time::Duration;
 pub const LOCAL_POLL: f64 = 1.0;
 pub const REMOTE_POLL: f64 = 3.0; // seconds between watcher polls
 const MAX_FETCH: u64 = 20 * 1024 * 1024;
-const IMAGE_EXTS: &[&str] = &[".png", ".jpg", ".jpeg", ".gif", ".webp"];
 
 #[derive(Default)]
 struct WState {
@@ -415,65 +414,10 @@ impl Watcher {
 
     fn render(self: &Arc<Self>, it: &Value, verbose: bool) -> Option<String> {
         if !self.bridge {
-            return render_item(it, verbose);
+            return render_item(it, verbose, width());
         }
         let out = render_md(it, verbose)?;
-        let typ = it.st("type");
-        if typ != "user_message" && typ != "assistant_message" {
-            return Some(out);
-        }
-        let remote = !self.envinfo.local;
-        let m = image_map();
-        let by_remote = m.get("by_remote").cloned().unwrap_or(json!({}));
-        let mut lines: Vec<String> = vec![];
-        let mut shown: HashSet<String> = HashSet::new();
-        for line in out.split('\n') {
-            let (name, path) = if let Some(h) = attached_re().captures(line.trim()) {
-                if typ != "user_message" {
-                    lines.push(line.to_string());
-                    continue;
-                }
-                (h[1].to_string(), h[2].to_string())
-            } else if let Some(h) = md_image_re().captures(line) {
-                (h[1].to_string(), h[2].to_string())
-            } else {
-                lines.push(line.to_string());
-                continue;
-            };
-            let name = if name.is_empty() {
-                Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-            } else {
-                name
-            };
-            let mut local = by_remote.s(&path).map(String::from); // something t3z itself sent there
-            if local.is_none() && !remote && Path::new(&path).is_file() {
-                local = Some(path.clone());
-            }
-            if local.is_none() && remote && IMAGE_EXTS.iter().any(|e| path.to_lowercase().ends_with(e)) {
-                // copied in the background; nvim draws it on arrival
-                local = Some(self.fetch(&path).to_string_lossy().into_owned());
-            }
-            match local {
-                Some(l) => {
-                    lines.push(format!("![{name}]({l})"));
-                    lines.push(String::new());
-                    shown.insert(l);
-                }
-                None => lines.push(line.to_string()),
-            }
-        }
-        if typ == "user_message" {
-            let key = text_key(&self.tid, it.st("text"));
-            if let Some(list) = m.get("by_text").and_then(|b| b.get(&key)).and_then(|l| l.as_array()) {
-                for l in list.iter().filter_map(|l| l.as_str()) {
-                    if !shown.contains(l) && Path::new(l).is_file() {
-                        lines.push(format!("![image]({l})"));
-                        lines.push(String::new());
-                    }
-                }
-            }
-        }
-        Some(lines.join("\n"))
+        Some(rewrite_images(out, it, &mut BridgeImages { w: self, map: None }))
     }
 
     /// Copy an image from the thread's machine into the local cache, in the background.
@@ -897,14 +841,39 @@ impl Watcher {
 }
 
 // ── images and files ───────────────────────────────────────────────────────
-fn attached_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r#"^\[Attached (?:image|file) "(.*?)" is saved at: (\S+)\]\s*$"#).unwrap())
+/// Image lookups for the Neovim view: the image map file, local files, background SSH fetches.
+struct BridgeImages<'a> {
+    w: &'a Arc<Watcher>,
+    map: Option<Value>, // read on first use
 }
 
-fn md_image_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    R.get_or_init(|| Regex::new(r"^\s*!\[(.*?)\]\((/[^)\s]+)\)\s*$").unwrap())
+impl BridgeImages<'_> {
+    fn map(&mut self) -> &Value {
+        self.map.get_or_insert_with(image_map)
+    }
+}
+
+impl ImageResolver for BridgeImages<'_> {
+    fn resolve(&mut self, path: &str) -> Option<String> {
+        if let Some(l) = self.map().get("by_remote").and_then(|b| b.s(path)) {
+            return Some(l.to_string()); // something t3z itself sent there
+        }
+        let remote = !self.w.envinfo.local;
+        if !remote && Path::new(path).is_file() {
+            return Some(path.to_string());
+        }
+        if remote && is_image_path(path) {
+            // copied in the background; nvim draws it on arrival
+            return Some(self.w.fetch(path).to_string_lossy().into_owned());
+        }
+        None
+    }
+
+    fn sent_with(&mut self, text: &str) -> Vec<String> {
+        let key = text_key(&self.w.tid, text);
+        let list = self.map().get("by_text").and_then(|b| b.get(&key)).and_then(|l| l.as_array()).cloned().unwrap_or_default();
+        list.iter().filter_map(|l| l.as_str()).filter(|l| Path::new(l).is_file()).map(String::from).collect()
+    }
 }
 
 fn image_map_path() -> PathBuf {
