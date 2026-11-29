@@ -92,6 +92,11 @@ impl FakeT3 {
                     .unwrap_or_default()
                     .into_iter()
                     .filter(|r| !(active_only && r.b("settled")))
+                    .map(|mut r| {
+                        // as T3 does: only `t3_thread_read` has the count
+                        r.remove("pendingRequestCount");
+                        r
+                    })
                     .collect();
                 if !self.legacy.contains(&env) {
                     return Some(Ok(obj(json!({"threads": rows}))));
@@ -124,6 +129,7 @@ impl FakeT3 {
                 let items = self.items.get(&k).cloned().unwrap_or_default();
                 let mut thread = thread;
                 thread.insert("itemCount".into(), (items.len() as i64).into());
+                thread.entry("pendingRequestCount").or_insert(0.into());
                 let after = c.args.i("afterPosition");
                 let limit = c.args.i("limit").max(0) as usize;
                 let page: Vec<Value> = items.iter().filter(|i| i.i("position") > after).take(limit).cloned().collect();

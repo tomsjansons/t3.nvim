@@ -43,6 +43,8 @@ pub(crate) enum EnvStep {
     Legacy { n: i64 },
     /// An older server's thread: its last items, for `tail_state`.
     Tail { idx: usize },
+    /// A running thread the listing gave no `pendingRequestCount` for: its count.
+    Pending { idx: usize },
 }
 
 /// A request waiting on T3: the client and request id to answer, and what to do next.

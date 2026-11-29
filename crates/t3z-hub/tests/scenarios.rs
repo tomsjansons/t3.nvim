@@ -491,6 +491,44 @@ fn seen_suppresses_needs_you() {
     assert!(seen.contains(&"signal L:t1 Clear".to_string()), "{seen:?}");
 }
 
+/// `t3_thread_list` has no `pendingRequestCount`: a running thread's count comes from a read,
+/// once per `updatedAt`, so an open question lists as needs you and an answered one as working.
+#[test]
+fn a_running_threads_question_lists_as_needs_you() {
+    let mut h = H::new();
+    h.t3.threads.insert("L".into(), vec![row("t1", "running", "r1", t0())]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    let state = |evs: &[Event]| -> Vec<String> {
+        evs.iter()
+            .flat_map(|e| match e {
+                Event::Threads(Threads::Full { full }) => full.clone(),
+                Event::Threads(Threads::Delta(d)) => d.upsert.clone(),
+                _ => vec![],
+            })
+            .map(|r| r["state"].as_str().unwrap_or("").to_string())
+            .collect()
+    };
+    assert_eq!(state(&events_to(&h.req_json(1, "list.sub", json!({})), 1)), ["running"]);
+    let reads = |h: &H| h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_read")).count();
+    // unchanged: the cached count, no new read
+    let before = reads(&h);
+    h.advance(3);
+    h.serve();
+    assert_eq!(reads(&h), before);
+    // the agent asks
+    let mut r = row("t1", "running", "r1", t0() + chrono::Duration::seconds(5));
+    r.insert("pendingRequestCount".into(), 1.into());
+    h.t3.threads.insert("L".into(), vec![r]);
+    h.advance(3);
+    assert_eq!(state(&events_to(&h.serve(), 1)), ["needs_you"]);
+    // answered: the turn goes on
+    h.t3.threads.insert("L".into(), vec![row("t1", "running", "r1", t0() + chrono::Duration::seconds(9))]);
+    h.advance(3);
+    assert_eq!(state(&events_to(&h.serve(), 1)), ["running"]);
+}
+
 #[test]
 fn an_inactive_tab_is_not_seen() {
     let mut h = H::new();

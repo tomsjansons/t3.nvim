@@ -8,7 +8,9 @@
 //!    skipped (t3z-mcp's `T3ApiExt::thread_list`);
 //! 4. for finished turns on older servers, the last items (`tail_state`), cached per
 //!    `(env, thread, updatedAt)` and read in parallel on the poll lane;
-//! 5. rows get their project's title and root.
+//! 5. for running threads the listing gives no `pendingRequestCount` for (it never does today;
+//!    only `t3_thread_read` has it), that count, cached per `(env, thread, updatedAt)`;
+//! 6. rows get their project's title and root.
 //!
 //! Then the lifecycle diff runs, every row feeds the signal engine, and list subscribers get
 //! `threads` deltas: `{full}` once, then `{upsert, remove}` by row hash. `envs` goes out when
@@ -23,7 +25,7 @@ use serde_json::{json, Value};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use t3z_model::{needs_tail, norm, obj, set_state, set_tail, tail_state, Env, Get, Obj, ThreadKey};
+use t3z_model::{needs_pending, needs_tail, norm, obj, set_state, set_tail, tail_state, Env, Get, Obj, ThreadKey};
 use t3z_proto::event::{EnvStatus, Envs, Threads, ThreadsDelta};
 use t3z_proto::Event;
 
@@ -51,6 +53,7 @@ pub(crate) struct Job {
     skipped: u64,
     /// Older server: pages still to read, `(project, cursor, n)`, next one last.
     stack: Vec<(String, i64, i64)>,
+    /// Tail and pending-count reads still out.
     tails: usize,
 }
 
@@ -277,6 +280,22 @@ impl<Tz: TimeZone> Hub<Tz> {
                     self.finish_fetch(id);
                 }
             }
+            (EnvStep::Pending { idx }, res) => {
+                // a failed read counts no questions this time and isn't cached (the next poll
+                // reads again)
+                let n = res.ok().and_then(|d| d.get("thread").and_then(|t| t.get("pendingRequestCount")).and_then(Value::as_i64));
+                let Some(r) = j.rows.get_mut(idx) else { return };
+                r.insert("pendingRequestCount".into(), n.unwrap_or(0).into());
+                let key = (id.to_string(), r.st("threadId").to_string(), r.st("updatedAt").to_string());
+                j.tails = j.tails.saturating_sub(1);
+                let done = j.tails == 0;
+                if let Some(n) = n {
+                    self.pending.insert(key, n);
+                }
+                if done {
+                    self.finish_fetch(id);
+                }
+            }
             (_, Err(err)) => self.fetch_failed(id, err),
         }
     }
@@ -310,11 +329,21 @@ impl<Tz: TimeZone> Hub<Tz> {
         let Some(idx) = self.envs.iter().position(|e| e.env.id == id) else { return };
         let env = self.envs[idx].env.clone();
         let mut todo = vec![];
+        let mut pending_todo = vec![];
         {
-            let tails = &self.tails;
+            let (tails, pending) = (&self.tails, &self.pending);
             let Some(j) = self.envs[idx].job.as_mut() else { return };
             j.rows = j.rows.iter().map(|t| norm(t, &env)).collect();
             for (i, r) in j.rows.iter_mut().enumerate() {
+                if needs_pending(r) {
+                    let key = (env.id.clone(), r.st("threadId").to_string(), r.st("updatedAt").to_string());
+                    match pending.get(&key) {
+                        Some(n) => {
+                            r.insert("pendingRequestCount".into(), (*n).into());
+                        }
+                        None => pending_todo.push((i, r.st("threadId").to_string())),
+                    }
+                }
                 if !needs_tail(r, now) {
                     continue;
                 }
@@ -324,9 +353,9 @@ impl<Tz: TimeZone> Hub<Tz> {
                     None => todo.push((i, r.st("threadId").to_string(), r.i("itemCount"))),
                 }
             }
-            j.tails = todo.len();
+            j.tails = todo.len() + pending_todo.len();
         }
-        if todo.is_empty() {
+        if todo.is_empty() && pending_todo.is_empty() {
             return self.finish_fetch(id);
         }
         let job = self.envs[idx].job.as_ref().map(|j| j.id).unwrap_or(0);
@@ -334,6 +363,12 @@ impl<Tz: TimeZone> Hub<Tz> {
             let args = json!({"environmentId": list_env_arg(&env), "threadId": tid, "view": "activity",
                               "afterPosition": (count - 25).max(0), "limit": 25, "maxCharsPerItem": 400});
             self.call_t3(id, "t3_thread_read", args, TIMEOUT, Lane::Poll, Call::Env { env: id.into(), job, step: EnvStep::Tail { idx: i } });
+        }
+        for (i, tid) in pending_todo {
+            // only the thread header is wanted; one short item is the least a read returns
+            let args = json!({"environmentId": list_env_arg(&env), "threadId": tid, "view": "activity",
+                              "limit": 1, "maxCharsPerItem": 1});
+            self.call_t3(id, "t3_thread_read", args, TIMEOUT, Lane::Poll, Call::Env { env: id.into(), job, step: EnvStep::Pending { idx: i } });
         }
     }
 
@@ -374,6 +409,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             .map(|r| (id.to_string(), r.st("threadId").to_string(), r.st("updatedAt").to_string()))
             .collect();
         self.tails.retain(|k, _| k.0 != id || keep.contains(k));
+        self.pending.retain(|k, _| k.0 != id || keep.contains(k));
         self.lifecycle_listing(id, &j.rows, coverage, j.all);
         for r in &j.rows {
             if let Ok(k) = ThreadKey::of(r) {
