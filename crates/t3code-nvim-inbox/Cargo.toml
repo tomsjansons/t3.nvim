@@ -1,0 +1,10 @@
+[package]
+name = "t3code-nvim-inbox"
+description = "t3code-nvim's inbox seam: the Inbox trait, NullInbox and MultiInbox (no IO)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+t3code-nvim-model.workspace = true
+t3code-nvim-signals.workspace = true

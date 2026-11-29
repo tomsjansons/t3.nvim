@@ -1,22 +1,22 @@
 -- The daemon protocol as the Neovim client sees it: method and event names, the error kinds
 -- and their JSON-RPC codes, version ordering, and small validators. Pure: no IO, no vim.api.
--- Mirrors crates/t3z-proto (schema: crates/t3z-proto/schema/protocol.json).
+-- Mirrors crates/t3code-nvim-proto (schema: crates/t3code-nvim-proto/schema/protocol.json).
 local P = {}
 
---- Bumped with t3z_proto::PROTOCOL_VERSION.
+--- Bumped with t3code_nvim_proto::PROTOCOL_VERSION.
 P.PROTOCOL = 1
 
---- The longest frame either side accepts (t3z_proto::MAX_FRAME).
+--- The longest frame either side accepts (t3code_nvim_proto::MAX_FRAME).
 P.MAX_FRAME = 1024 * 1024
 
---- Request methods (t3z_proto::Request::METHODS).
+--- Request methods (t3code_nvim_proto::Request::METHODS).
 P.METHODS = {
   "hello", "list.sub", "list.unsub", "thread.open", "thread.close", "thread.more", "send", "stop",
   "settle", "unsettle", "snooze.presets", "snooze", "unsnooze", "questions", "answer", "verbose",
   "projects", "launch", "viewing", "term.open", "login", "status", "shutdown",
 }
 
---- Event names (t3z_proto::Event::METHODS).
+--- Event names (t3code_nvim_proto::Event::METHODS).
 P.EVENTS = {
   "threads", "envs", "reset", "append", "meta", "state", "image", "questions", "info", "error",
   "settled", "focus", "osc", "conn",
@@ -30,7 +30,7 @@ end
 P.is_method = set(P.METHODS)
 P.is_event = set(P.EVENTS)
 
---- Error kinds and their JSON-RPC codes (t3z_proto::ErrorKind::code).
+--- Error kinds and their JSON-RPC codes (t3code_nvim_proto::ErrorKind::code).
 P.CODES = {
   need_login = -32001, version = -32002, not_found = -32003, mode_denied = -32004,
   transport = -32005, t3 = -32006, bad_request = -32600,
@@ -54,19 +54,19 @@ function P.message_for(err)
   local kind = err.kind or err.code
   local msg = tostring(err.message or err.msg or "")
   if kind == "need_login" then
-    return msg .. (msg ~= "" and " — " or "") .. "not signed in to T3: run :T3Login (or `t3z login`)"
+    return msg .. (msg ~= "" and " — " or "") .. "not signed in to T3: run :T3Login (or `t3code-nvim login`)"
   elseif kind == "mode_denied" then
-    if msg:find("t3z login", 1, true) then return msg end
-    return msg .. (msg ~= "" and " — " or "") .. "run `t3z login`, pick Full access"
+    if msg:find("t3code-nvim login", 1, true) then return msg end
+    return msg .. (msg ~= "" and " — " or "") .. "run `t3code-nvim login`, pick Full access"
   elseif kind == "version" then
-    return "t3z was updated; restart Neovim"
+    return "t3code-nvim was updated; restart Neovim"
   elseif kind == "t3" and err.tool and not msg:find(err.tool, 1, true) then
     return err.tool .. ": " .. msg
   end
   return msg ~= "" and msg or tostring(kind or "error")
 end
 
---- A version's order, as t3z_daemon::config::version_order: the package version's numbers,
+--- A version's order, as t3code_nvim_daemon::config::version_order: the package version's numbers,
 --- then the build's mtime. nil when it isn't "<pkg>+<mtime>".
 function P.version_order(v)
   if type(v) ~= "string" then return nil end
@@ -88,7 +88,7 @@ local function cmp_nums(a, b)
 end
 
 --- Whether a client of version `client` should replace a daemon of version `daemon`
---- (t3z_daemon::config::replaces): only a newer build does.
+--- (t3code_nvim_daemon::config::replaces): only a newer build does.
 function P.replaces(client, daemon)
   local c, d = P.version_order(client), P.version_order(daemon)
   if c and not d then return true end

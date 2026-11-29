@@ -1,0 +1,15 @@
+[package]
+name = "t3code-nvim-follow"
+description = "t3code-nvim's pure thread follower: paged transcript reads, item finality, state transitions"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+t3code-nvim-model.workspace = true
+t3code-nvim-render.workspace = true
+chrono.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

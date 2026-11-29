@@ -1,5 +1,5 @@
 [package]
-name = "t3z-fuzz"
+name = "t3code-nvim-fuzz"
 version = "0.0.0"
 publish = false
 edition = "2021"
@@ -14,10 +14,10 @@ members = ["."]
 [dependencies]
 libfuzzer-sys = "0.4"
 serde_json = "1"
-t3z-model = { path = "../crates/t3z-model" }
-t3z-render = { path = "../crates/t3z-render" }
-t3z-follow = { path = "../crates/t3z-follow" }
-t3z-proto = { path = "../crates/t3z-proto" }
+t3code-nvim-model = { path = "../crates/t3code-nvim-model" }
+t3code-nvim-render = { path = "../crates/t3code-nvim-render" }
+t3code-nvim-follow = { path = "../crates/t3code-nvim-follow" }
+t3code-nvim-proto = { path = "../crates/t3code-nvim-proto" }
 
 [[bin]]
 name = "tail_state"

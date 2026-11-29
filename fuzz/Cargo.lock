@@ -298,29 +298,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "t3z-follow"
+name = "t3code-nvim-follow"
 version = "0.2.0"
 dependencies = [
  "chrono",
  "serde_json",
- "t3z-model",
- "t3z-render",
+ "t3code-nvim-model",
+ "t3code-nvim-render",
 ]
 
 [[package]]
-name = "t3z-fuzz"
+name = "t3code-nvim-fuzz"
 version = "0.0.0"
 dependencies = [
  "libfuzzer-sys",
  "serde_json",
- "t3z-follow",
- "t3z-model",
- "t3z-proto",
- "t3z-render",
+ "t3code-nvim-follow",
+ "t3code-nvim-model",
+ "t3code-nvim-proto",
+ "t3code-nvim-render",
 ]
 
 [[package]]
-name = "t3z-model"
+name = "t3code-nvim-model"
 version = "0.2.0"
 dependencies = [
  "chrono",
@@ -331,25 +331,25 @@ dependencies = [
 ]
 
 [[package]]
-name = "t3z-proto"
+name = "t3code-nvim-proto"
 version = "0.2.0"
 dependencies = [
  "chrono",
  "schemars",
  "serde",
  "serde_json",
- "t3z-model",
+ "t3code-nvim-model",
  "thiserror",
 ]
 
 [[package]]
-name = "t3z-render"
+name = "t3code-nvim-render"
 version = "0.2.0"
 dependencies = [
  "regex",
  "serde_json",
  "sha1_smol",
- "t3z-model",
+ "t3code-nvim-model",
 ]
 
 [[package]]
