@@ -24,26 +24,87 @@ function R.add_attachment(chat, path, name)
   if win ~= -1 then vim.api.nvim_win_set_cursor(win, { row + 1, 0 }) end
 end
 
---- Save the clipboard's image (if it holds one) to /tmp/t3z and attach it. Returns true if it did.
-function R.paste_image(chat)
-  local wayland = vim.env.WAYLAND_DISPLAY and vim.fn.executable("wl-paste") == 1
-  local list = wayland and { "wl-paste", "--list-types" } or { "xclip", "-selection", "clipboard", "-t", "TARGETS", "-o" }
-  if vim.fn.executable(list[1]) == 0 then return false end
-  local types = vim.fn.systemlist(list)
-  local mime
-  for _, want in ipairs({ "image/png", "image/jpeg", "image/webp", "image/gif" }) do
-    if vim.tbl_contains(types, want) then mime = want; break end
+local IMAGE_EXT = { png = true, jpg = true, jpeg = true, webp = true, gif = true, bmp = true, tif = true,
+  tiff = true, avif = true, heic = true, heif = true, jxl = true, svg = true, ico = true }
+
+-- The clipboard tool: wl-paste on Wayland, xclip on X11 (nil if neither is there).
+local function clip()
+  if vim.env.WAYLAND_DISPLAY and vim.fn.executable("wl-paste") == 1 then
+    return {
+      types = { "wl-paste", "--list-types" },
+      get = function(mime) return { "wl-paste", "--no-newline", "--type", mime } end,
+    }
   end
-  if not mime then return false end
-  vim.fn.mkdir("/tmp/t3z", "p")
-  local path = string.format("/tmp/t3z/paste-%s-%04d.%s", os.date("%H%M%S"), math.random(9999),
-    (mime:match("/(%w+)"):gsub("jpeg", "jpg")))
-  local get = wayland and { "wl-paste", "--no-newline", "--type", mime } or { "xclip", "-selection", "clipboard", "-t", mime, "-o" }
-  local cmd = table.concat(vim.tbl_map(vim.fn.shellescape, get), " ") .. " > " .. vim.fn.shellescape(path)
-  vim.fn.system({ "sh", "-c", cmd })
-  if vim.fn.getfsize(path) <= 0 then return false end
-  R.add_attachment(chat, path, "pasted image")
-  return true
+  if vim.fn.executable("xclip") == 1 then
+    return {
+      types = { "xclip", "-selection", "clipboard", "-t", "TARGETS", "-o" },
+      get = function(mime) return { "xclip", "-selection", "clipboard", "-t", mime, "-o" } end,
+    }
+  end
+end
+
+-- Run argv with a timeout (an owner that never answers must not freeze the editor).
+local function run(argv, out)
+  local cmd = "timeout 5 " .. table.concat(vim.tbl_map(vim.fn.shellescape, argv), " ")
+  if out then cmd = cmd .. " > " .. vim.fn.shellescape(out) end
+  return vim.fn.systemlist({ "sh", "-c", cmd })
+end
+
+-- Image files named by a copied-files offer (text/uri-list, x-special/gnome-copied-files):
+-- what file managers, and image viewers that copy the file along with the pixels, put there.
+local function copied_files(c, types)
+  for _, mime in ipairs({ "text/uri-list", "x-special/gnome-copied-files" }) do
+    if vim.tbl_contains(types, mime) then
+      local files = {}
+      for _, l in ipairs(run(c.get(mime))) do
+        local uri = vim.trim(l)
+        if uri:match("^file://") then
+          local ok, path = pcall(vim.uri_to_fname, uri)
+          local ext = ok and path:match("%.([%w]+)$")
+          if ext and IMAGE_EXT[ext:lower()] and vim.fn.filereadable(path) == 1 then table.insert(files, path) end
+        end
+      end
+      if #files > 0 then return files end
+    end
+  end
+  return {}
+end
+
+-- The image type to fetch: a common one first, else any image/* the owner offers.
+local function image_type(types)
+  for _, want in ipairs({ "image/png", "image/jpeg", "image/webp", "image/gif" }) do
+    if vim.tbl_contains(types, want) then return want end
+  end
+  for _, t in ipairs(types) do
+    if t:match("^image/[%w.+-]+$") then return t end
+  end
+end
+
+--- Attach the clipboard's image, if it holds one. Image pixels are saved to /tmp/t3z; copied
+--- image files are attached by their path. Returns true if it attached something, false if the
+--- clipboard holds no image, or nil and a message if it holds one that couldn't be read.
+function R.paste_image(chat)
+  local c = clip()
+  if not c then return false end
+  local types = vim.tbl_map(vim.trim, run(c.types))
+  if vim.v.shell_error ~= 0 then return false end
+  local mime = image_type(types)
+  if mime then
+    vim.fn.mkdir("/tmp/t3z", "p")
+    local ext = (mime:match("^image/x%-(%w+)") or mime:match("^image/(%w+)") or "img"):gsub("jpeg", "jpg")
+    local path = string.format("/tmp/t3z/paste-%s-%04d.%s", os.date("%H%M%S"), math.random(9999), ext)
+    run(c.get(mime), path)
+    if vim.fn.getfsize(path) > 0 then
+      R.add_attachment(chat, path, "pasted image")
+      return true
+    end
+    vim.fn.delete(path)
+  end
+  local files = copied_files(c, types)
+  for _, f in ipairs(files) do R.add_attachment(chat, f) end
+  if #files > 0 then return true end
+  if mime then return nil, "couldn't read the clipboard image (" .. mime .. ")" end
+  return false
 end
 
 --- Split the reply into its text and its attachments (image lines naming readable files).
@@ -115,7 +176,9 @@ function R.make_buffer(holder, name, on_write)
   vim.api.nvim_create_autocmd("BufWriteCmd", { buffer = buf, callback = on_write })
   -- Ctrl+V: paste a clipboard image as an attachment, else the usual Ctrl+V
   vim.keymap.set("i", "<C-v>", function()
-    if not R.paste_image(holder) then vim.api.nvim_feedkeys(vim.keycode("<C-v>"), "n", false) end
+    local ok, err = R.paste_image(holder)
+    if err then return vim.notify("t3: " .. err, vim.log.levels.ERROR) end
+    if not ok then vim.api.nvim_feedkeys(vim.keycode("<C-v>"), "n", false) end
   end, { buffer = buf, desc = "T3: paste clipboard image (else literal insert)" })
   return buf
 end

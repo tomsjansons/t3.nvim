@@ -273,7 +273,10 @@ end
 --- :T3Paste (the clipboard's image)
 function M.paste()
   local chat = current_or_draft()
-  if chat and not reply.paste_image(chat) then vim.notify("t3: no image on the clipboard", vim.log.levels.WARN) end
+  if not chat then return end
+  local ok, err = reply.paste_image(chat)
+  if err then return vim.notify("t3: " .. err, vim.log.levels.ERROR) end
+  if not ok then vim.notify("t3: no image on the clipboard", vim.log.levels.WARN) end
 end
 
 local function report(what)
