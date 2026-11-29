@@ -59,7 +59,7 @@ T.test("append, reset and replay land in order; meta and state set the bars", fu
   T.eq(chat.key, "L:t1")
   wait_lines(chat.tbuf, { "**you**", "hello", "", "**agent**", "hi" })
   local open = fake:got("thread.open")[1].params
-  T.eq(open, { key = "L:t1", history = 60, osc = false })
+  T.eq(open, { key = "L:t1", history = 60 })
   T.match(vim.api.nvim_buf_get_name(chat.tbuf), "t3://box/Fix it$")
   local bar = vim.wo[vim.fn.bufwinid(chat.tbuf)].winbar
   T.match(bar, "NEEDS YOU")
@@ -81,23 +81,6 @@ T.test("without an env the local machine's id comes from status", function()
   T.wait(function() return chat.key end, "the key")
   T.eq(chat.key, "L0:t9")
   wait_lines(chat.tbuf, { "x" })
-end)
-
-T.test("osc events go to the terminal as they are; only board panes ask for them", function()
-  local fake = setup()
-  local sent = {}
-  local orig = vim.api.nvim_ui_send
-  vim.api.nvim_ui_send = function(s) table.insert(sent, s) end
-  script(fake, {
-    { "osc", { seq = 1, data = "\27]133;A\7" } },
-    { "osc", { seq = 2, data = "\27]777;notify;T3: x;done\7" } },
-  })
-  local chat = t3.open({ thread = "t1", env = "L", dedicated = true, keep = true })
-  T.wait(function() return #sent == 2 end, "two escapes")
-  vim.api.nvim_ui_send = orig
-  T.eq(sent, { "\27]133;A\7", "\27]777;notify;T3: x;done\7" })
-  T.eq(fake:got("thread.open")[1].params.osc, true)
-  T.eq(chat.dedicated, true)
 end)
 
 T.test(":w sends the text and the attachments, split out of the reply", function()
@@ -197,18 +180,16 @@ T.test("questions are asked one by one and answered", function()
   T.eq(fake:got("answer")[1].params, { key = "L:t1", request_id = "r1", answers = { q1 = "B", q2 = "because" } })
 end)
 
-T.test("settled closes a board pane unless it was opened to keep", function()
-  local quits = 0
-  chat_mod.quit = function() quits = quits + 1 end
+T.test("settled is announced unless the chat was opened to keep", function()
   local fake = setup()
   script(fake, { { "settled", { seq = 3 } } })
-  t3.open({ thread = "t1", env = "L", dedicated = true })
-  t3.open({ thread = "t2", env = "L", dedicated = true, keep = true })
-  T.wait(function() return quits == 1 end, "the quit", 4000)
-  T.sleep(1700)
-  T.eq(quits, 1, "the kept pane stays")
+  local a = t3.open({ thread = "t1", env = "L" })
+  local b = t3.open({ thread = "t2", env = "L", keep = true })
+  T.wait(function() return a.settled end, "the settle")
+  T.sleep(300)
+  T.eq(b.settled, nil, "the kept chat ignores it")
   T.eq(#vim.tbl_filter(function(n) return n.msg == "t3: thread settled" end, notes), 1)
-  chat_mod.quit = nil
+  T.ok(vim.api.nvim_buf_is_valid(a.tbuf), "the chat stays open")
 end)
 
 T.test("wiping the chat closes the thread", function()
@@ -245,24 +226,6 @@ T.test(":T3Login opens the URL the daemon reports", function()
   vim.ui.open = orig
   T.eq(opened, "https://t3.test/oauth?x=1")
   T.ok(T.notified(notes, "Approve t3z"))
-end)
-
-T.test("board panes keep their Zellij name in step with the state", function()
-  local fake = setup()
-  script(fake, {
-    { "meta", { seq = 1, title = "Long", machine = "box", ["local"] = false } },
-    { "state", { seq = 2, state = "running", glyph = "●", label = "WORKING", title = "A   new\ntitle" } },
-  })
-  vim.env.ZELLIJ, vim.env.ZELLIJ_PANE_ID = "0", "12"
-  local calls = {}
-  local orig = vim.system
-  vim.system = function(cmd, o) table.insert(calls, cmd); return { wait = function() return { code = 0 } end } end
-  t3.open({ thread = "t1", env = "L", dedicated = true, keep = true, tag = "abcd1234" })
-  T.wait(function() return #calls == 2 end, "renames on meta and state")
-  vim.system = orig
-  vim.env.ZELLIJ, vim.env.ZELLIJ_PANE_ID = nil, nil
-  T.eq(calls[1], { "zellij", "action", "rename-pane", "-p", "12", "○ box: Long [abcd1234]" })
-  T.eq(calls[2], { "zellij", "action", "rename-pane", "-p", "12", "● box: A new title [abcd1234]" })
 end)
 
 T.test(":T3More puts older lines on top", function()

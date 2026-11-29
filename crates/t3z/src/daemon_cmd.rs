@@ -41,7 +41,7 @@ pub fn serve(a: ServeArgs) -> R<()> {
     let until = Instant::now() + Duration::from_secs(8);
     loop {
         if let Some(b) = t3z_daemon::bind(cfg.clone()).map_err(local)? {
-            b.run(Sinks::default());
+            b.run(Sinks::configured(&cfg));
             return Ok(());
         }
         if std::os::unix::net::UnixStream::connect(&cfg.socket).is_ok() || Instant::now() >= until {

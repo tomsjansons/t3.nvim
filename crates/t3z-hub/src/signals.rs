@@ -13,13 +13,20 @@
 //! - **Seen.** A key is seen while some client shows it (`viewing{key, focused: true}`) in a
 //!   tab that is active (clients without Zellij info always count as active). Becoming seen
 //!   sends [`crate::Effect::InboxSeen`]; while seen, notifications become `Clear`.
-//! - **OSC recipient** (transitional layout, rev 3 C6): exactly one client per key gets
-//!   `osc` events: the first `thread.open{osc: true}` (or a `pane` client that said hello for
-//!   that key), handed to the next claimant when it closes.
-use crate::io::{Effect, Persist};
+//! - **OSC recipient** (rev 3 C5/C6): a key's `osc` events go to its notifier pane, the
+//!   `pane` client that said hello for that key (the first of them, if there are several; the
+//!   next one takes over when it goes). Attentions raised before the pane connects (it is being
+//!   created, or re-adopted after a restart) wait for it, at most [`PENDING_CAP`] per key.
+//! - **Re-adoption.** After a restart, threads the baseline saw busy keep their entries: their
+//!   panes reconnect and say hello. Until then (for [`READOPT_GRACE`]) their attentions wait
+//!   for the pane instead of creating a new entry.
+//! - **Context.** The inbox learns where it lives from the hellos ([`InboxContext`]): sent
+//!   whenever it changes.
+use crate::io::{Effect, InboxContext, InboxEntry, Persist};
 use crate::{ClientId, Hub};
 use chrono::{DateTime, TimeZone, Utc};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use t3z_proto::request::Role;
 use t3z_lifecycle::ActionJournal;
 use t3z_model::list::is_snoozed;
 use t3z_model::time::parse_iso;
@@ -28,13 +35,11 @@ use t3z_proto::event::Osc;
 use t3z_proto::Event;
 use t3z_signals::{Attention, Baseline, Ctx, Snapshot, Tracker};
 
-/// One claim on a key's OSC role.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct OscClaim {
-    client: ClientId,
-    /// From a pane's hello (kept across overflows), not a `thread.open`.
-    pane: bool,
-}
+/// Attentions kept per key while its notifier pane isn't connected.
+pub const PENDING_CAP: usize = 32;
+
+/// How long after a start a busy thread's pane gets to reconnect before a new one is made.
+pub const READOPT_GRACE: chrono::Duration = chrono::Duration::seconds(20);
 
 /// The signal engine's state.
 #[derive(Debug, Default)]
@@ -48,8 +53,16 @@ pub(crate) struct Signals {
     pub dismissed: HashSet<ThreadKey>,
     /// Keys seen right now.
     pub seen: BTreeSet<ThreadKey>,
-    /// OSC claimants per key, in claim order; the first one receives.
-    osc: HashMap<ThreadKey, Vec<OscClaim>>,
+    /// Pane clients per key, in hello order; the first one receives `osc`.
+    osc: HashMap<ThreadKey, Vec<ClientId>>,
+    /// Attentions waiting for the key's pane to connect.
+    pending: HashMap<ThreadKey, VecDeque<Attention>>,
+    /// Keys that were busy at the restart, whose panes may still reconnect.
+    readopt: HashSet<ThreadKey>,
+    /// The entry last sent per tracked key.
+    entries: HashMap<ThreadKey, InboxEntry>,
+    /// The context last sent.
+    context: Option<InboxContext>,
     /// The baseline changed since it was last persisted.
     pub dirty: bool,
 }
@@ -75,32 +88,75 @@ impl<Tz: TimeZone> Hub<Tz> {
         let ctx = Ctx { seen: self.signals.seen.contains(key), snoozed: is_snoozed(row, now), done_mode: self.cfg.done_mode, now };
         let atts = self.signals.tracker.observe(key, snap, &ctx);
         self.signals.dirty = true;
-        let label = format!("t3: {}", row.s("title").unwrap_or("T3 thread"));
+        let entry = self.entry_for(key, row, state);
         for a in atts {
-            self.raise(key, &label, a);
+            self.raise(key, &entry, a);
+        }
+        if self.signals.tracked.contains(key) && self.signals.entries.get(key) != Some(&entry) {
+            self.signals.entries.insert(key.clone(), entry.clone());
+            self.out.push(Effect::InboxUpdate { key: key.clone(), entry });
         }
     }
 
-    fn raise(&mut self, key: &ThreadKey, label: &str, a: Attention) {
-        self.osc_send(key, &a);
+    /// What a thread's inbox entry shows.
+    fn entry_for(&self, key: &ThreadKey, row: &Obj, state: State) -> InboxEntry {
+        let env = self.env_of(key.env());
+        let title = row.s("title").filter(|t| !t.trim().is_empty()).unwrap_or("untitled").to_string();
+        InboxEntry { title, state, machine: (!env.local).then_some(env.label), tag: key.tag() }
+    }
+
+    /// When the re-adoption grace ends, if a pane is still awaited.
+    pub(crate) fn readopt_deadline(&self) -> Option<DateTime<Utc>> {
+        (!self.signals.readopt.is_empty()).then(|| self.started + READOPT_GRACE)
+    }
+
+    /// Past the grace, busy threads whose panes didn't come back get a new entry if something
+    /// worth showing waits for them (it goes to the new pane); the others are forgotten.
+    pub(crate) fn readopt_tick(&mut self) {
+        if self.readopt_deadline().is_none_or(|t| t > self.now) {
+            return;
+        }
+        for key in std::mem::take(&mut self.signals.readopt) {
+            let pending = self.signals.pending.get(&key);
+            let worth = pending.is_some_and(|q| {
+                q.iter().any(|a| matches!(a, Attention::NeedsYou { .. } | Attention::TurnStart { .. } | Attention::TurnEnd { ok: false }))
+            });
+            match self.signals.entries.get(&key).cloned() {
+                Some(entry) if worth && !self.signals.dismissed.contains(&key) => {
+                    self.signals.tracked.insert(key.clone());
+                    self.out.push(Effect::InboxTrack { key, entry });
+                }
+                _ => {
+                    self.signals.pending.remove(&key);
+                    self.signals.entries.remove(&key);
+                }
+            }
+        }
+    }
+
+    fn raise(&mut self, key: &ThreadKey, entry: &InboxEntry, a: Attention) {
         let opens = match &a {
             Attention::TurnStart { .. } | Attention::NeedsYou { .. } => true,
             Attention::TurnEnd { ok: false } => !self.signals.dismissed.contains(key),
             _ => false,
         };
-        if !self.signals.tracked.contains(key) {
+        let waiting = self.signals.readopt.contains(key);
+        if waiting {
+            self.signals.entries.insert(key.clone(), entry.clone());
+        }
+        if !self.signals.tracked.contains(key) && !waiting {
             if !opens {
                 return;
             }
             self.signals.dismissed.remove(key);
             self.signals.tracked.insert(key.clone());
-            let label = match &a {
-                Attention::TurnStart { label } => label.clone(),
-                _ => label.to_string(),
-            };
-            self.out.push(Effect::InboxTrack { key: key.clone(), label });
+            self.signals.entries.insert(key.clone(), entry.clone());
+            self.out.push(Effect::InboxTrack { key: key.clone(), entry: entry.clone() });
         }
-        self.out.push(Effect::InboxSignal { key: key.clone(), attention: a });
+        self.osc_send(key, &a);
+        if self.signals.tracked.contains(key) {
+            self.out.push(Effect::InboxSignal { key: key.clone(), attention: a });
+        }
     }
 
     /// Work out which keys are seen; tell the inbox about the newly seen ones.
@@ -119,61 +175,108 @@ impl<Tz: TimeZone> Hub<Tz> {
         self.signals.seen = now_seen;
     }
 
-    /// A client asks to be the key's OSC recipient (`thread.open{osc: true}`).
-    pub(crate) fn osc_claim(&mut self, key: &ThreadKey, client: ClientId) {
-        self.osc_add(key, OscClaim { client, pane: false });
-    }
-
-    /// A notifier pane said hello for the key: it claims the key's OSC role for as long as it
-    /// is connected (an overflow doesn't drop it).
-    pub(crate) fn osc_claim_pane(&mut self, key: &ThreadKey, client: ClientId) {
-        self.osc_add(key, OscClaim { client, pane: true });
-    }
-
-    fn osc_add(&mut self, key: &ThreadKey, claim: OscClaim) {
-        let q = self.signals.osc.entry(key.clone()).or_default();
-        match q.iter_mut().find(|c| c.client == claim.client) {
-            Some(c) => c.pane |= claim.pane,
-            None => q.push(claim),
+    /// Work out where the inbox lives; tell it when that changed.
+    pub(crate) fn refresh_context(&mut self) {
+        let in_zellij = |role: Role| {
+            self.clients.values().filter(move |c| c.role() == Some(role) && !c.closing).filter_map(|c| c.hello()?.zellij.clone())
+        };
+        let session = in_zellij(Role::Inbox).next().or_else(|| in_zellij(Role::Main).next()).map(|z| z.session);
+        let mut ctx = InboxContext { session: session.clone(), ..Default::default() };
+        if let Some(sess) = &session {
+            let here = |role: Role| in_zellij(role).filter(|z| &z.session == sess).map(|z| z.pane_id);
+            ctx.main_pane = here(Role::Main).next();
+            ctx.home_pane = here(Role::Inbox).next();
+            ctx.viewers = here(Role::Main).chain(here(Role::Aux)).collect();
+            for (key, q) in &self.signals.osc {
+                let panes: Vec<u32> = q
+                    .iter()
+                    .filter_map(|c| self.clients.get(c)?.hello()?.zellij.clone())
+                    .filter(|z| &z.session == sess)
+                    .map(|z| z.pane_id)
+                    .collect();
+                if !panes.is_empty() {
+                    ctx.panes.insert(key.clone(), panes);
+                }
+            }
+        }
+        if self.signals.context.as_ref() != Some(&ctx) {
+            self.signals.context = Some(ctx.clone());
+            self.out.push(Effect::InboxContext(ctx));
         }
     }
 
-    fn osc_retain(&mut self, keep: impl Fn(&ThreadKey, &OscClaim) -> bool) {
-        self.signals.osc.retain(|k, q| {
-            q.retain(|c| keep(k, c));
+    /// A notifier pane said hello for the key: it is the key's entry, and its OSC recipient
+    /// while it is the first one connected. Attentions waiting for it go out now.
+    pub(crate) fn pane_hello(&mut self, key: &ThreadKey, client: ClientId) {
+        self.signals.readopt.remove(key);
+        self.signals.dismissed.remove(key);
+        self.signals.tracked.insert(key.clone());
+        let q = self.signals.osc.entry(key.clone()).or_default();
+        if !q.contains(&client) {
+            q.push(client);
+        }
+        if self.osc_recipient(key) == Some(client) {
+            let waiting: Vec<Attention> = self.signals.pending.remove(key).map(Vec::from).unwrap_or_default();
+            for a in &waiting {
+                self.osc_send(key, a);
+            }
+            if self.signals.seen.contains(key) && !waiting.is_empty() {
+                // what just landed is already on screen
+                self.out.push(Effect::InboxSeen { key: key.clone() });
+            }
+        }
+    }
+
+    /// A client is gone: its pane claims go.
+    pub(crate) fn osc_forget_client(&mut self, client: ClientId) {
+        self.signals.osc.retain(|_, q| {
+            q.retain(|c| *c != client);
             !q.is_empty()
         });
     }
 
-    /// A client closed the key's chat: its `thread.open` claim goes (the next claimant takes
-    /// over); a pane's hello claim stays.
-    pub(crate) fn osc_release(&mut self, key: &ThreadKey, client: ClientId) {
-        self.osc_retain(|k, c| k != key || c.client != client || c.pane);
-    }
-
-    /// A client's streams were dropped: its `thread.open` claims go, hello claims stay.
-    pub(crate) fn osc_forget_opens(&mut self, client: ClientId) {
-        self.osc_retain(|_, c| c.client != client || c.pane);
-    }
-
-    /// A client is gone: every claim of it goes.
-    pub(crate) fn osc_forget_client(&mut self, client: ClientId) {
-        self.osc_retain(|_, c| c.client != client);
+    /// The key's entry is gone (retired, or closed by the user).
+    pub(crate) fn entry_gone(&mut self, key: &ThreadKey) {
+        self.signals.tracked.remove(key);
+        self.signals.pending.remove(key);
+        self.signals.entries.remove(key);
+        self.signals.readopt.remove(key);
     }
 
     /// The key's OSC recipient, if any.
     pub(crate) fn osc_recipient(&self, key: &ThreadKey) -> Option<ClientId> {
-        self.signals.osc.get(key).and_then(|q| q.first()).map(|c| c.client)
+        self.signals.osc.get(key).and_then(|q| q.first()).copied()
     }
 
     /// Every key's OSC recipient (for checks).
     #[doc(hidden)]
     pub fn osc_recipients(&self) -> Vec<(ThreadKey, ClientId)> {
-        self.signals.osc.iter().filter_map(|(k, q)| Some((k.clone(), q.first()?.client))).collect()
+        self.signals.osc.iter().filter_map(|(k, q)| Some((k.clone(), *q.first()?))).collect()
     }
 
+    /// Attentions waiting for a key's pane (for checks).
+    #[doc(hidden)]
+    pub fn osc_pending(&self, key: &ThreadKey) -> usize {
+        self.signals.pending.get(key).map_or(0, |q| q.len())
+    }
+
+    /// Send an attention's escapes to the key's pane, or keep it until the pane connects.
     fn osc_send(&mut self, key: &ThreadKey, a: &Attention) {
-        let Some(client) = self.osc_recipient(key) else { return };
+        let Some(client) = self.osc_recipient(key) else {
+            if self.signals.tracked.contains(key) || self.signals.readopt.contains(key) {
+                let q = self.signals.pending.entry(key.clone()).or_default();
+                if matches!(a, Attention::Clear) {
+                    // nothing to notify about any more
+                    q.retain(|x| !matches!(x, Attention::NeedsYou { .. } | Attention::Bell));
+                } else {
+                    q.push_back(a.clone());
+                }
+                while q.len() > PENDING_CAP {
+                    q.pop_front();
+                }
+            }
+            return;
+        };
         let Some(enc) = &self.cfg.osc else { return };
         let data = enc(a);
         for d in data {
@@ -184,10 +287,12 @@ impl<Tz: TimeZone> Hub<Tz> {
 
     /// Resume from a persisted baseline and journal.
     pub(crate) fn restore(&mut self, baseline: Baseline, journal: ActionJournal) {
-        // threads that were busy had an entry before the restart (the inbox re-adopts it)
+        // threads that were busy had an entry before the restart: its pane reconnects
         for (k, e) in &baseline.threads {
-            if matches!(e.snapshot.state, State::Running | State::Waiting | State::NeedsYou | State::Limited) {
-                self.signals.tracked.insert(k.clone());
+            if matches!(e.snapshot.state, State::Running | State::Waiting | State::NeedsYou | State::Limited)
+                && !self.signals.tracked.contains(k)
+            {
+                self.signals.readopt.insert(k.clone());
             }
         }
         self.signals.tracker = Tracker::restore(baseline);

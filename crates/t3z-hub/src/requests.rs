@@ -46,14 +46,13 @@ impl<Tz: TimeZone> Hub<Tz> {
         }
         match req {
             Request::Hello(h) => {
-                if let (Role::Pane, Some(k)) = (h.role, h.key.clone()) {
-                    // a notifier pane (re)connecting: it is the key's entry and its OSC recipient
-                    self.osc_claim_pane(&k, reply.client);
-                    self.signals.tracked.insert(k.clone());
-                    self.signals.dismissed.remove(&k);
-                }
                 let w = Welcome { version: self.cfg.version.clone(), protocol: PROTOCOL_VERSION, pid: self.cfg.pid };
                 self.reply_with(&reply, &w);
+                if let (Role::Pane, Some(k)) = (h.role, h.key.clone()) {
+                    // a notifier pane (re)connecting: it is the key's entry and its OSC recipient
+                    self.pane_hello(&k, reply.client);
+                }
+                self.refresh_context();
                 if crate::park::wants_alerts(Some(h.role)) {
                     self.envs_alert(reply.client);
                 }

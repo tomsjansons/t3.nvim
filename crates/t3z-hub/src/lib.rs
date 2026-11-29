@@ -22,7 +22,7 @@
 //! - `follow`: shared followers per thread with a replayable backlog and per-key `seq`;
 //! - `images`: the daemon's image map snapshot and remote image fetches;
 //! - `signals`: one `t3z_signals::Tracker` fed by list rows and followers, the seen calculus,
-//!   the single OSC recipient;
+//!   the single OSC recipient (the key's notifier pane), the inbox context;
 //! - `life`: `t3z_lifecycle::diff` on list refreshes, the action journal, the policy;
 //! - `requests`: every client request;
 //! - `timers`: ticks, idle shutdown, persistence.
@@ -52,9 +52,9 @@ mod timers;
 pub use calls::{op_timeout, GRACE};
 pub use io::{ClientId, Corr, Effect, ErrorInfo, InboxEvent, Input, InputKind, Lane, Op, Persist};
 
-/// Turns an attention into the escape sequences for its OSC recipient (the transitional
-/// layout of chunk 05, where a chat's own pane carries its inbox signals). The Zellij one
-/// lives with the Zellij inbox; without one, no `osc` events are sent.
+/// Turns an attention into the escape sequences a key's notifier pane writes to its terminal.
+/// The Zellij one lives with the Zellij inbox (`t3z_inbox_zellij::osc::encode`); without one,
+/// no `osc` events are sent.
 pub type OscEncoder = Box<dyn Fn(&Attention) -> Vec<String> + Send>;
 
 /// Limits of a client's outgoing queue. Past the soft limits the client's streams are dropped
@@ -281,7 +281,7 @@ impl<Tz: TimeZone> Hub<Tz> {
         match ev {
             InboxEvent::Activated(key) => self.focus(&key),
             InboxEvent::PaneGone(key) => {
-                self.signals.tracked.remove(&key);
+                self.entry_gone(&key);
                 self.signals.dismissed.insert(key);
             }
             InboxEvent::Visibility { pane_id, active } => {

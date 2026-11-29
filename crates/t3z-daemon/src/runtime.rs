@@ -18,7 +18,7 @@
 //! shutdown then waits (up to `drain`, 5 s) for interactive calls and sends in flight, so their
 //! replies still go out; finally writers get a moment to flush and every connection is closed.
 use crate::conn::{self, LiveWriters, Writer};
-use crate::inbox::{InboxSink, LifecycleSink};
+use crate::inbox::LifecycleSink;
 use crate::ops::OpsCtx;
 use t3z_hub::op_timeout;
 use crate::pool::{timed_out, Job, Pools};
@@ -33,7 +33,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use t3z_hub::{ClientId, Corr, Effect, ErrorInfo, Hub, HubConfig, Input, InputKind, Lane, Op, Persist};
+use t3z_hub::{ClientId, Corr, Effect, ErrorInfo, Hub, HubConfig, InboxEvent, Input, InputKind, Lane, Op, Persist};
+use t3z_inbox::Inbox;
 use t3z_model::{Env, Obj};
 use t3z_proto::Frame;
 
@@ -66,19 +67,30 @@ pub(crate) enum Msg {
     Crash,
     /// Our socket file was removed or replaced: nobody can reach us any more.
     SocketLost,
+    /// From the inbox.
+    Inbox(InboxEvent),
 }
 
 /// Where the inbox and lifecycle effects go.
 pub struct Sinks {
-    /// `InboxTrack` / `InboxSignal` / `InboxSeen` / `InboxRetire`.
-    pub inbox: Box<dyn InboxSink>,
+    /// `InboxTrack` / `InboxUpdate` / `InboxContext` / `InboxSignal` / `InboxSeen` /
+    /// `InboxRetire`; its events go back to the hub.
+    pub inbox: Box<dyn Inbox>,
     /// `Lifecycle`.
     pub lifecycle: Box<dyn LifecycleSink>,
 }
 
 impl Default for Sinks {
+    /// Logging only (tests).
     fn default() -> Self {
-        Sinks { inbox: Box::new(crate::NullInbox), lifecycle: Box::new(crate::NullInbox) }
+        Sinks { inbox: crate::inbox::logged_null(), lifecycle: Box::new(crate::NullInbox) }
+    }
+}
+
+impl Sinks {
+    /// What `cfg` (its `t3z.toml`) asks for.
+    pub fn configured(cfg: &DaemonConfig) -> Sinks {
+        Sinks { inbox: crate::inbox::build(cfg), lifecycle: Box::new(crate::NullInbox) }
     }
 }
 
@@ -208,10 +220,8 @@ fn hub_config(cfg: &DaemonConfig) -> HubConfig<chrono::Local> {
     h.persist_every = cfg.persist_every;
     h.queue = cfg.queue;
     h.remote_cache_dir = cfg.remote_cache().to_string_lossy().into_owned();
-    // the transitional layout (chunk 05): a chat's own pane carries its inbox signals, so the
-    // key's OSC recipient gets the escapes to write to its terminal
-    // TODO(07): the Zellij inbox's notifier panes take over and this goes
-    h.osc = Some(Box::new(t3z_signals::osc::encode));
+    // each thread's notifier pane gets the escapes to write to its terminal
+    h.osc = Some(Box::new(t3z_inbox_zellij::osc::encode));
     h
 }
 
@@ -246,6 +256,12 @@ impl Daemon {
         // the baseline first: the first listing is judged against it
         let (baseline, journal) = store::restore(&cfg.baseline_file(), &cfg.journal_file());
         d.feed(InputKind::Restore { baseline, journal });
+        let itx = std::sync::Mutex::new(tx.clone());
+        d.sinks.inbox.start(Arc::new(move |e| {
+            if let Ok(t) = itx.lock() {
+                let _ = t.send(Msg::Inbox(e));
+            }
+        }));
         let (t1, t2, t3) = (tx.clone(), tx.clone(), tx);
         let (c1, every) = (cfg.clone(), cfg.envs_every);
         spawn("t3z-envs", move || background::env_loader(factory, t1, nudge_rx, every));
@@ -360,6 +376,7 @@ impl Daemon {
                     self.feed(InputKind::Stop { graceful: true });
                 }
             }
+            Msg::Inbox(ev) => self.feed(InputKind::Inbox(ev)),
             Msg::Crash => unreachable!("handled by run"),
         }
     }
@@ -420,7 +437,9 @@ impl Daemon {
                     w.close();
                 }
             }
-            Effect::InboxTrack { key, label } => self.sinks.inbox.track(&key, &label),
+            Effect::InboxTrack { key, entry } => self.sinks.inbox.track(&key, &entry),
+            Effect::InboxUpdate { key, entry } => self.sinks.inbox.update(&key, &entry),
+            Effect::InboxContext(ctx) => self.sinks.inbox.context(&ctx),
             Effect::InboxSignal { key, attention } => self.sinks.inbox.signal(&key, &attention),
             Effect::InboxSeen { key } => self.sinks.inbox.seen(&key),
             Effect::InboxRetire { key } => self.sinks.inbox.retire(&key),

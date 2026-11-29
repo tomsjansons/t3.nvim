@@ -571,7 +571,7 @@ function Client:toggle_verbose(key, cb)
 end
 
 --- Follow a thread: on_event(method, params) for each of its events, in order. params:
---- { history?, osc? } as thread.open takes them. One subscription per key.
+--- { history? } as thread.open takes them. One subscription per key.
 function Client:open(key, params, on_event)
   local sub = { params = params or {}, on_event = on_event, last_seq = 0 }
   self.subs[key] = sub

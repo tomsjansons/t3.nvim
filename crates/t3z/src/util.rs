@@ -3,10 +3,9 @@ use chrono::Utc;
 use std::path::PathBuf;
 
 // the pure pieces live in t3z-model; re-exported so the rest of the binary reads as before
-pub use t3z_model::json::{obj, Get, Obj};
+pub use t3z_model::json::{Get, Obj};
 pub use t3z_model::state::style;
-pub use t3z_model::text::{c, clen, squash, take, BOLD, DIM};
-pub use t3z_model::time::parse_iso;
+pub use t3z_model::text::{c, take, BOLD, DIM};
 
 /// One line, at most n chars (0 = terminal width - 6).
 pub fn one_line(s: &str, n: usize) -> String {
@@ -17,13 +16,6 @@ pub fn one_line(s: &str, n: usize) -> String {
 /// How long ago, from the wall clock.
 pub fn ago(s: Option<&str>) -> String {
     t3z_model::time::ago(s, Utc::now())
-}
-
-pub fn now_f() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
 }
 
 // ── terminal ───────────────────────────────────────────────────────────────
@@ -46,9 +38,7 @@ pub fn width() -> usize {
 }
 
 // ── paths / env: see t3z-mcp ─────────────────────────────────────────────
-pub use t3z_mcp::login::xdg_open;
-pub use t3z_mcp::paths::{cache_dir, home, token_file, xdg};
-pub use t3z_ops::proc::random_hex;
+pub use t3z_mcp::paths::{token_file, xdg};
 
 pub fn config_home() -> PathBuf {
     xdg("XDG_CONFIG_HOME", ".config")
@@ -56,10 +46,6 @@ pub fn config_home() -> PathBuf {
 
 pub fn session() -> String {
     std::env::var("T3Z_SESSION").unwrap_or_else(|_| "t3".into())
-}
-
-pub fn done_mode() -> String {
-    std::env::var("T3Z_DONE").unwrap_or_else(|_| "needs-you".into())
 }
 
 pub fn which(cmd: &str) -> Option<PathBuf> {

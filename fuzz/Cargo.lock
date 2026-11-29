@@ -348,15 +348,9 @@ version = "0.2.0"
 dependencies = [
  "regex",
  "serde_json",
+ "sha1_smol",
  "t3z-model",
- "textwrap",
 ]
-
-[[package]]
-name = "textwrap"
-version = "0.16.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6ecfad6c3abc80a577f2b91c1e412ee57e7a060d430b553c1b0c940974ebcd49"
 
 [[package]]
 name = "thiserror"

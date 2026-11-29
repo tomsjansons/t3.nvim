@@ -20,12 +20,6 @@ C.hooks = {}
 
 local function esc(s) return (tostring(s or ""):gsub("%%", "%%%%")) end
 
---- Write raw bytes to the terminal Neovim runs in (Zellij reads its inbox signals there).
---- 0.12+: nvim_ui_send hands them to the TUI (Lua runs in a separate --embed process).
-function C.ui_send(s)
-  if vim.api.nvim_ui_send then pcall(vim.api.nvim_ui_send, s) else pcall(vim.api.nvim_chan_send, 2, s) end
-end
-
 function C.winbar(chat)
   local st, meta = chat.status or {}, chat.meta or {}
   local where = meta.machine and (meta.local_ and "" or ("  " .. meta.machine)) or ""
@@ -107,26 +101,6 @@ function C.clear(chat)
   refresh_images(chat, false)
 end
 
---- The name the board gives a chat pane (zellij.rs `pane_name`): it finds its panes by the
---- `[tag]` at the end, and the glyph follows the state.
-function C.pane_name(chat)
-  local st, meta = chat.status or {}, chat.meta or {}
-  local title = vim.trim(((st.title or meta.title or "untitled"):gsub("%s+", " ")))
-  if vim.fn.strchars(title) > 44 then title = vim.fn.strcharpart(title, 0, 43) .. "…" end
-  local where = (meta.machine and meta.local_ == false) and (meta.machine .. ": ") or ""
-  return string.format("%s %s%s [%s]", st.glyph or "○", where, title, chat.tag)
-end
-
---- A board-opened pane keeps its Zellij name in step with the thread (the bridge did this).
-local function rename_pane(chat)
-  local pane = vim.env.ZELLIJ_PANE_ID
-  if not (chat.dedicated and chat.tag and pane and pane ~= "" and (vim.env.ZELLIJ or "") ~= "") then return end
-  local name = C.pane_name(chat)
-  if name == chat.pane_name then return end
-  chat.pane_name = name
-  pcall(vim.system, { "zellij", "action", "rename-pane", "-p", pane, name }, { stdin = false })
-end
-
 --- One event for this chat, from the daemon.
 function C.on_event(chat, method, ev)
   local prev = chat.status and chat.status.state
@@ -147,17 +121,12 @@ function C.handle(chat, method, ev)
     chat.meta = ev
     pcall(vim.api.nvim_buf_set_name, chat.tbuf, "t3://" .. (ev.machine or "") .. "/" .. (ev.title or ""))
     C.redraw_bars(chat)
-    rename_pane(chat)
   elseif method == "state" then
     chat.status = ev
     if ev.state ~= "settled" then chat.settled = false end
     if ev.state ~= "needs_you" then chat.ask_hint = nil end
     if chat.meta and ev.title then chat.meta.title = ev.title end
     C.redraw_bars(chat)
-    rename_pane(chat)
-  elseif method == "osc" then
-    -- Zellij's inbox reads these from the pane's terminal (this chat is its OSC recipient)
-    C.ui_send(ev.data)
   elseif method == "image" then -- a remote image finished copying: reserve its space and draw it
     refresh_images(chat, true)
   elseif method == "questions" then
@@ -175,11 +144,6 @@ function C.handle(chat, method, ev)
     if chat.keep then return end
     chat.settled = true
     vim.notify("t3: thread settled", vim.log.levels.INFO)
-    if chat.dedicated then
-      vim.defer_fn(function()
-        if chat.settled and not chat.closed then (C.quit or function() vim.cmd("qall!") end)() end
-      end, 1500)
-    end
   end
 end
 

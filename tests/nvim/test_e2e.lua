@@ -69,7 +69,7 @@ local function start(items, status)
       env = {
         T3Z_TEST = "1", T3Z_SERVER_URL = origin, T3Z_TOKEN_FILE = dir .. "/token", T3Z_CACHE_DIR = dir .. "/cache",
         T3Z_T3_SETTINGS = dir .. "/settings.json", T3Z_HOSTS_FILE = dir .. "/hosts.json",
-        T3Z_SPOOL_DIR = dir .. "/spool", T3Z_SOCKET = env.sock,
+        T3Z_SPOOL_DIR = dir .. "/spool", T3Z_SOCKET = env.sock, T3Z_CONFIG = dir .. "/t3z.toml",
       },
       stderr = function(_, data) if data then env.log = (env.log or "") .. data end end,
     })
@@ -111,20 +111,24 @@ T.test("a thread opened on the real daemon shows its lines and follows new ones"
   no_errors(notes)
 end)
 
-T.test("a board pane gets the turn's escapes from the real daemon", function()
+T.test("the thread's notifier pane gets the turn's escapes from the real daemon", function()
   local items = world_items()
   local env = start(items)
   local notes = T.capture_notify()
-  local sent = {}
-  local orig = vim.api.nvim_ui_send
-  vim.api.nvim_ui_send = function(s) table.insert(sent, s) end
-  local chat = t3.open({ thread = "t1", env = "L", dedicated = true, keep = true })
+  local chat = t3.open({ thread = "t1", env = "L", keep = true })
   T.wait(function() return count(chat, "hi there") > 0 end, "the transcript", 15000)
+  local out = ""
+  local pane = vim.system({ BIN, "notify-pane", "L:t1", "--socket", env.sock }, {
+    stdout = function(_, data) if data then out = out .. data end end,
+  })
+  table.insert(procs, pane)
+  T.wait(function() return out:find("connected", 1, true) end, "the pane to connect", 10000)
   write_world(env.world, items, "running")
-  local ok = vim.wait(15000, function() return vim.tbl_contains(sent, "\27]133;C\7") end, 50)
-  if not ok then error("no 133;C: " .. vim.inspect(sent) .. "\n" .. (env.log or "") .. vim.inspect(notes)) end
-  vim.api.nvim_ui_send = orig
-  T.eq(vim.list_slice(sent, 1, 4), { "\27]133;A\7", "\27]133;B\7", "\27]133;E;t3: e2e thread\7", "\27]133;C\7" })
+  local ok = vim.wait(15000, function() return out:find("\27]133;C\7", 1, true) ~= nil end, 50)
+  if not ok then error("no 133;C: " .. vim.inspect(out) .. "\n" .. (env.log or "")) end
+  T.ok(out:find("\27]133;A\7\27", 1, true) or out:find("\27]133;A\7", 1, true))
+  T.ok(out:find("\27]133;E;t3: e2e thread\7", 1, true), "the turn's label")
+  T.ok(out:find("e2e thread", 1, true), "its card")
   no_errors(notes)
 end)
 

@@ -10,9 +10,10 @@
 //!
 //! [`sequences`] gives the bodies (what goes between `ESC ]` and `BEL`), [`encode`] the full
 //! escapes ready to write to a terminal.
-//
-// TODO(07): moves into t3z-inbox-zellij with the notifier panes.
-use crate::Attention;
+//!
+//! The hub sends these to each thread's notifier pane (`t3z notify-pane`), which writes them to
+//! its own terminal: see [`crate`].
+use t3z_signals::Attention;
 use t3z_model::text::take;
 
 /// The longest title or body a notification carries, in characters.

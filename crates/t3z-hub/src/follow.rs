@@ -110,9 +110,6 @@ impl<Tz: TimeZone> Hub<Tz> {
         let fl = self.follows.get_mut(&key).expect("inserted above");
         fl.subs.insert(client);
         fl.idle_since = None;
-        if p.osc {
-            self.osc_claim(&key, client);
-        }
         self.reply_ok(&reply, crate::io::empty());
         let head = self.head(&key);
         let floor = self.follows[&key].floor;
@@ -176,7 +173,7 @@ impl<Tz: TimeZone> Hub<Tz> {
         self.reply_ok(&reply, crate::io::empty());
     }
 
-    /// Take a client off a follower (and off the key's OSC role).
+    /// Take a client off a follower.
     pub(crate) fn unsubscribe(&mut self, client: ClientId, key: &ThreadKey) {
         if let Some(fl) = self.follows.get_mut(key) {
             fl.subs.remove(&client);
@@ -184,7 +181,6 @@ impl<Tz: TimeZone> Hub<Tz> {
                 fl.idle_since = Some(self.now);
             }
         }
-        self.osc_release(key, client);
     }
 
     pub(crate) fn thread_more(&mut self, reply: Reply, p: ThreadMore) {

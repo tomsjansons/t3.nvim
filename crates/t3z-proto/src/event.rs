@@ -224,7 +224,7 @@ pub struct Message {
     pub tool: Option<String>,
 }
 
-/// `osc`: an escape sequence for the pane that shows this thread.
+/// `osc`: an escape sequence for the thread's notifier pane to write to its terminal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Osc {
     /// The thread.

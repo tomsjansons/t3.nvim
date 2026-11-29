@@ -1,4 +1,4 @@
-//! `render_md` / `render_item` / image rewriting on arbitrary item JSON.
+//! `render_md` / image rewriting on arbitrary item JSON.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 use serde_json::{json, Value};
@@ -18,8 +18,6 @@ fn check(it: &Value) {
         if let Some(md) = t3z_render::render_md(it, verbose) {
             let _ = t3z_render::rewrite_images(md, it, &mut Echo);
         }
-        let _ = t3z_render::render_item(it, verbose, 1);
-        let _ = t3z_render::render_item(it, verbose, 120);
     }
     let _ = t3z_render::is_final(it);
 }

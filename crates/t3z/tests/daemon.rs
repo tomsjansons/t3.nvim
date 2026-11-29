@@ -135,11 +135,26 @@ fn kill_and_restart_restores_the_baseline() {
     let log2 = fx.path("2.log");
     let mut d = foreground(&fx, &[], &log2);
     let lists = fx.fake.calls_of("t3_thread_list").len();
-    wait_for(10.0, "t2's failure", || read(&log2).contains("inbox signal L:t2 TurnEnd { ok: false }"));
+    // t2's notifier pane reconnects (the real `t3z notify-pane`) and writes the failure
+    let out = fx.path("pane.out");
+    let mut pane = Command::new(bin())
+        .args(["notify-pane", "L:t2", "--socket"])
+        .arg(fx.socket())
+        .envs(fx.env())
+        .env_remove("ZELLIJ_PANE_ID")
+        .stdin(Stdio::null())
+        .stdout(std::fs::File::create(&out).unwrap())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_for(10.0, "t2's failure", || read(&out).contains("\x1b]133;D;1\x07"));
     wait_for(10.0, "two more polls", || fx.fake.calls_of("t3_thread_list").len() >= lists + 2);
     let l2 = read(&log2);
     assert!(!l2.contains("inbox signal L:t1"), "nothing repeated for t1:\n{l2}");
-    assert_eq!(l2.matches("inbox signal L:t2 TurnEnd").count(), 1, "{l2}");
+    assert_eq!(read(&out).matches("\x1b]133;D;").count(), 1, "once");
+    assert!(!l2.contains("inbox track"), "its old pane came back:\n{l2}");
+    unsafe { libc::kill(pane.id() as i32, libc::SIGHUP) };
+    assert!(!pane.wait().unwrap().success(), "SIGHUP ends it");
     unsafe { libc::kill(d.id() as i32, libc::SIGTERM) };
     assert!(d.wait().unwrap().success());
 }
