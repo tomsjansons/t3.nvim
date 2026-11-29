@@ -548,12 +548,10 @@ proptest! {
     fn decoder_never_panics_and_bounds_memory(bytes in prop::collection::vec(any::<u8>(), 0..600), cut in 1usize..50) {
         let mut d = Decoder::with_max(100);
         for c in bytes.chunks(cut) {
-            for f in d.feed(c) {
-                if let Ok(f) = f {
-                    // anything that decodes re-encodes within the limit and decodes the same
-                    let again = encode_max(&f, 100).unwrap();
-                    prop_assert_eq!(decode_line(&again[..again.len() - 1]).unwrap().unwrap(), f);
-                }
+            for f in d.feed(c).into_iter().flatten() {
+                // anything that decodes re-encodes within the limit and decodes the same
+                let again = encode_max(&f, 100).unwrap();
+                prop_assert_eq!(decode_line(&again[..again.len() - 1]).unwrap().unwrap(), f);
             }
             prop_assert!(d.buffered() <= 100);
         }

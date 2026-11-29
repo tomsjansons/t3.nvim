@@ -136,7 +136,7 @@ impl Decoder {
     pub fn finish(&mut self) -> Option<DecodeError> {
         let left = std::mem::take(&mut self.buf);
         self.skipping = false;
-        (!left.iter().all(u8::is_ascii_whitespace)).then(|| DecodeError::Truncated(left.len()))
+        (!left.iter().all(u8::is_ascii_whitespace)).then_some(DecodeError::Truncated(left.len()))
     }
 }
 

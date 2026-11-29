@@ -14,17 +14,13 @@ t3z-model.workspace = true
 t3z-render.workspace = true
 t3z-follow.workspace = true
 t3z-signals.workspace = true
-base64 = "0.22"
+t3z-mcp.workspace = true
+t3z-ops.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }
 libc = "0.2"
-mime_guess = "2"
 regex = "1"
 rustyline = { version = "14", default-features = false }
 serde_json = "1"
-sha1_smol = "1"
-sha2 = "0.10"
 textwrap.workspace = true
 unicode-width = "0.2"
-ureq = { version = "2.12", default-features = false, features = ["json"] }
-url = "2"

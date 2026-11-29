@@ -139,13 +139,13 @@ fn cmd_up(a: UpArgs) -> R<()> {
     let layout = config_home().join("zellij/layouts/t3.kdl");
     let view = default_view(a.view.clone());
     let _ = std::fs::create_dir_all(layout.parent().unwrap());
-    std::fs::write(&layout, layout_kdl(&a, &view)).map_err(|e| T3Error::Other(format!("{}: {e}", layout.display())))?;
+    std::fs::write(&layout, layout_kdl(&a, &view)).map_err(|e| T3Error::Local(format!("{}: {e}", layout.display())))?;
     if a.write_layout {
         println!("wrote {}", layout.display());
         return Ok(());
     }
     // sign in now, so a token problem shows up here, not in a pane
-    match T3::new().and_then(|api| api.call("t3_environment_links", serde_json::json!({}))) {
+    match T3::new().and_then(|api| api.tool("t3_environment_links", serde_json::json!({}))) {
         Ok(_) => {}
         Err(T3Error::NeedLogin(m)) => {
             println!("t3z: {}; opening the T3 approval page…", m.split(':').next().unwrap_or(&m));
