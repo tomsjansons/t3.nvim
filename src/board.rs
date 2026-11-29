@@ -1,9 +1,9 @@
 //! `t3z board`: the T3 sidebar across all machines, kept in step with the chat stack on the right.
 use crate::api::*;
 use crate::util::*;
+use crate::tui::*;
 use crate::zellij::*;
 use chrono::Utc;
-use regex::Regex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::Write;
@@ -192,39 +192,6 @@ fn write_selection(t: Option<&Obj>) {
     let _ = std::fs::write(selection_file(), v.to_string());
 }
 
-// ── terminal mode ──────────────────────────────────────────────────────────
-struct Cbreak {
-    old: libc::termios,
-}
-
-impl Cbreak {
-    fn get() -> Option<libc::termios> {
-        let mut t: libc::termios = unsafe { std::mem::zeroed() };
-        (unsafe { libc::tcgetattr(0, &mut t) } == 0).then_some(t)
-    }
-    fn enter() -> Option<Cbreak> {
-        let old = Self::get()?;
-        let c = Cbreak { old };
-        c.on();
-        Some(c)
-    }
-    fn on(&self) {
-        let mut t = self.old;
-        t.c_lflag &= !(libc::ICANON | libc::ECHO);
-        t.c_cc[libc::VMIN] = 1;
-        t.c_cc[libc::VTIME] = 0;
-        unsafe { libc::tcsetattr(0, libc::TCSADRAIN, &t) };
-    }
-    fn off(&self) {
-        unsafe { libc::tcsetattr(0, libc::TCSADRAIN, &self.old) };
-    }
-}
-
-fn stdin_ready(timeout: f64) -> bool {
-    let mut fds = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
-    unsafe { libc::poll(&mut fds, 1, (timeout * 1000.0) as i32) > 0 }
-}
-
 fn str_id(v: Option<&Value>) -> String {
     match v {
         Some(Value::String(s)) => s.clone(),
@@ -285,7 +252,7 @@ impl Board {
                 }
                 let state = t.st("state");
                 if let Some(snooze) = parse_iso(t.s("snoozedUntil")) {
-                    if snooze > now && state != "needs_you" && state != "running" {
+                    if snooze > now && state != "needs_you" && state != "running" && !show_all {
                         return false;
                     }
                 }
@@ -555,7 +522,8 @@ impl Board {
             if multi && !t.b("env_local") {
                 where_ = if where_.is_empty() { t.st("env_label").into() } else { format!("{}/{where_}", t.st("env_label")) };
             }
-            let meta = format!("{} · {}", one_line(&where_, (w / 3).max(8)), ago(t.s("updatedAt")));
+            let snoozed = parse_iso(t.s("snoozedUntil")).map(|d| d > Utc::now()).unwrap_or(false);
+            let meta = format!("{}{} · {}", if snoozed { "zz " } else { "" }, one_line(&where_, (w / 3).max(8)), ago(t.s("updatedAt")));
             let title = one_line(t.st("title"), (w as i64 - clen(&meta) as i64 - 6).max(8) as usize);
             let mark = if open_panes.contains_key(t.st("tag")) { c(s.col, s.glyph) } else { c(DIM, s.glyph) };
             let pad = (w as i64 - clen(&meta) as i64 - 4 - clen(&title) as i64).max(1) as usize;
@@ -591,7 +559,7 @@ impl Board {
             }
         }
         foot.push(c(DIM, " jk move · ⏎ open · n new · o web"));
-        foot.push(c(DIM, " a all/active · q quit"));
+        foot.push(c(DIM, " s settle · z snooze · a all · q quit"));
         if !self.msg.is_empty() {
             foot.push(format!(" {}", self.msg));
         }
@@ -617,63 +585,198 @@ impl Board {
         let _ = o.flush();
     }
 
-    fn new_thread(&mut self) {
+    fn env_of(&self, t: &Obj) -> Option<Env> {
+        self.sh.envs.iter().find(|e| e.id == t.st("env")).cloned()
+    }
+
+    /// Show a line in the footer at once (before a slow call).
+    fn say(&mut self, m: String) {
+        self.msg = m;
+        self.size = None; // full redraw: a widget may have drawn over the board
+        self.draw();
+    }
+
+    /// Refetch one machine in the background, so the board doesn't wait on the relay.
+    fn refetch(&self, env: Env) {
+        let sh = self.sh.clone();
+        std::thread::spawn(move || {
+            if let Ok(api) = T3::new() {
+                sh.fetch(&api, &env);
+            }
+        });
+    }
+
+    /// New thread: machine, project (type to filter, ↑↓ / Ctrl+P / Ctrl+N), then the message,
+    /// all drawn in the board pane so paste and every key work.
+    fn new_thread(&mut self, keys: &mut Keys, raw: Option<&Raw>) {
         let envs: Vec<Env> = {
             let data = self.sh.data.lock().unwrap();
             self.sh.envs.iter().filter(|e| data.get(&e.id).map(|d| d.error.is_none()).unwrap_or(false)).cloned().collect()
         };
-        let env = if envs.len() == 1 {
-            Some(envs[0].clone())
-        } else {
-            let items: Vec<String> =
-                envs.iter().map(|e| format!("{}{}", e.label, if e.local { " (this machine)" } else { "" })).collect();
-            let pick = prompt_choose("New T3 thread: machine", &items);
-            envs.iter().find(|e| pick.as_ref().map(|p| p.starts_with(&e.label)).unwrap_or(false)).cloned()
-        };
-        let Some(env) = env else { return };
-        let (mut projects, threads) = {
-            let data = self.sh.data.lock().unwrap();
-            let d = data.get(&env.id).cloned().unwrap_or_default();
-            (d.projects, d.threads)
-        };
-        projects.sort_by_key(|p| p.st("title").to_lowercase());
-        let items: Vec<String> = projects.iter().map(|p| format!("{}  ({})", p.st("title"), p.st("workspaceRoot"))).collect();
-        let pick = prompt_choose(&format!("New thread on {}: project", env.label), &items);
-        let Some(proj) = projects
-            .iter()
-            .find(|p| pick.as_ref().map(|k| k.starts_with(&format!("{}  (", p.st("title")))).unwrap_or(false))
-        else {
-            return;
-        };
-        let Some(msg) = prompt_input(&format!("New thread in {}", proj.st("title")), "Message") else { return };
+        if envs.is_empty() {
+            return self.say(c("38;5;160", "no machine to start a thread on"));
+        }
+        // steps: machine -> project -> message; Esc goes back one step
+        let (mut env_i, mut proj): (Option<usize>, Option<Obj>) = (if envs.len() == 1 { Some(0) } else { None }, None);
+        let mut draft = String::new(); // kept when going back to change the project
+        loop {
+            let Some(ei) = env_i else {
+                let items: Vec<String> =
+                    envs.iter().map(|e| format!("{}{}", e.label, if e.local { " (this machine)" } else { "" })).collect();
+                match pick(keys, "New thread: machine", &items, "") {
+                    Some(i) => env_i = Some(i),
+                    None => return,
+                }
+                continue;
+            };
+            let env = envs[ei].clone();
+            let (mut projects, threads) = {
+                let data = self.sh.data.lock().unwrap();
+                let d = data.get(&env.id).cloned().unwrap_or_default();
+                (d.projects, d.threads)
+            };
+            let Some(p) = proj.clone() else {
+                projects.sort_by_key(|p| p.st("title").to_lowercase());
+                let items: Vec<String> = projects.iter().map(|p| format!("{}  ({})", p.st("title"), p.st("workspaceRoot"))).collect();
+                match pick(keys, &format!("New thread on {}: project", env.label), &items, "") {
+                    Some(i) => proj = Some(projects[i].clone()),
+                    None if envs.len() == 1 => return,
+                    None => env_i = None,
+                }
+                continue;
+            };
+            let opts = EditOpts {
+                title: &format!("New thread · {} · {}", env.label, p.st("title")),
+                label: "Message",
+                multiline: true,
+                initial: &draft,
+                raw,
+            };
+            match edit(keys, &opts) {
+                Ok(msg) => return self.launch(&env, &p, &threads, msg),
+                Err(d) => {
+                    draft = d;
+                    proj = None;
+                }
+            }
+        }
+    }
+
+    fn launch(&mut self, env: &Env, proj: &Obj, threads: &[Obj], msg: String) {
         // older servers (0.1.6) require a title; newer ones replace it once generateTitle is done
         let title = if msg.trim().is_empty() { "New thread".into() } else { one_line(msg.trim().lines().next().unwrap_or(""), 60) };
         let mut args = json!({"environmentId": if env.local { None } else { Some(&env.id) }, "projectId": proj.st("id"),
                               "message": msg, "title": title, "generateTitle": true});
         if !proj.b("defaultModelSelection") {
             // reuse the newest thread's model on that machine
-            let mut recent = threads.clone();
+            let mut recent = threads.to_vec();
             recent.sort_by(|a, b| b.st("updatedAt").cmp(a.st("updatedAt")));
             if let Some(last) = recent.iter().find(|t| t.s("model").is_some()) {
                 args["modelSelection"] = json!({"instanceId": last.get("providerInstanceId"), "model": last.st("model")});
             }
         }
-        self.msg = c(DIM, "starting thread…");
-        self.draw();
+        self.say(c(DIM, "starting thread…"));
         let res = match self.api.call_t("t3_thread_launch", 120.0, args) {
             Ok(r) => r,
-            Err(e) => {
-                self.msg = c("38;5;160", &format!("start failed: {e}"));
-                return;
-            }
+            Err(e) => return self.say(c("38;5;160", &format!("start failed: {e}"))),
         };
         self.msg.clear();
         let api = if env.local { &self.api } else { &self.remote_api };
-        self.sh.fetch(api, &env);
+        self.sh.fetch(api, env);
         let tid = res.st("threadId").to_string();
         if let Some(t) = self.sh.all_threads().into_iter().find(|t| !tid.is_empty() && t.st("threadId") == tid) {
             self.open_pane(&t, true);
         }
+    }
+
+    /// settle / unsettle / snooze / unsnooze, on whichever machine the thread lives.
+    fn organize(&mut self, t: &Obj, action: &str, until: Option<chrono::DateTime<chrono::Local>>) {
+        let Some(env) = self.env_of(t) else { return };
+        let title = one_line(t.st("title"), 40);
+        let until_iso = until.map(|u| u.with_timezone(&Utc).to_rfc3339_opts(chrono::SecondsFormat::Millis, true));
+        self.say(c(DIM, &format!("{action}…")));
+        let api = if env.local { &self.api } else { &self.remote_api };
+        let res = api.call(
+            "t3_thread_organize",
+            json!({"environmentId": if env.local { None } else { Some(&env.id) }, "threadId": t.st("threadId"),
+                   "action": action, "snoozedUntil": until_iso}),
+        );
+        if let Err(e) = res {
+            return self.say(c("38;5;160", &format!("{action} failed: {e}")));
+        }
+        {
+            // show it now; the refetch confirms
+            let mut data = self.sh.data.lock().unwrap();
+            if let Some(row) = data.get_mut(&env.id).and_then(|d| d.threads.iter_mut().find(|r| r.st("tag") == t.st("tag"))) {
+                match action {
+                    "settle" => drop(row.insert("settled".into(), true.into())),
+                    "unsettle" => drop(row.insert("settled".into(), false.into())),
+                    "snooze" => drop(row.insert("snoozedUntil".into(), until_iso.clone().into())),
+                    _ => drop(row.insert("snoozedUntil".into(), Value::Null)),
+                }
+                set_state(row);
+            }
+        }
+        let done = match (action, until) {
+            ("snooze", Some(u)) => format!("snoozed until {}: {title}", u.format("%a %H:%M")),
+            _ => format!("{action}d: {title}"),
+        };
+        self.msg = c(DIM, &done);
+        self.refetch(env);
+    }
+
+    fn snooze_menu(&mut self, keys: &mut Keys, t: &Obj) {
+        use chrono::{Datelike, Local, TimeZone};
+        let now = Local::now();
+        let at9 = |days: u64| {
+            let d = now.date_naive() + chrono::Days::new(days);
+            Local.from_local_datetime(&d.and_hms_opt(9, 0, 0).unwrap()).earliest()
+        };
+        let monday = 7 - now.weekday().num_days_from_monday() as u64; // next Monday, a week ahead on Mondays
+        let mut opts: Vec<(String, Option<chrono::DateTime<Local>>)> = vec![
+            ("1 hour".into(), Some(now + chrono::Duration::hours(1))),
+            ("3 hours".into(), Some(now + chrono::Duration::hours(3))),
+            ("Tomorrow 9:00".into(), at9(1)),
+            ("Monday 9:00".into(), at9(monday)),
+            ("Custom: hours from now…".into(), None),
+        ];
+        if monday == 1 {
+            opts.remove(3); // Sunday: Monday 9:00 is tomorrow 9:00
+        }
+        let snoozed = parse_iso(t.s("snoozedUntil")).map(|d| d > Utc::now()).unwrap_or(false);
+        if snoozed {
+            opts.insert(0, ("Unsnooze".into(), None));
+        }
+        let items: Vec<String> = opts
+            .iter()
+            .map(|(l, at)| match at {
+                Some(at) => format!("{l}  ({})", at.format("%a %d %b %H:%M")),
+                None => l.clone(),
+            })
+            .collect();
+        let Some(i) = pick(keys, &format!("Snooze: {}", one_line(t.st("title"), 60)), &items, "") else { return };
+        let (label, at) = opts[i].clone();
+        if label == "Unsnooze" {
+            return self.organize(t, "unsnooze", None);
+        }
+        let at = match at {
+            Some(at) => at,
+            None => {
+                let o = EditOpts {
+                    title: &format!("Snooze: {}", one_line(t.st("title"), 60)),
+                    label: "Hours from now (2, 1.5, 90m, 2d)",
+                    multiline: false,
+                    initial: "",
+                    raw: None,
+                };
+                let Ok(s) = edit(keys, &o) else { return };
+                match parse_span(&s) {
+                    Some(d) => now + d,
+                    None => return self.say(c("38;5;160", &format!("not a duration: {s}"))),
+                }
+            }
+        };
+        self.organize(t, "snooze", Some(at));
     }
 
     pub fn run(mut self) -> R<()> {
@@ -692,12 +795,11 @@ impl Board {
                 }
             });
         }
-        let term = Cbreak::enter();
+        let raw = Raw::enter();
         print!("\x1b[?25l");
-        let key_re = Regex::new(r"(?s)\x1b\[[0-9;]*[A-Za-z~]|\x1b.?|.").unwrap();
+        let mut keys = Keys::default();
         let (mut last_local, mut last_sync) = (now_f(), 0.0);
         let (mut preview_at, mut previewed): (f64, Option<String>) = (0.0, None);
-        let mut keys: std::collections::VecDeque<String> = Default::default();
         let split = self.args.layout == "split";
         loop {
             if now_f() - last_local > self.args.local_every {
@@ -730,43 +832,30 @@ impl Board {
                 self.preview(&t);
             }
             self.draw();
-            if keys.is_empty() {
-                if !stdin_ready(if previewed.is_none() { 0.25 } else { 1.0 }) {
-                    continue;
+            let Some(k) = keys.next(if previewed.is_none() { 0.25 } else { 1.0 }) else {
+                if keys.closed {
+                    break; // the pane's terminal is gone
                 }
-                let mut buf = [0u8; 64];
-                let n = unsafe { libc::read(0, buf.as_mut_ptr() as *mut libc::c_void, buf.len()) };
-                if n <= 0 {
-                    let e = std::io::Error::last_os_error().raw_os_error();
-                    if n == 0 || !matches!(e, Some(libc::EINTR) | Some(libc::EAGAIN)) {
-                        break; // the pane's terminal is gone
-                    }
-                    continue;
-                }
-                let s = String::from_utf8_lossy(&buf[..n as usize]).into_owned();
-                keys.extend(key_re.find_iter(&s).map(|m| m.as_str().to_string()));
-                if keys.is_empty() {
-                    continue;
-                }
-            }
-            let k = keys.pop_front().unwrap();
+                continue;
+            };
             let cur = self.rows.get(self.sel).cloned();
-            match k.as_str() {
-                "q" | "\x03" => break,
-                "j" | "\x1b[B" | "k" | "\x1b[A" => {
-                    let down = k == "j" || k == "\x1b[B";
+            let mut widget = false; // a widget drew over the board
+            match k {
+                Key::Char('q') | Key::Ctrl('c') => break,
+                Key::Char('j') | Key::Down | Key::Ctrl('n') | Key::Char('k') | Key::Up | Key::Ctrl('p') => {
+                    let down = matches!(k, Key::Char('j') | Key::Down | Key::Ctrl('n'));
                     self.sel = if down { (self.sel + 1).min(self.rows.len().saturating_sub(1)) } else { self.sel.saturating_sub(1) };
                     preview_at = now_f() + 0.25;
                     previewed = None;
                 }
-                "\r" | "\n" | "l" if cur.is_some() => {
+                Key::Enter | Key::Ctrl('j') | Key::Char('l') if cur.is_some() => {
                     let cur = cur.unwrap();
                     self.focus(&cur);
                     self.shown = Some(cur.st("tag").to_string());
                     self.quiet_until = now_f() + 1.5;
                     write_selection(Some(&cur));
                 }
-                "a" => {
+                Key::Char('a') => {
                     self.sh.show_all.fetch_xor(true, Ordering::SeqCst);
                     last_local = 0.0;
                     let sh = self.sh.clone();
@@ -778,32 +867,76 @@ impl Board {
                         }
                     });
                 }
-                "n" => {
-                    if let Some(t) = &term {
-                        t.off();
-                    }
-                    self.new_thread();
-                    if let Some(t) = &term {
-                        t.on();
-                    }
+                Key::Char('n') => {
+                    self.msg.clear();
+                    self.new_thread(&mut keys, raw.as_ref());
+                    widget = true;
                 }
-                "o" => {
+                Key::Char('s') if cur.is_some() => {
+                    let cur = cur.unwrap();
+                    let action = if cur.st("state") == "settled" { "unsettle" } else { "settle" };
+                    self.organize(&cur, action, None);
+                }
+                Key::Char('z') if cur.is_some() => {
+                    self.msg.clear();
+                    self.snooze_menu(&mut keys, &cur.unwrap());
+                    widget = true;
+                }
+                Key::Char('o') => {
                     if let Some(cur) = cur {
                         if cur.st("link").starts_with("http") {
                             xdg_open(cur.st("link"));
                         }
                     }
                 }
+                Key::Esc => self.msg.clear(),
                 _ => {}
+            }
+            if widget {
+                self.size = None; // repaint the whole board
+                print!("\x1b[?25l");
             }
         }
         self.sh.stop.store(true, Ordering::SeqCst);
-        if let Some(t) = &term {
-            t.off();
+        if let Some(r) = &raw {
+            r.off();
         }
         print!("\x1b[?25h\n");
         let _ = std::io::stdout().flush();
         Ok(())
+    }
+}
+
+/// "2", "1.5", "2h", "90m", "2d" -> a span of time (a bare number is hours).
+fn parse_span(s: &str) -> Option<chrono::Duration> {
+    let s = s.trim().to_lowercase().replace(' ', "");
+    let (num, unit) = match s.char_indices().find(|(_, ch)| ch.is_ascii_alphabetic()) {
+        Some((i, _)) => (&s[..i], &s[i..]),
+        None => (s.as_str(), "h"),
+    };
+    let n: f64 = num.replace(',', ".").parse().ok().filter(|n: &f64| *n > 0.0 && n.is_finite())?;
+    let mins = match unit {
+        "m" | "min" | "mins" | "minute" | "minutes" => n,
+        "h" | "hr" | "hrs" | "hour" | "hours" => n * 60.0,
+        "d" | "day" | "days" => n * 1440.0,
+        _ => return None,
+    };
+    (mins <= 60.0 * 24.0 * 365.0).then(|| chrono::Duration::seconds((mins * 60.0).round() as i64))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spans() {
+        assert_eq!(parse_span("2"), Some(chrono::Duration::hours(2)));
+        assert_eq!(parse_span("1.5"), Some(chrono::Duration::minutes(90)));
+        assert_eq!(parse_span(" 90m "), Some(chrono::Duration::minutes(90)));
+        assert_eq!(parse_span("2d"), Some(chrono::Duration::days(2)));
+        assert_eq!(parse_span("3 hours"), Some(chrono::Duration::hours(3)));
+        assert_eq!(parse_span("soon"), None);
+        assert_eq!(parse_span("0"), None);
     }
 }
 

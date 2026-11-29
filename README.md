@@ -48,7 +48,12 @@ the machine name.
 **Board**: the T3 sidebar for all machines, grouped as needs you / failed / done / working.
 `j/k` move and preview that chat on the right · `Enter` jump into it to type ·
 `Alt ←` / `Alt h` back to the board · `n` new thread (pick machine, project, message) ·
-`o` open in browser · `a` show settled/subagent threads · `q` quit.
+`o` open in browser · `s` settle (again to unsettle) · `z` snooze (1 h, 3 h, tomorrow 9:00,
+Monday 9:00, or any number of hours: `2`, `1.5`, `90m`, `2d`; on a snoozed thread, unsnooze) ·
+`a` show settled/snoozed/subagent threads (snoozed ones marked `zz`) · `q` quit.
+New thread (`n`) runs in the board pane: pick the machine and project (type to filter, `↑↓` /
+`Ctrl+P` `Ctrl+N` to move, `Esc` back a step), then write the message: paste works, `Alt+Enter` /
+`Ctrl+J` for a new line, `Ctrl+O` to finish it in `$EDITOR`, `Enter` to start the thread.
 Unreachable machines are listed at the bottom with the reason.
 A chat opens as a pane only when you press Enter on it. The two sides stay in step:
 moving the cursor shows that chat on the right (or a "not open, press Enter" card), and

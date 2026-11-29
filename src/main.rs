@@ -7,6 +7,7 @@
 mod api;
 mod board;
 mod render;
+mod tui;
 mod util;
 mod watch;
 mod zellij;
