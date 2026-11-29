@@ -445,8 +445,8 @@ end
 
 L.actions.settle = with_row(function(row, key)
   local settled = row.state == "settled" or row.settled == true
-  local m = settled and "unsettle" or "settle"
-  client():request(m, { key = key }, report(m))
+  if settled then return client():request("unsettle", { key = key }, report("unsettle")) end
+  require("t3.settle").settle(client(), key, row.title)
 end)
 
 --- The snooze picker: T3's presets (resolved by the daemon), Unsnooze when snoozed, and a

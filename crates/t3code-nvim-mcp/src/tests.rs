@@ -125,6 +125,7 @@ fn tool_errors_are_typed() {
     assert_eq!(e, T3Error::NotFound("Thread 'x' was not found.".into()));
     assert_eq!(e.kind(), ErrorKind::NotFound);
     assert!(matches!(T3Error::from_tool("t3_thread_read", "Thread 'a:b' was not found."), T3Error::NotFound(_)));
+    assert!(matches!(T3Error::from_tool("t3_thread_read", "Thread mcp:launch:x is no longer available. Thread ids belong to one environment."), T3Error::NotFound(_)));
     // unknown tools are tool errors too
     assert!(matches!(api.tool("nope", json!({})), Err(T3Error::Tool { .. })));
 }

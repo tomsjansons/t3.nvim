@@ -66,7 +66,7 @@ listed at the bottom with the reason.
 |---|---|
 | `j` `k` `↑` `↓` `C-n` `C-p` | move (previews the thread on the right) |
 | `<CR>` / `l` | open it and start typing a reply |
-| `s` | settle / unsettle |
+| `s` | settle / unsettle (if T3 refuses because it is running or has background work, you are offered Stop and settle) |
 | `z` | snooze: T3's own presets (your `snoozePresets`), Unsnooze, or Custom hours |
 | `a` | show all (settled, snoozed, subagents) |
 | `n` | new thread: machine (or one of the last 3 machine + project pairs started), project, then a reply buffer; `:w` starts it (until then it's under DRAFTS) |
@@ -84,7 +84,8 @@ States: ◆ needs you · ! limited · ✗ failed · ✓ done · ● working · �
 ### Chat and reply
 
 - **Chat** (top): the transcript as read-only markdown (render-markdown etc. apply), following
-  the thread live. The winbar shows state, title, machine and what the agent is doing.
+  the thread live. The winbar shows state, title, machine and what the agent is doing, and
+  `GONE` once T3 no longer has the thread (deleted): the chat then stops reading it.
 - **Reply** (bottom): an ordinary buffer; **`:w` sends it**. Drafts survive switching threads.
   `/answer`, `/settle`, `/stop`, `/open`, `/v`, `/more` typed alone and `:w` work too.
 - Questions are asked as soon as the focused thread needs you (unless you're typing), in a
