@@ -1,7 +1,7 @@
--- t3.nvim: a T3 Code thread as two buffers.
+-- t3code.nvim: a T3 Code thread as two buffers.
 --   top:    the transcript (markdown, read-only, follows the thread live)
 --   bottom: your reply (a normal buffer: edit as usual, :w sends it)
--- Everything T3 (sign-in, linked machines, polling) lives in the t3z daemon (`t3z serve`),
+-- Everything T3 (sign-in, linked machines, polling) lives in the t3code-nvim daemon (`t3code-nvim serve`),
 -- which this talks to over its socket (t3.client). This only draws.
 --
 -- Modules: client (the socket), proto (names, errors, versions), chat (transcript), reply
@@ -17,7 +17,7 @@ local M = {}
 local chats = {}  -- buffer number (transcript or input) -> chat
 local by_key = {} -- key -> chat
 
---- The t3z binary: $T3Z_BIN, the repo's release build, its debug build, or `t3z` on PATH.
+--- The t3code-nvim binary: $T3CODE_NVIM_BIN, the repo's release build, its debug build, or `t3code-nvim` on PATH.
 M.bin = client.bin
 
 local listening -- the shared client's global handlers are installed
@@ -60,7 +60,7 @@ local function local_env(c, cb)
   c:request("status", nil, function(err, st)
     if err then return cb(nil, err) end
     if type(st) == "table" and st.signed_in == false then
-      return cb(nil, { kind = "need_login", message = "T3 refused t3z's sign-in" })
+      return cb(nil, { kind = "need_login", message = "T3 refused t3code-nvim's sign-in" })
     end
     local id = find_local(st and st.envs)
     if id then return cb(id) end
@@ -350,7 +350,7 @@ function M.login()
 end
 
 --- The T3 app (t3.app): the thread list, a chat and its reply in one tab. opts: { main? }
---- (`main`, or $T3Z_ROLE=main: this Neovim is the daemon's `main` client, the T3 tab's, and
+--- (`main`, or $T3CODE_NVIM_ROLE=main: this Neovim is the daemon's `main` client, the T3 tab's, and
 --- the app takes the whole tab).
 function M.app(opts)
   return require("t3.app").start(opts)

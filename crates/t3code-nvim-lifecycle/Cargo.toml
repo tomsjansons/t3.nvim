@@ -1,0 +1,15 @@
+[package]
+name = "t3code-nvim-lifecycle"
+description = "t3code-nvim's pure lifecycle seam: thread row changes to events, settle causes, resource policy"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+t3code-nvim-model.workspace = true
+chrono = { workspace = true, features = ["serde"] }
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
