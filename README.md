@@ -69,7 +69,7 @@ listed at the bottom with the reason.
 | `<CR>` / `l` | open it and start typing a reply |
 | `s` | settle / unsettle (if T3 refuses because it is running or has background work, you are offered Stop and settle) |
 | `z` | snooze: T3's own presets (your `snoozePresets`), Unsnooze, or Custom hours |
-| `a` | show all (settled, snoozed, subagents) |
+| `a` | show all (settled, snoozed) |
 | `n` | new thread: machine (or one of the last 3 machine + project pairs started), project, then a reply buffer; `:w` starts it (until then it's under DRAFTS) |
 | `d` | discard the draft under the cursor |
 | `o` | open in the browser |

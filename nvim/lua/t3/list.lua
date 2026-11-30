@@ -1,7 +1,7 @@
 -- The thread list `t3://threads`: the daemon's rows (`threads` {full | upsert/remove}),
 -- grouped in state order, one line per thread, with machine problems (`envs`) and a sign-in
 -- hint below. Its keys act on the thread under the cursor; moving previews it in the app's
--- chat window. Holds no T3 logic: visibility (settled, snoozed, subagents) is the daemon's
+-- chat window. Holds no T3 logic: visibility (settled, snoozed; subagents never) is the daemon's
 -- (`list.sub{all}`), and every action is a request.
 --
 --   ◆ fix the login bug ………… devbox/web · 5m
@@ -578,7 +578,7 @@ L.HELP = {
   " <CR> / l         open, type a reply",
   " s                settle / unsettle",
   " z                snooze (T3's presets)",
-  " a                show all (settled, snoozed, subagents)",
+  " a                show all (settled, snoozed)",
   " n                new thread (kept under DRAFTS until :w starts it)",
   " d                discard the draft under the cursor",
   " o                open in the browser",
