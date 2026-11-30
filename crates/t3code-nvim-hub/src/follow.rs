@@ -12,6 +12,10 @@
 //!   the follower's own `ReadRequest::seq` drops results it no longer waits for.
 //! - A follower outlives its last subscriber by `follower_linger` (a quick reopen keeps its
 //!   backlog), then stops. It doesn't poll while nobody watches.
+//! - **Background followers**: every active (not settled) thread in the list gets one, so
+//!   opening it shows the chat at once. With nobody watching it reads only when the list says
+//!   the thread changed (its `updatedAt`), not on its own timer; it lingers out like any other
+//!   once the thread settles or leaves the list. Settled threads are still read on open.
 use crate::calls::{Call, Reply, TIMEOUT};
 use crate::clients::Sub;
 use crate::io::{ErrorInfo, Lane};
@@ -78,6 +82,12 @@ pub(crate) struct Follow {
     not_found: u32,
     /// T3 no longer has the thread (deleted): the chat was told once, and it isn't read again.
     pub gone: bool,
+    /// Kept by the list: the thread is active, so the follower stays without subscribers.
+    pub bg: bool,
+    /// Background only: the list saw a change the follower hasn't read yet.
+    stale: bool,
+    /// The row's `updatedAt` the follower last heard of from the list.
+    stamp: String,
     /// Secret cards shown open and not seen answered yet, by item id (`questions` lists them).
     pub secrets: BTreeMap<String, SecretAsk>,
 }
@@ -88,39 +98,19 @@ impl<Tz: TimeZone> Hub<Tz> {
         let key = p.key.clone();
         let fresh = !self.follows.contains_key(&key);
         if fresh {
-            let env = self.env_of(key.env());
             let history = p.history.map(i64::from).unwrap_or(self.cfg.history);
-            let gen = self.next_gen;
-            self.next_gen += 1;
-            let floor = self.head(&key);
-            self.follows.insert(
-                key.clone(),
-                Follow {
-                    f: Follower::new(Config { env: env.clone(), history }),
-                    env,
-                    gen,
-                    outstanding: None,
-                    next_poll: self.now,
-                    subs: BTreeSet::new(),
-                    idle_since: None,
-                    backlog: VecDeque::new(),
-                    floor,
-                    errors: 0,
-                    settled: false,
-                    poll_settled: false,
-                    first: true,
-                    start: None,
-                    not_found: 0,
-                    gone: false,
-                    secrets: BTreeMap::new(),
-                },
-            );
+            self.new_follow(&key, history, true);
         }
         let Some(c) = self.clients.get_mut(&client) else { return };
         let already = c.threads.contains_key(&key);
         c.threads.entry(key.clone()).or_insert_with(Sub::default);
         let last_sent = c.last_seq.get(&key.to_string()).copied().unwrap_or(0);
+        let now = self.now;
         let fl = self.follows.get_mut(&key).expect("inserted above");
+        if fl.subs.is_empty() && fl.bg {
+            // a background follower only read on list changes: catch up now
+            fl.next_poll = fl.next_poll.min(now);
+        }
         fl.subs.insert(client);
         fl.idle_since = None;
         self.reply_ok(&reply, crate::io::empty());
@@ -141,6 +131,90 @@ impl<Tz: TimeZone> Hub<Tz> {
             self.start_poll(&key);
         }
         self.flush_fetches();
+    }
+
+    fn new_follow(&mut self, key: &ThreadKey, history: i64, first: bool) {
+        let env = self.env_of(key.env());
+        let gen = self.next_gen;
+        self.next_gen += 1;
+        let floor = self.head(key);
+        self.follows.insert(
+            key.clone(),
+            Follow {
+                f: Follower::new(Config { env: env.clone(), history }),
+                env,
+                gen,
+                outstanding: None,
+                next_poll: self.now,
+                subs: BTreeSet::new(),
+                idle_since: None,
+                backlog: VecDeque::new(),
+                floor,
+                errors: 0,
+                settled: false,
+                poll_settled: false,
+                first,
+                start: None,
+                not_found: 0,
+                gone: false,
+                bg: false,
+                stale: false,
+                stamp: String::new(),
+                secrets: BTreeMap::new(),
+            },
+        );
+    }
+
+    /// A machine's listing is in: keep a background follower on each of its active threads,
+    /// mark the ones whose row changed for a read, and let go of the ones no longer active.
+    pub(crate) fn background_follow(&mut self, env_id: &str) {
+        if !self.cfg.background_follow {
+            return;
+        }
+        let rows = self.envs.iter().find(|e| e.env.id == env_id).map(|e| e.rows.as_slice()).unwrap_or_default();
+        let active: BTreeMap<ThreadKey, String> = rows
+            .iter()
+            .filter(|r| r.st("relationshipToParent") != "subagent" && r.st("state") != "settled")
+            .filter_map(|r| Some((ThreadKey::of(r).ok()?, r.st("updatedAt").to_string())))
+            .collect();
+        self.let_go(env_id, |k, f| f.gone || !active.contains_key(k));
+        for (k, stamp) in active {
+            if !self.follows.contains_key(&k) {
+                // on the poll lane: nobody is waiting for it yet
+                self.new_follow(&k, self.cfg.history, false);
+            }
+            let Some(f) = self.follows.get_mut(&k) else { continue };
+            if f.gone {
+                continue;
+            }
+            f.bg = true;
+            f.idle_since = None;
+            if f.stamp != stamp {
+                f.stamp = stamp;
+                f.stale = true;
+            }
+        }
+        self.follow_tick();
+    }
+
+    /// A machine left the environment list: its threads aren't kept in the background any more.
+    pub(crate) fn background_follow_drop(&mut self, env_id: &str) {
+        self.let_go(env_id, |_, _| true);
+    }
+
+    /// Stop keeping `env_id`'s background followers that `which` picks; they linger out once
+    /// nobody watches them.
+    fn let_go(&mut self, env_id: &str, which: impl Fn(&ThreadKey, &Follow) -> bool) {
+        let now = self.now;
+        for (k, f) in self.follows.iter_mut() {
+            if f.bg && k.env() == env_id && which(k, f) {
+                f.bg = false;
+                f.stale = false;
+                if f.subs.is_empty() {
+                    f.idle_since = Some(now);
+                }
+            }
+        }
     }
 
     /// Send the backlog after `since` to one client.
@@ -190,7 +264,7 @@ impl<Tz: TimeZone> Hub<Tz> {
     pub(crate) fn unsubscribe(&mut self, client: ClientId, key: &ThreadKey) {
         if let Some(fl) = self.follows.get_mut(key) {
             fl.subs.remove(&client);
-            if fl.subs.is_empty() {
+            if fl.subs.is_empty() && !fl.bg {
                 fl.idle_since = Some(self.now);
             }
         }
@@ -263,6 +337,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             return;
         }
         fl.poll_settled = false;
+        fl.stale = false;
         let req = fl.f.start_poll();
         let lane = if fl.first { Lane::Interactive } else { Lane::Poll };
         self.issue_read(key, req, lane);
@@ -314,11 +389,13 @@ impl<Tz: TimeZone> Hub<Tz> {
             Next::Failed if not_found => {
                 let Some(fl) = self.follows.get_mut(&key) else { return };
                 fl.first = false;
+                fl.stale = fl.bg; // confirm it on the next due poll, even with nobody watching
                 fl.next_poll = now + dur(fl.f.interval(now));
             }
             Next::Failed => {
                 let Some(fl) = self.follows.get_mut(&key) else { return };
                 fl.first = false;
+                fl.stale = fl.bg; // a background read retries after the interval
                 fl.errors += 1;
                 fl.next_poll = now + dur(fl.f.interval(now));
                 let say = fl.errors == 1 || fl.errors % ERROR_EVERY == 0;
@@ -432,15 +509,21 @@ impl<Tz: TimeZone> Hub<Tz> {
         }
     }
 
+    /// A follower that polls now when due: someone watches it, or it is in the background and
+    /// the list saw a change.
+    fn wants_poll(f: &Follow) -> bool {
+        f.outstanding.is_none() && !f.gone && (!f.subs.is_empty() || (f.bg && f.stale))
+    }
+
     /// Timers: stop followers nobody watches any more, start polls that are due.
     pub(crate) fn follow_tick(&mut self) {
         let now = self.now;
         let linger = dur(self.cfg.follower_linger);
-        self.follows.retain(|_, f| !(f.subs.is_empty() && f.idle_since.is_some_and(|t| t + linger <= now)));
+        self.follows.retain(|_, f| !(f.subs.is_empty() && !f.bg && f.idle_since.is_some_and(|t| t + linger <= now)));
         let due: Vec<ThreadKey> = self
             .follows
             .iter()
-            .filter(|(_, f)| f.outstanding.is_none() && !f.gone && !f.subs.is_empty() && f.next_poll <= now)
+            .filter(|(_, f)| Self::wants_poll(f) && f.next_poll <= now)
             .map(|(k, _)| k.clone())
             .collect();
         for k in due {
@@ -454,9 +537,9 @@ impl<Tz: TimeZone> Hub<Tz> {
         self.follows
             .values()
             .filter_map(|f| {
-                if f.subs.is_empty() {
+                if f.subs.is_empty() && !f.bg {
                     f.idle_since.map(|t| t + linger)
-                } else if f.outstanding.is_none() && !f.gone {
+                } else if Self::wants_poll(f) {
                     Some(f.next_poll)
                 } else {
                     None

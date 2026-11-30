@@ -170,6 +170,8 @@ impl H {
     pub fn with(f: impl FnOnce(&mut HubConfig<Utc>)) -> H {
         let mut cfg = HubConfig::new(VERSION, 42, Utc);
         cfg.remote_cache_dir = "/cache/remote".into();
+        // most scenarios follow only what they open; background followers have their own
+        cfg.background_follow = false;
         f(&mut cfg);
         H {
             hub: Hub::new(cfg, t0()),
