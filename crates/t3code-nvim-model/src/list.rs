@@ -9,15 +9,15 @@ pub fn is_snoozed(t: &Obj, now: DateTime<Utc>) -> bool {
     parse_iso(t.s("snoozedUntil")).map(|d| d > now).unwrap_or(false)
 }
 
-/// Whether the list shows a normalized row. `show_all` shows everything; otherwise subagents
-/// and settled threads are hidden, and so are snoozed ones unless they need you or are running
-/// (as T3's sidebar does).
+/// Whether the list shows a normalized row. Subagents never are: they belong to their parent
+/// thread (as in T3's sidebar). `show_all` shows every other row; otherwise settled threads are
+/// hidden, and so are snoozed ones unless they need you or are running.
 pub fn shows(t: &Obj, show_all: bool, now: DateTime<Utc>) -> bool {
-    if show_all {
-        return true;
-    }
     if t.st("relationshipToParent") == "subagent" {
         return false;
+    }
+    if show_all {
+        return true;
     }
     let state = t.st("state");
     if is_snoozed(t, now) && state != "needs_you" && state != "running" {
@@ -73,7 +73,7 @@ mod tests {
         let vis = visible(rows.clone(), false, now());
         assert_eq!(titles(vis.clone()), ["needs_you", "done", "done", "running", "idle"]);
         assert_eq!(vis[1].st("updatedAt"), "2026-01-10T00:00:00Z");
-        assert_eq!(visible(rows, true, now()).len(), 8);
+        assert_eq!(visible(rows, true, now()).len(), 7, "all but the subagent");
     }
 
     proptest! {

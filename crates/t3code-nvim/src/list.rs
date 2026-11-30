@@ -69,7 +69,7 @@ pub fn cmd_list(all: bool) -> R<()> {
         };
         add_tails(env, &mut threads);
         for t in threads {
-            if t.st("relationshipToParent") == "subagent" && !all {
+            if t.st("relationshipToParent") == "subagent" {
                 continue;
             }
             let s = style(t.st("state"));
