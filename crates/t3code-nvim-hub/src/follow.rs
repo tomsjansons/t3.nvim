@@ -232,13 +232,14 @@ impl<Tz: TimeZone> Hub<Tz> {
         // newest first, while the reply stays well under a frame; the rest is the next page's
         let (mut items, mut size, mut cut) = (vec![], 0, false);
         for it in read.iter().rev() {
-            let item = self.images.resolve_item(&env, &key, it, Phase::Final);
-            size += serde_json::to_string(&item).map(|j| j.len()).unwrap_or(0);
+            // measured on the raw item, so an item left for the next page isn't resolved (no
+            // image fetches for what isn't shown)
+            size += serde_json::to_string(it).map(|j| j.len()).unwrap_or(0);
             if size > MORE_BYTES && !items.is_empty() {
                 cut = true;
                 break;
             }
-            items.push((it.i("position"), item));
+            items.push((it.i("position"), self.images.resolve_item(&env, &key, it, Phase::Final)));
         }
         items.reverse();
         let first = items.first().map(|(p, _)| *p).unwrap_or(before);

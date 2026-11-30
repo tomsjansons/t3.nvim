@@ -193,6 +193,29 @@ T.test("a link the cut left half is a note", function()
   T.eq(R.quotes(cite("a") .. "\n" .. half, true), "> ❝ a\n\n" .. R.QUOTE_CUT)
 end)
 
+T.test("links that aren't UTF-8 or end at a non-ASCII byte are left as they are", function()
+  for _, b in ipairs({
+    "[Assistant quote](t3-citation://v1/e/t/m?text=%FF&start=1&end=2&prefix=&suffix=)",
+    "[Assistant quote](t3-citation://v1/e/t/%C3?text=a&start=1&end=2&prefix=&suffix=)",
+    "[Assistant quote](t3-citation://v1/e/t/m?text=ü&start=1&end=2&prefix=&suffix=)",
+  }) do
+    T.eq(R.quotes(b), b, b)
+  end
+end)
+
+T.test("quotes in code blocks stay code", function()
+  for _, f in ipairs({ "```", "~~~", "````sh" }) do
+    local close = f:match("^[`~]+")
+    local text = "x\n" .. f .. "\n" .. cite("a") .. "\n" .. close .. "\n" .. cite("b")
+    T.eq(R.quotes(text), "x\n" .. f .. "\n" .. cite("a") .. "\n" .. close .. "\n\n> ❝ b", f)
+  end
+  -- an unclosed fence runs to the end, and a cut link in it is code too
+  local open = "```\n" .. cite("a")
+  T.eq(R.quotes(open), open)
+  local half = "```\n" .. cite("long text"):sub(1, 60)
+  T.eq(R.quotes(half, true), half)
+end)
+
 T.test("quotes only in user messages", function()
   local text = cite("a")
   T.eq(md({ type = "assistant_message", text = text }), text .. "\n")

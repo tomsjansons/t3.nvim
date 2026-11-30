@@ -134,7 +134,7 @@ function C.add(chat, e)
   if lines then C.append(chat, lines) end
 end
 
---- Add older items at the top (thread.more).
+--- Add older items at the top (thread.more); how many lines that drew.
 function C.add_older(chat, items)
   chat.entries = chat.entries or {}
   local lines = {}
@@ -143,6 +143,7 @@ function C.add_older(chat, items)
     vim.list_extend(lines, entry_lines(it, chat.verbose) or {})
   end
   C.prepend(chat, lines)
+  return #lines
 end
 
 --- Show or hide reasoning: the transcript is drawn again; each window's cursor stays on the

@@ -287,10 +287,10 @@ trait TermHost {                  // where it is shown
   - `t3code-nvim-follow`: never emits an item twice; never loses a final item when reads repeat or overlap; cursor monotonic except when re-reading open items.
   - `t3code-nvim-snooze`: resolved time > now, and `at` lands on the right weekday across DST (injected tz).
   - `t3code-nvim-board`: the order is stable.
-- Insta snapshots for `render_md` and list rendering.
+- Insta snapshots for list rendering (transcript items are rendered by the plugin, tested in `tests/nvim/test_render.lua`).
 - Fuzz targets (`cargo fuzz`):
   - the proto codec decode, which never panics, honours the max frame size, and round-trips;
-  - `render_md` on arbitrary item JSON;
+  - `image_paths` on arbitrary item JSON;
   - `tail_state` on arbitrary text;
   - the OSC sanitizer, whose output never contains control bytes other than its own;
   - `parse_span`;

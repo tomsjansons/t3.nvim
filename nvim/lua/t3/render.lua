@@ -69,6 +69,8 @@ local MARK = "[Assistant quote]("
 local SCHEME = "t3-citation://v1/"
 -- T3's limit on a citation URL: 9 * (8000 + 8000 + 3 * 4096 + 64) + 1000
 local MAX_URL = 256168
+-- where a citation URL ends: whitespace, `)`, or any non-ASCII byte (T3's URLs are ASCII)
+local URL_END = "[%s)\128-\255]"
 local REQUIRED = { "text", "start", "end", "prefix", "suffix" }
 
 local function hex(h) return string.char(tonumber(h, 16)) end
@@ -79,6 +81,23 @@ local function uri_decode(s)
     if not esc:match("^%x%x$") then return nil end
   end
   return (s:gsub("%%(%x%x)", hex))
+end
+
+--- The bytes are UTF-8 (decodeURIComponent throws on anything else).
+local function utf8_ok(s)
+  local i, n = 1, #s
+  while i <= n do
+    local c = s:byte(i)
+    local len = c < 0x80 and 1 or (c >= 0xC2 and c <= 0xDF) and 2 or (c >= 0xE0 and c <= 0xEF) and 3
+      or (c >= 0xF0 and c <= 0xF4) and 4 or nil
+    if not len then return false end
+    for k = i + 1, i + len - 1 do
+      local b = s:byte(k)
+      if not b or b < 0x80 or b > 0xBF then return false end
+    end
+    i = i + len
+  end
+  return true
 end
 
 --- application/x-www-form-urlencoded: `+` is a space, then %XX (a stray `%` stays).
@@ -94,7 +113,8 @@ function R.parse_citation(url)
   local segs = vim.split(path, "/", { plain = true })
   if #segs ~= 3 then return nil end
   for _, seg in ipairs(segs) do
-    if seg == "" or not uri_decode(seg) then return nil end
+    local d = seg ~= "" and uri_decode(seg)
+    if not d or not utf8_ok(d) then return nil end
   end
   local params, count, n = {}, {}, 0
   for pair in query:gmatch("[^&]+") do
@@ -105,6 +125,9 @@ function R.parse_citation(url)
   if n ~= #REQUIRED + (params.comment and 1 or 0) then return nil end
   for _, k in ipairs(REQUIRED) do
     if count[k] ~= 1 then return nil end
+  end
+  for _, v in pairs(params) do
+    if not utf8_ok(v) then return nil end
   end
   for _, k in ipairs({ "start", "end" }) do
     if not params[k]:match("^%d+$") or #params[k] > 16 then return nil end
@@ -144,10 +167,34 @@ local function half_link(text)
   end
   if not last then return nil end
   local rest = text:sub(last + #MARK)
-  if rest:find("[%s)]") then return nil end
+  if rest:find(URL_END) then return nil end
   local n = math.min(#rest, #SCHEME)
   if rest:sub(1, n) ~= SCHEME:sub(1, n) then return nil end
   return last
+end
+
+--- Byte ranges ({from, to}) of the text inside fenced code blocks (``` or ~~~), fences included.
+local function fences(text)
+  local ranges, open, pos = {}, nil, 1
+  for line in (text .. "\n"):gmatch("(.-)\n") do
+    local m = line:match("^ ? ? ?(```+)") or line:match("^ ? ? ?(~~~+)")
+    if m and not open then
+      open = { pos, m }
+    elseif m and m:sub(1, 1) == open[2]:sub(1, 1) and #m >= #open[2] and line:match("^%s*[`~]+%s*$") then
+      table.insert(ranges, { open[1], pos + #line })
+      open = nil
+    end
+    pos = pos + #line + 1
+  end
+  if open then table.insert(ranges, { open[1], #text + 1 }) end
+  return ranges
+end
+
+local function inside(ranges, at)
+  for _, r in ipairs(ranges) do
+    if at >= r[1] and at <= r[2] then return true end
+  end
+  return false
 end
 
 --- A user message's text with its assistant quotes (T3's inline citation links) as
@@ -179,13 +226,16 @@ function R.quotes(text, truncated)
     pending = true
   end
   local tail = truncated and half_link(text) or #text + 1
+  local code = fences(text)
+  if tail <= #text and inside(code, tail) then tail = #text + 1 end
   local pos = 1
   while true do
     local s = text:find(MARK, pos, true)
     if not s or s >= tail then break end
     local j = s + #MARK
-    local e = text:find("[%s)]", j)
-    local c = e and text:sub(e, e) == ")" and R.parse_citation(text:sub(j, e - 1))
+    local e = text:find(URL_END, j)
+    -- a link in a code block is code: left as it is
+    local c = not inside(code, s) and e and text:sub(e, e) == ")" and R.parse_citation(text:sub(j, e - 1))
     if c then
       add_text(text:sub(pos, s - 1))
       add_block(R.quote_lines(c))

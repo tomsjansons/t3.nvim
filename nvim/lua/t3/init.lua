@@ -339,7 +339,9 @@ function M.more(chat)
     if err then return report("more")(err) end
     chat.more_first = res.first or 0
     if #(res.items or {}) == 0 then return vim.notify("t3: that's the start of the thread", vim.log.levels.INFO) end
-    chat_mod.add_older(chat, res.items)
+    if chat_mod.add_older(chat, res.items) == 0 then
+      vim.notify("t3: nothing to show on that page (reasoning is hidden; /v shows it)", vim.log.levels.INFO)
+    end
   end)
 end
 
