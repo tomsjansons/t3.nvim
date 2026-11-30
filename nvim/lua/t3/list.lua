@@ -192,6 +192,8 @@ local function define_highlights()
     T3NeedsYou = "DiagnosticWarn", T3Limited = "DiagnosticWarn", T3Failed = "DiagnosticError",
     T3Done = "DiagnosticOk", T3Working = "DiagnosticInfo", T3Idle = "Comment", T3Settled = "Comment",
     T3Meta = "Comment", T3Dim = "Comment", T3Draft = "Special",
+    -- the selected row: CursorLine is too faint in many colorschemes
+    T3Cursor = "Visual",
   }) do
     vim.api.nvim_set_hl(0, group, { link = link, default = true })
   end
@@ -689,6 +691,7 @@ function L.setup_win(win)
                          signcolumn = "no", wrap = false, list = false, foldenable = false, spell = false }) do
     vim.wo[win][opt] = v
   end
+  vim.wo[win].winhighlight = "CursorLine:T3Cursor"
   vim.wo[win].winbar = "%#Title# T3 %*"
 end
 

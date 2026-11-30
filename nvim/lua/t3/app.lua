@@ -480,7 +480,7 @@ local function listen(c)
   c:on("focus", function(p) A.on_focus(p.key) end)
   -- questions for a thread no chat here follows (A in the list)
   c:on("questions", function(p)
-    require("t3.ask").run({ client = c, key = p.key }, p.requests or {})
+    require("t3.ask").run({ client = c, key = p.key }, p.requests or {}, { secrets = p.secrets })
   end)
   c:on_status(function(state)
     if listening ~= c then return end

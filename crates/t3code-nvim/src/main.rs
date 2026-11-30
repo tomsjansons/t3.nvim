@@ -48,6 +48,10 @@ enum Cmd {
         /// just print the URL
         #[arg(long)]
         no_browser: bool,
+        /// instead: create t3code-nvim's own session on this machine's T3 for answering
+        /// secret requests (`t3 auth session issue`; T3 Settings → Access lists it)
+        #[arg(long)]
+        secrets: bool,
     },
     /// run the t3code-nvim daemon (started on demand by its clients)
     #[command(hide = true)]
@@ -75,12 +79,29 @@ fn run(cli: Cli) -> R<()> {
         Some(Cmd::Ctl(a)) => daemon_cmd::ctl(a),
         Some(Cmd::NotifyPane(a)) => panes::notify_pane(a),
         Some(Cmd::InboxPane(a)) => panes::inbox_pane(a),
-        Some(Cmd::Login { no_browser }) => {
+        Some(Cmd::Login { secrets: true, .. }) => login_secrets(),
+        Some(Cmd::Login { no_browser, .. }) => {
             login(!no_browser)?;
             println!("signed in; token saved to {}", token_file().display());
             Ok(())
         }
     }
+}
+
+/// `login --secrets`: the session secret requests are answered with, saved where the daemon
+/// reads it.
+fn login_secrets() -> R<()> {
+    let cfg = t3code_nvim_daemon::DaemonConfig::from_env(None);
+    let tok = t3code_nvim_t3rpc::issue_token(&cfg.t3_cli).map_err(|e| T3Error::Local(format!("creating a T3 session: {e}")))?;
+    t3code_nvim_daemon::store::write_atomic(&cfg.rpc_token_file, format!("{tok}\n").as_bytes())
+        .map_err(|e| T3Error::Local(format!("saving the session to {}: {e}", cfg.rpc_token_file.display())))?;
+    println!(
+        "created t3code-nvim's T3 session for secret requests (T3 Settings → Access: \"{}\", lasts {}); saved to {}",
+        t3code_nvim_t3rpc::LABEL,
+        t3code_nvim_t3rpc::TTL,
+        cfg.rpc_token_file.display()
+    );
+    Ok(())
 }
 
 fn main() {

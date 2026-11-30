@@ -89,6 +89,7 @@ end
 local function subscribe(chat)
   by_key[chat.key] = chat
   pcall(vim.api.nvim_buf_set_name, chat.ibuf, "t3-reply://" .. chat.key)
+  require("t3.unsent").restore(chat)
   chat.client:open(chat.key, { history = 60 }, function(method, ev)
     chat_mod.on_event(chat, method, ev)
   end)
@@ -123,12 +124,16 @@ local function discard(chat, other)
   end
 end
 
+local more_at_top -- below, with :T3More
+
 --- Register a new chat's buffers and what happens when its transcript is wiped.
 local function track(chat)
   chats[chat.tbuf], chats[chat.ibuf] = chat, chat
+  more_at_top(chat)
   vim.api.nvim_create_autocmd("BufWipeout", {
     buffer = chat.tbuf,
     callback = function()
+      require("t3.unsent").save(chat) -- before it's closed: what's typed now stays on disk
       chat.closed = true
       chats[chat.tbuf] = nil
       if chat.ibuf then chats[chat.ibuf] = nil end
@@ -329,21 +334,53 @@ function M.term(arg)
   term.open(chat and chat.client or conn(), key)
 end
 
---- :T3More: older history above what the chat shows.
-function M.more(chat)
+--- :T3More: older history above what the chat shows. `auto` (the cursor reached the top):
+--- quietly, and nothing at the start of the thread.
+function M.more(chat, auto)
   chat = chat or current()
-  if not chat or not chat.key then return end
-  if chat.more_first == 0 then return vim.notify("t3: that's the start of the thread", vim.log.levels.INFO) end
+  if not chat or not chat.key or chat.more_loading then return end
+  if chat.more_first == 0 then
+    if not auto then vim.notify("t3: that's the start of the thread", vim.log.levels.INFO) end
+    return
+  end
+  chat.more_loading = true
+  local gen = chat.more_gen
   chat.client:request("thread.more", { key = chat.key, before = chat.more_first or 0 }, function(err, res)
+    if chat.more_gen ~= gen then return end -- the transcript was replayed since
+    chat.more_loading = nil
     if err then return report("more")(err) end
     chat.more_first = res.first or 0
-    if #(res.lines or {}) == 0 then return vim.notify("t3: that's the start of the thread", vim.log.levels.INFO) end
+    if #(res.lines or {}) == 0 then
+      if not auto then vim.notify("t3: that's the start of the thread", vim.log.levels.INFO) end
+      return
+    end
     chat_mod.prepend(chat, res.lines)
   end)
 end
 
+--- The cursor on a chat's first line loads the page before it.
+function more_at_top(chat)
+  vim.api.nvim_create_autocmd("CursorMoved", {
+    buffer = chat.tbuf,
+    callback = function()
+      if chat.closed or chat.unfollowed or not chat.key then return end
+      if vim.api.nvim_win_get_cursor(0)[1] ~= 1 then return end
+      local buf = chat.tbuf
+      if vim.api.nvim_buf_line_count(buf) == 1 and vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == "" then return end
+      M.more(chat, true)
+    end,
+  })
+end
+
 --- :T3Login: the daemon runs T3's sign-in; its URL (an `info` event) opens in the browser.
-function M.login()
+--- :T3Login secrets: instead, create t3code-nvim's own T3 session on this machine, which
+--- answering secret requests needs (no browser).
+function M.login(what)
+  if what == "secrets" then
+    return conn():request("login", { secrets = true }, function(err)
+      if err then vim.notify("t3: login: " .. proto.message_for(err), vim.log.levels.ERROR) end
+    end, { timeout_ms = 90 * 1000 })
+  end
   M._login_pending = true
   conn():request("login", nil, function(err)
     M._login_pending = false

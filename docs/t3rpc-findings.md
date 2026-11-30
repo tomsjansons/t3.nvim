@@ -164,3 +164,28 @@ into any terminal on the machine. Do it once someone wants terminals on a machin
 2. Expose linked environments' URLs (and maybe `pairClient`) through MCP (`t3_environment_links`), so t3code-nvim need not parse `t3 environment list`.
 3. Or: proxy `terminal.*` for linked environments through the local server's `/ws` (like `peerLinks.subscribeThread`), keyed by `environmentId` — then t3code-nvim needs only one local terminal token.
 4. Document the `/ws` protocol version and the terminal schemas as a stable contract (they are Effect-RPC internals today).
+
+## 5. Built on this: secret requests (`t3code-nvim-t3rpc`)
+
+The first thing built on the RPC is answering an agent's `request_secret` card, which MCP can't
+do (`t3_pending_request` lists only `user_input` requests; MCP's `t3_thread_read` shows the card
+as `"Asked the user for <label>: pending."`, without its reason, URL or fields).
+
+- **Read:** `orchestration.getTurnItem {threadId, itemId}` (scope `orchestration:read`) →
+  `{item: {id, type: "secret_request", label, reason, url?, placeholder?, delivery?: "file",
+  fields?: [{name, label, placeholder?, secret?}], secretStatus: pending|saved|declined|cancelled}}`
+  or `{item: null}`. MCP's `itemId` is the turn item's `id`; its `sourceThreadId` is the card's thread.
+- **Answer:** `secrets.answerRequest {threadId, turnItemId, answer}` (scope `orchestration:operate`)
+  with `answer` one of `{type:"save", secret}` (no fields), `{type:"save", values:{<name>: v}}`
+  (every field, non-blank), `{type:"decline"}`. (`{type:"reference", reference}`, a secret-provider
+  reference, also needs `providers:manage`; t3code-nvim doesn't use it.) Failures are
+  `SecretRequestError{reason}`: `not_found`, `already_answered`, `agent_stopped`,
+  `fields_mismatch`, `load_failed`, `store_failed`, `record_failed`, … The value goes to T3's secret
+  store; the agent gets a one-use `secretRef` (or a file path with `delivery: "file"`).
+- **Credential:** `t3 auth session issue --scope orchestration:read --scope orchestration:operate
+  --ttl 30d --label "t3code-nvim (secret requests)" --token-only`, as §2 option 1.
+- **Checked against a throwaway T3 0.1.13** (`t3 serve --base-dir <scratch> --port 37993`,
+  stopped and deleted afterwards): with the issued token, `getTurnItem` answers `{"item":null}` for
+  an unknown item, and `answerRequest` for an unknown thread fails `SecretRequestError{reason:
+  "load_failed"}`. A bad token, and the MCP token, are refused at the ticket. Probe:
+  `cargo run -p t3code-nvim-t3rpc --example probe -- <origin> <token-file> <method> '<payload>'`.

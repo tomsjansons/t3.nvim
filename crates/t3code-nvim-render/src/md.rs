@@ -52,7 +52,8 @@ pub fn render_md(it: &Value, verbose: bool) -> Option<String> {
         "system_notice" => format!("> [!NOTE]\n> {}\n", first(title.unwrap_or(text))),
         t if is_ask(t) => {
             let open = !crate::is_final(it);
-            let head = format!("the agent is asking you{}", if open { " (`:T3Answer`)" } else { " (answered)" });
+            let what = if t == "secret_request" { "the agent asks you for a secret" } else { "the agent is asking you" };
+            let head = format!("{what}{}", if open { " (`:T3Answer`)" } else { " (answered)" });
             format!("> [!IMPORTANT]\n> **◆ {head}**\n> {}\n", first(title.unwrap_or(text)))
         }
         "compaction" => "*⋯ context compacted*".to_string(),
@@ -81,6 +82,8 @@ mod tests {
         );
         // newer servers report an open question's item as "waiting"
         assert!(render_md(&json!({"type": "user_input_request", "status": "waiting", "title": "Pick"}), false).unwrap().contains(":T3Answer"));
+        let secret = render_md(&json!({"type": "secret_request", "status": "waiting", "title": "Deploy key"}), false).unwrap();
+        assert!(secret.contains("asks you for a secret (`:T3Answer`)") && secret.contains("Deploy key"), "{secret}");
     }
 
     /// Representative items, one snapshot each.

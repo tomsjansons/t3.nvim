@@ -25,6 +25,7 @@
 //!   the single OSC recipient (the key's notifier pane), the inbox context;
 //! - `life`: `t3code_nvim_lifecycle::diff` on list refreshes, the action journal, the policy;
 //! - `requests`: every client request;
+//! - `secrets`: `secret.card` / `secret.answer` (T3's WebSocket RPC, through ops);
 //! - `term`: `term.open` (the thread's terminal session) and which threads have one;
 //! - `timers`: ticks, idle shutdown, persistence.
 //!
@@ -48,6 +49,7 @@ mod life;
 mod list;
 pub mod park;
 mod requests;
+mod secrets;
 mod signals;
 mod term;
 mod timers;

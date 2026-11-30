@@ -1832,3 +1832,117 @@ fn a_background_follower_of_a_settled_open_chat_stays_while_it_is_open() {
     h.advance(31);
     assert!(h.hub.followed().is_empty());
 }
+
+/// `t1` with an open secret card (and a subagent's, whose items carry their own thread).
+fn secret_setup() -> H {
+    let mut h = H::new();
+    h.t3.threads.insert("L".into(), vec![row("t1", "running", "r1", t0())]);
+    let card = |id: &str, pos: i64, src: &str| {
+        json!({"itemId": id, "position": pos, "type": "secret_request", "status": "waiting",
+               "title": "GitHub token", "text": "Asked the user for GitHub token: pending.", "sourceThreadId": src})
+    };
+    h.t3.items.insert(key("L", "t1"), vec![item("a", 0, "user_message", "deploy it"), card("s1", 1, "t1"), card("s2", 2, "sub-9")]);
+    h.envs(vec![local()]);
+    h.serve();
+    h
+}
+
+fn the_op(eff: &[Effect]) -> (t3code_nvim_hub::Corr, Op) {
+    eff.iter().find_map(|e| if let Effect::Ops { corr, op } = e { Some((*corr, op.clone())) } else { None }).expect("an op")
+}
+
+fn questions(h: &mut H) -> t3code_nvim_proto::event::Questions {
+    let mut eff = h.req_json(1, "questions", json!({"key": "L:t1"}));
+    eff.extend(h.serve());
+    events_to(&eff, 1).into_iter().find_map(|e| if let Event::Questions(q) = e { Some(q) } else { None }).expect("questions")
+}
+
+#[test]
+fn questions_list_the_open_secret_cards() {
+    let mut h = secret_setup();
+    h.connect(1, Role::Main);
+    open(&mut h, 1, None);
+    let q = questions(&mut h);
+    let got: Vec<_> = q.secrets.iter().map(|s| (s.item_id.as_str(), s.thread_id.as_str(), s.label.as_deref())).collect();
+    assert_eq!(got, [("s1", "t1", Some("GitHub token")), ("s2", "sub-9", Some("GitHub token"))]);
+    // answered elsewhere: once the transcript shows it final, it isn't listed
+    h.t3.items.get_mut(&key("L", "t1")).unwrap()[1]["status"] = "completed".into();
+    h.advance(5);
+    h.serve();
+    assert_eq!(questions(&mut h).secrets.iter().map(|s| s.item_id.as_str()).collect::<Vec<_>>(), ["s2"]);
+}
+
+#[test]
+fn secret_cards_are_read_and_answered_through_ops() {
+    let mut h = secret_setup();
+    h.connect(1, Role::Main);
+    open(&mut h, 1, None);
+
+    let eff = h.req_json(1, "secret.card", json!({"key": "L:t1", "item_id": "s1", "thread_id": "t1"}));
+    let (corr, op) = the_op(&eff);
+    assert_eq!(op, Op::SecretCard { thread_id: "t1".into(), item_id: "s1".into() });
+    let card = json!({"item_id": "s1", "thread_id": "t1", "label": "GitHub token", "reason": "to push", "status": "pending"});
+    let eff = h.input(InputKind::OpsResult { corr, result: Ok(card.to_string()), files: vec![] });
+    assert_eq!(replies_to(&eff, 1), vec![Ok(card)]);
+
+    let eff = h.req_json(1, "secret.answer", json!({"key": "L:t1", "item_id": "s1", "thread_id": "t1", "answer": {"type": "save", "secret": "hunter2"}}));
+    let (corr, op) = the_op(&eff);
+    match &op {
+        Op::SecretAnswer { thread_id, item_id, answer } => {
+            assert_eq!((thread_id.as_str(), item_id.as_str()), ("t1", "s1"));
+            assert!(matches!(answer, t3code_nvim_proto::secret::SecretAnswer::Save { secret: Some(s), .. } if s.expose() == "hunter2"));
+        }
+        o => panic!("{o:?}"),
+    }
+    // the effect can be logged: the value never prints
+    assert!(!format!("{eff:?}").contains("hunter2"));
+    let eff = h.input(InputKind::OpsResult { corr, result: Ok(String::new()), files: vec![] });
+    assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
+    assert!(events_to(&eff, 1).iter().any(|e| matches!(e, Event::Info(m) if m.msg == "secret saved")));
+    assert_eq!(questions(&mut h).secrets.iter().map(|s| s.item_id.as_str()).collect::<Vec<_>>(), ["s2"]);
+}
+
+#[test]
+fn secret_answers_are_checked_and_failures_keep_their_kind() {
+    let mut h = secret_setup();
+    h.connect(1, Role::Main);
+    open(&mut h, 1, None);
+    // a blank value never becomes an op
+    let eff = h.req_json(1, "secret.answer", json!({"key": "L:t1", "item_id": "s1", "thread_id": "t1", "answer": {"type": "save", "secret": "  "}}));
+    assert!(!eff.iter().any(|e| matches!(e, Effect::Ops { .. })));
+    assert_eq!(replies_to(&eff, 1)[0].as_ref().unwrap_err().data.as_ref().unwrap()["kind"], "bad_request");
+    // no session yet: the client is told to make one
+    let eff = h.req_json(1, "secret.answer", json!({"key": "L:t1", "item_id": "s1", "thread_id": "t1", "answer": {"type": "decline"}}));
+    let (corr, _) = the_op(&eff);
+    let e = t3code_nvim_hub::ErrorInfo::new(ErrorKind::NeedSecretsLogin, "no session");
+    let eff = h.input(InputKind::OpsResult { corr, result: Err(e), files: vec![] });
+    assert_eq!(replies_to(&eff, 1)[0].as_ref().unwrap_err().data.as_ref().unwrap()["kind"], "need_secrets_login");
+    // still open: it wasn't answered
+    assert_eq!(questions(&mut h).secrets.len(), 2);
+}
+
+#[test]
+fn linked_machines_secret_cards_are_refused() {
+    let mut h = H::new();
+    h.t3.threads.insert("R".into(), vec![row("t1", "running", "r1", t0())]);
+    h.envs(vec![local(), remote()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "secret.card", json!({"key": "R:t1", "item_id": "s1", "thread_id": "t1"}));
+    assert!(!eff.iter().any(|e| matches!(e, Effect::Ops { .. })));
+    let err = replies_to(&eff, 1).remove(0).unwrap_err();
+    assert!(err.message.contains("T3 app"), "{}", err.message);
+}
+
+#[test]
+fn login_secrets_is_its_own_op() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "login", json!({"secrets": true}));
+    let (corr, op) = the_op(&eff);
+    assert_eq!(op, Op::LoginSecrets);
+    let eff = h.input(InputKind::OpsResult { corr, result: Ok("created".into()), files: vec![] });
+    assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
+    let eff = h.req_json(1, "login", json!({}));
+    assert_eq!(the_op(&eff).1, Op::Login);
+}
