@@ -34,6 +34,12 @@ pub fn token_file() -> PathBuf {
     conf_dir().join("token")
 }
 
+/// t3code-nvim's own T3 session, for T3's WebSocket RPC (secret requests):
+/// `~/.config/t3code-nvim/rpc-token`. Apart from [`token_file`]: T3 refuses MCP sessions there.
+pub fn rpc_token_file() -> PathBuf {
+    conf_dir().join("rpc-token")
+}
+
 /// The saved token, or `""`.
 pub fn read_token() -> String {
     std::fs::read_to_string(token_file()).map(|s| s.trim().to_string()).unwrap_or_default()

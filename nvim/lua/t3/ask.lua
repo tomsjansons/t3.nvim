@@ -288,10 +288,13 @@ end
 
 --- requests: the `questions` event's list ({request_id, questions = {{id, header, question,
 --- options = {{label, description}}, multiSelect}}}).
---- opts.send(req, answers) replaces the real send (the demo).
+--- opts.send(req, answers) replaces the real send (the demo); opts.secrets: the event's open
+--- secret cards, asked (t3.secret) once the questions are answered.
 function A.run(chat, requests, opts)
   opts = opts or {}
+  local secrets = opts.secrets or {}
   if #requests == 0 then
+    if #secrets > 0 then return require("t3.secret").run(chat, secrets) end
     vim.notify("t3: nothing to answer (permission approvals need :T3Open)", vim.log.levels.INFO)
     return
   end
@@ -307,7 +310,7 @@ function A.run(chat, requests, opts)
         if err then vim.notify("t3: " .. proto.message_for(err), vim.log.levels.ERROR) end
       end)
     end
-    if #requests > 0 then vim.schedule(function() A.run(chat, requests, opts) end) end
+    if #requests > 0 or #secrets > 0 then vim.schedule(function() A.run(chat, requests, opts) end) end
   end)
 end
 

@@ -22,6 +22,7 @@ t3code-nvim-daemon = { path = "crates/t3code-nvim-daemon" }
 t3code-nvim-inbox = { path = "crates/t3code-nvim-inbox" }
 t3code-nvim-inbox-zellij = { path = "crates/t3code-nvim-inbox-zellij" }
 t3code-nvim-term = { path = "crates/t3code-nvim-term" }
+t3code-nvim-t3rpc = { path = "crates/t3code-nvim-t3rpc" }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }

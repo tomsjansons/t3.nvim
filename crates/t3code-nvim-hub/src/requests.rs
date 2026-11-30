@@ -107,9 +107,12 @@ impl<Tz: TimeZone> Hub<Tz> {
             Request::Viewing(p) => self.viewing(reply, p),
             Request::TermOpen(p) => self.term_open(reply, p.key, p.ssh_auth_sock),
             Request::Complete(p) => self.complete(reply, p.key, p.what),
-            Request::Login(_) => {
-                self.op(Op::Login, crate::calls::Call::Login { reply });
+            Request::Login(p) => {
+                let op = if p.secrets { Op::LoginSecrets } else { Op::Login };
+                self.op(op, crate::calls::Call::Login { reply });
             }
+            Request::SecretCard(p) => self.secret_card(reply, p),
+            Request::SecretAnswer(p) => self.secret_answer(reply, p),
             Request::Status(_) => {
                 let s = Status {
                     version: self.cfg.version.clone(),
@@ -392,7 +395,8 @@ impl<Tz: TimeZone> Hub<Tz> {
             }
             None => {
                 let seq = self.seq(&key);
-                let ev = Event::Questions(Questions { key, seq, requests: done });
+                let secrets = self.open_secrets(&key);
+                let ev = Event::Questions(Questions { key, seq, requests: done, secrets });
                 self.send_frame(reply.client, ev.to_frame(), true);
                 self.reply_ok(&reply, crate::io::empty());
             }

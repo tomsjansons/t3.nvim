@@ -220,6 +220,27 @@ pub enum Op {
     /// Run T3's OAuth sign-in. The URL comes back as an [`InputKind::OpsNote`], the outcome
     /// as the result.
     Login,
+    /// Create t3code-nvim's own T3 session on this machine (`t3 auth session issue`), which
+    /// answering secret requests needs, and save it. Answers with the note to show.
+    LoginSecrets,
+    /// Read a secret card over T3's RPC (`orchestration.getTurnItem`). Answers with a
+    /// `t3code_nvim_proto::secret::SecretCard` as JSON text. This machine's T3 only.
+    SecretCard {
+        /// The card's thread.
+        thread_id: String,
+        /// The card's item.
+        item_id: String,
+    },
+    /// Answer a secret card over T3's RPC (`secrets.answerRequest`). Answers with `""`.
+    /// The value is a `Secret`: it never prints, so this op can be logged like any other.
+    SecretAnswer {
+        /// The card's thread.
+        thread_id: String,
+        /// The card's item.
+        item_id: String,
+        /// The answer.
+        answer: t3code_nvim_proto::secret::SecretAnswer,
+    },
     /// Make sure the thread's terminal session (`t3@<machine>-<tag>`, `t3code-nvim-term`'s
     /// `ZellijSessionHost`) is running: regenerate its config and wrapper, create it in the
     /// background if needed. Answers with `{"session": …, "created": bool}` as JSON text.

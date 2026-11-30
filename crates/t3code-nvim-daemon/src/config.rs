@@ -8,6 +8,8 @@
 //! | `T3CODE_NVIM_SOCKET` | `$XDG_RUNTIME_DIR/t3code-nvim/sock` (else `/tmp/t3code-nvim-$UID/sock`) | the socket |
 //! | `T3CODE_NVIM_SERVER_URL` | from T3's `server-runtime.json` | the T3 server's origin |
 //! | `T3CODE_NVIM_TOKEN_FILE` | `~/.config/t3code-nvim/token` | the MCP token |
+//! | `T3CODE_NVIM_RPC_TOKEN_FILE` | `~/.config/t3code-nvim/rpc-token` | t3code-nvim's own T3 session (secret requests) |
+//! | `T3CODE_NVIM_T3_CLI` | `~/.t3/bin/t3`, else `t3` | the `t3` CLI (`login{secrets}` runs `t3 auth session issue`) |
 //! | `T3CODE_NVIM_CACHE_DIR` | `~/.cache/t3code-nvim` | baseline, journal, image map, remote image cache, log |
 //! | `T3CODE_NVIM_T3_SETTINGS` | `~/.t3/userdata/settings.json` | T3's user settings (`snoozePresets`) |
 //! | `T3CODE_NVIM_CONFIG` | `~/.config/t3code-nvim/t3code-nvim.toml` | t3code-nvim's settings (`inbox`, `[term]`, `[lifecycle]`) |
@@ -36,6 +38,14 @@ pub struct DaemonConfig {
     pub cache_dir: PathBuf,
     /// The MCP token file.
     pub token_file: PathBuf,
+    /// t3code-nvim's own T3 session (a standard bearer token): T3's WebSocket RPC, which
+    /// secret requests are answered over, refuses the MCP one.
+    pub rpc_token_file: PathBuf,
+    /// The `t3` CLI that issues that session.
+    pub t3_cli: PathBuf,
+    /// Where T3's WebSocket RPC is, when not at [`DaemonConfig::server_url`]'s origin (tests,
+    /// whose fake MCP and fake RPC servers listen apart).
+    pub rpc_url: Option<String>,
     /// The T3 server's origin; `None` reads it from T3's `server-runtime.json` on every new
     /// client (the port changes when T3 restarts).
     pub server_url: Option<String>,
@@ -160,6 +170,9 @@ impl DaemonConfig {
             lock: lock_for(&socket),
             socket,
             token_file: cache_dir.join("token"),
+            rpc_token_file: cache_dir.join("rpc-token"),
+            t3_cli: PathBuf::from("t3"),
+            rpc_url: None,
             server_url: None,
             t3_settings: cache_dir.join("t3-settings.json"),
             hosts_file: cache_dir.join("hosts.json"),
@@ -189,6 +202,8 @@ impl DaemonConfig {
         let cache = env_path("T3CODE_NVIM_CACHE_DIR").unwrap_or_else(t3code_nvim_mcp::paths::cache_dir);
         let mut c = DaemonConfig::with_paths(socket, cache);
         c.token_file = env_path("T3CODE_NVIM_TOKEN_FILE").unwrap_or_else(t3code_nvim_mcp::paths::token_file);
+        c.rpc_token_file = env_path("T3CODE_NVIM_RPC_TOKEN_FILE").unwrap_or_else(t3code_nvim_mcp::paths::rpc_token_file);
+        c.t3_cli = env_path("T3CODE_NVIM_T3_CLI").unwrap_or_else(|| t3code_nvim_t3rpc::t3_cli(&t3code_nvim_mcp::paths::t3_home()));
         c.server_url = std::env::var("T3CODE_NVIM_SERVER_URL").ok().filter(|s| !s.is_empty());
         c.t3_settings = env_path("T3CODE_NVIM_T3_SETTINGS").unwrap_or_else(|| t3code_nvim_mcp::paths::t3_home().join("userdata/settings.json"));
         c.hosts_file = env_path("T3CODE_NVIM_HOSTS_FILE").unwrap_or_else(t3code_nvim_ops::remote::hosts_file);

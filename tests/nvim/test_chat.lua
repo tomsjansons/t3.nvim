@@ -448,4 +448,101 @@ T.test(":T3 twice without an env: one chat, the other cleaned up", function()
   vim.cmd("tabclose!")
 end)
 
+T.test("a secret card: a session is offered first, the value is read masked and never lands in a buffer", function()
+  local fake = setup()
+  script(fake, {})
+  local secret = require("t3.secret")
+  local VALUE = "hunter2-nvim"
+  local has_session = false
+  fake:on("questions", function(p, conn, id)
+    conn:event("questions", { key = p.key, seq = 7, requests = {},
+      secrets = { { item_id = "card-1", thread_id = "t1", label = "Deploy key" } } })
+    conn:reply(id)
+    return Fake.NO_REPLY
+  end)
+  local function need()
+    return nil, { code = proto.CODES.need_secrets_login, message = "no session", data = { kind = "need_secrets_login" } }
+  end
+  fake:on("secret.card", function(p)
+    if not has_session then return need() end
+    return { item_id = p.item_id, thread_id = p.thread_id, label = "Deploy key", reason = "for the deploy",
+             url = "https://example.com/keys", status = "pending" }
+  end)
+  fake:on("login", function(p)
+    if p.secrets then has_session = true end
+    return {}
+  end)
+  local prompts, confirms = {}, {}
+  local orig = { secret.read_secret, secret.read_plain, secret.confirm }
+  secret.read_secret = function(prompt) table.insert(prompts, prompt) return VALUE end
+  secret.confirm = function(msg) table.insert(confirms, msg) return 1 end
+
+  local chat = t3.open({ thread = "t1", env = "L" })
+  T.wait(function() return #fake:got("thread.open") == 1 end, "open")
+  vim.api.nvim_set_current_buf(chat.ibuf)
+  t3.command("answer")
+  -- no session: offered, created, the card read again
+  T.wait(function() return #fake:got("secret.card") == 2 end, "the card, after the login")
+  T.eq(fake:got("login")[1].params, { secrets = true })
+  T.match(confirms[1], "own T3 session")
+  -- the card float shows what it is for; the value isn't in it
+  T.wait(function() return vim.api.nvim_win_get_config(0).relative ~= "" end, "the card float")
+  local buf = vim.api.nvim_get_current_buf()
+  local shown = table.concat(T.lines(buf), "\n")
+  T.match(shown, "Deploy key")
+  T.match(shown, "for the deploy")
+  T.match(shown, "https://example.com/keys")
+  vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<CR>", true, false, true), "x", false)
+  T.wait(function() return #fake:got("secret.answer") == 1 end, "the answer")
+  T.eq(fake:got("secret.answer")[1].params,
+    { key = "L:t1", item_id = "card-1", thread_id = "t1", answer = { type = "save", secret = VALUE } })
+  T.eq(prompts, { "Deploy key: " })
+  T.wait(function() return T.notified(notes, "secret saved") end, "saved")
+  -- typed at the prompt only: no buffer holds it
+  for _, b in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_is_loaded(b) then
+      T.ok(not table.concat(T.lines(b), "\n"):find(VALUE, 1, true), "buffer " .. b .. " holds the value")
+    end
+  end
+  secret.read_secret, secret.read_plain, secret.confirm = orig[1], orig[2], orig[3]
+end)
+
+T.test("a secret card with fields asks each; an empty one cancels; d declines", function()
+  local fake = setup()
+  script(fake, {})
+  local secret = require("t3.secret")
+  fake:on("secret.card", function(p)
+    return { item_id = p.item_id, thread_id = p.thread_id, label = "Login", reason = "r", status = "pending",
+             fields = { { name = "user", label = "User", secret = false }, { name = "pass", label = "Password", secret = true } } }
+  end)
+  local orig = { secret.read_secret, secret.read_plain, secret.confirm }
+  local answers = { "me@x.org", "" }
+  local asked = {}
+  secret.read_plain = function(p) table.insert(asked, "plain " .. p) return table.remove(answers, 1) end
+  secret.read_secret = function(p) table.insert(asked, "secret " .. p) return table.remove(answers, 1) end
+  secret.confirm = function() return 1 end
+  local chat = t3.open({ thread = "t1", env = "L" })
+  T.wait(function() return #fake:got("thread.open") == 1 end, "open")
+  secret.run(chat, { { item_id = "c2", thread_id = "t1" } })
+  T.wait(function() return #fake:got("secret.card") == 1 end, "card")
+  T.sleep(50)
+  local enter = vim.api.nvim_replace_termcodes("<CR>", true, false, true)
+  vim.api.nvim_feedkeys(enter, "x", false)
+  T.eq(asked, { "plain User: ", "secret Password: " })
+  T.ok(T.notified(notes, "nothing sent"), "an empty value cancels")
+  T.eq(#fake:got("secret.answer"), 0)
+  answers = { "me@x.org", "pw" }
+  vim.api.nvim_feedkeys(enter, "x", false)
+  T.wait(function() return #fake:got("secret.answer") == 1 end, "sent")
+  T.eq(fake:got("secret.answer")[1].params.answer, { type = "save", values = { user = "me@x.org", pass = "pw" } })
+  -- another card, declined
+  secret.run(chat, { { item_id = "c3", thread_id = "t1" } })
+  T.wait(function() return #fake:got("secret.card") == 2 end, "card 2")
+  T.sleep(50)
+  vim.api.nvim_feedkeys("d", "x", false)
+  T.wait(function() return #fake:got("secret.answer") == 2 end, "declined")
+  T.eq(fake:got("secret.answer")[2].params.answer, { type = "decline" })
+  secret.read_secret, secret.read_plain, secret.confirm = orig[1], orig[2], orig[3]
+end)
+
 T.run()

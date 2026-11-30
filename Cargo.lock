@@ -1166,6 +1166,7 @@ dependencies = [
  "t3code-nvim-model",
  "t3code-nvim-proto",
  "t3code-nvim-signals",
+ "t3code-nvim-t3rpc",
  "t3code-nvim-term",
  "tempfile",
 ]
@@ -1188,6 +1189,7 @@ dependencies = [
  "t3code-nvim-ops",
  "t3code-nvim-proto",
  "t3code-nvim-signals",
+ "t3code-nvim-t3rpc",
  "t3code-nvim-term",
  "tempfile",
  "toml",
@@ -1327,6 +1329,17 @@ dependencies = [
  "serde",
  "serde_json",
  "t3code-nvim-model",
+]
+
+[[package]]
+name = "t3code-nvim-t3rpc"
+version = "0.2.0"
+dependencies = [
+ "serde_json",
+ "t3code-nvim-proto",
+ "tempfile",
+ "tungstenite",
+ "ureq",
 ]
 
 [[package]]

@@ -592,3 +592,76 @@ fn term_open_creates_the_session_and_our_settle_kills_it() {
     d.stop(true);
     d.join();
 }
+
+/// Every file under `dir`, read as bytes.
+fn files_under(dir: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>)> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            out.extend(files_under(&p));
+        } else if let Ok(b) = std::fs::read(&p) {
+            out.push((p, b));
+        }
+    }
+    out
+}
+
+#[test]
+fn a_secret_card_is_answered_over_the_rpc_and_the_value_stays_out_of_files() {
+    use t3code_nvim_t3rpc::fake::{success, Fake, GOOD};
+    const VALUE: &str = "hunter2-e2e-ZQX";
+    let fx = Fixture::new(vec![row("t1", "running", "r1")]);
+    fx.world(|w| {
+        w.push_item("t1", "user_message", "deploy it");
+        w.items.get_mut("t1").unwrap().push(json!({"itemId": "card-1", "position": 1, "type": "secret_request",
+            "status": "waiting", "title": "Deploy key", "text": "Asked the user for Deploy key: pending."}));
+    });
+    fx.fake.reply("t3_pending_request", json!({"requestIds": []}));
+    let rpc = Fake::start(Box::new(|tag, p| match tag {
+        "orchestration.getTurnItem" => vec![success(json!({"item": {"id": p["itemId"], "type": "secret_request",
+            "label": "Deploy key", "reason": "for the deploy", "secretStatus": "pending"}}))],
+        _ => vec![success(Value::Null)],
+    }));
+    let origin = rpc.origin.clone();
+    let (d, _) = start_with(&fx, |c| {
+        c.rpc_url = Some(origin);
+        c.rpc_token_file = fx.path("rpc-token");
+        c.t3_cli = fx.path("no-t3-here");
+    });
+    let mut c = client(&fx, Role::Main);
+    c.call("thread.open", json!({"key": "L:t1"}), T).unwrap();
+    until_text(&mut c, "L:t1", "Deploy key");
+
+    // no session yet: the client is asked to make one, and nothing reached T3
+    let ask = json!({"key": "L:t1", "item_id": "card-1", "thread_id": "t1"});
+    match c.call("secret.card", ask.clone(), T) {
+        Err(t3code_nvim_daemon::ClientError::Proto(e)) => assert_eq!(e.kind, t3code_nvim_proto::ErrorKind::NeedSecretsLogin),
+        r => panic!("{r:?}"),
+    }
+    assert!(rpc.requests.lock().unwrap().is_empty());
+    // making one fails cleanly when there is no `t3` CLI
+    assert!(c.call("login", json!({"secrets": true}), T).is_err());
+    std::fs::write(fx.path("rpc-token"), format!("{GOOD}\n")).unwrap();
+
+    c.call("questions", json!({"key": "L:t1"}), T).unwrap();
+    let q = c.wait_event(T, |m, _| m == "questions").expect("questions");
+    let (_, p) = note(&q).unwrap();
+    assert_eq!(p["secrets"], json!([{"item_id": "card-1", "thread_id": "t1", "label": "Deploy key"}]));
+
+    let card = c.call("secret.card", ask, T).unwrap();
+    assert_eq!((card.st("label"), card.st("reason"), card.st("status")), ("Deploy key", "for the deploy", "pending"));
+
+    let answer = json!({"key": "L:t1", "item_id": "card-1", "thread_id": "t1", "answer": {"type": "save", "secret": VALUE}});
+    assert_eq!(c.call("secret.answer", answer, T).unwrap(), json!({}));
+    let reqs = rpc.requests.lock().unwrap().clone();
+    assert_eq!(reqs.last().unwrap(), &("secrets.answerRequest".to_string(),
+        json!({"threadId": "t1", "turnItemId": "card-1", "answer": {"type": "save", "secret": VALUE}})));
+
+    d.stop(true);
+    d.join();
+    // T3 got it; nothing t3code-nvim keeps on disk did
+    for (path, bytes) in files_under(fx.dir.path()) {
+        assert!(!String::from_utf8_lossy(&bytes).contains(VALUE), "{} holds the secret", path.display());
+    }
+}

@@ -8,6 +8,7 @@ and web clients (T3 Connect) keep working unchanged. `t3code-nvim` is one more c
 | API | the local server's MCP endpoint (`/mcp`), the same one the `t3` CLI and T3 agents use |
 | other machines | every linked environment (`t3 environment list`) through that same API |
 | sign-in | `t3code-nvim login` (or `:T3Login`): T3's own approval page for outside MCP clients (OAuth). Pick **Full access**, or messages to full-access threads are refused. Lasts 30 days; t3code-nvim asks again when it expires. Token in `~/.config/t3code-nvim/token` (mode 600) |
+| secret requests | answered over T3's WebSocket RPC (the one the T3 apps use), which refuses the MCP sign-in, so t3code-nvim keeps a second, narrower session for it: `t3code-nvim login --secrets` (or `:T3Login secrets`, or just say yes when asked). See *Secret requests* |
 | logic | one daemon, `t3code-nvim serve`, started on demand: polling, state, sends, SSH, signals |
 | UI | Neovim (`nvim/lua/t3`): a thread list, a chat and a reply buffer per thread |
 | inbox | a notifier pane per thread in a "T3 inbox" tab, which Zellij's attention tracker lists |
@@ -34,6 +35,7 @@ t3code-nvim up --write-layout # just write ~/.config/zellij/layouts/t3.kdl ($T3C
 t3code-nvim restart [--force] # after a rebuild, without a terminal: new daemon, session recreated in the background
 t3code-nvim list [--all]      # status of every thread on every machine (no daemon needed)
 t3code-nvim login             # sign t3code-nvim in to T3
+t3code-nvim login --secrets   # its session for answering secret requests (see Secret requests)
 t3code-nvim term-session <thread>   # the thread's terminal session (see Terminals)
 t3code-nvim term-session --prune    # kill terminal sessions of threads that are done (--dry-run)
 ```
@@ -109,6 +111,17 @@ States: ◆ needs you · ! limited · ✗ failed · ✓ done · ● working · �
   sends anyway); `:q` cancels and the question stays open for `A`. Typed text wins over a tick on
   a single-choice question; multi-select answers are sent as `A, B`.
 
+- **Secret requests.** When an agent needs a value only you have (a token, a password, a PIN,
+  a sudo password), it asks with T3's secret card instead of in chat; the transcript shows
+  `◆ the agent asks you for a secret (:T3Answer)`. `A` / `:T3Answer` asks the thread's open
+  questions first, then each open card in a float: what it is for, its sign-in page (`o`
+  opens it), the values it wants. `<CR>` reads each value **at the command line with
+  `inputsecret()`** (masked; never in a buffer, so no undo, swap, register or history) and
+  sends it straight to T3's secret store: the agent gets a one-use reference or a file to
+  use in commands, never the value. A field the agent marked as not secret (an email) is
+  read with an ordinary prompt. An empty value cancels; `d` declines (the agent is told to go
+  on without it); `q` leaves the card open for later. See *Secret requests* below.
+
 | command | |
 |---|---|
 | `:T3` | the app (list, chat, reply) in its own tab |
@@ -116,6 +129,7 @@ States: ◆ needs you · ! limited · ✗ failed · ✓ done · ● working · �
 | `:T3Answer` `:T3Settle` `:T3Stop` `:T3Open` `:T3Verbose` `:T3More` | act on the chat you're in |
 | `:T3Attach <file>` / `:T3Paste` | attach a file / the clipboard image to the reply |
 | `:T3Login` | sign t3code-nvim in (opens the approval page) |
+| `:T3Login secrets` | create t3code-nvim's T3 session for answering secret requests (no browser) |
 | `:T3Term [thread]` | the terminal session of the chat you're in, the list's thread, or `[thread]` (`<env>:<id>`, or an id on the chat's machine) |
 | `:T3AskDemo [long]` | the question form on fake questions (`long`: ten of them); answers are shown, not sent |
 
@@ -293,3 +307,29 @@ recreated, an attached one kept, and `--force`).
   the link yet), so they need an SSH login there (`hosts.json` for the host name).
 - `--prune` can tell a settle t3code-nvim made only for a day (the action journal's span); older ones
   count as settled elsewhere, which the default policy keeps.
+
+## Secret requests
+
+T3 answers an agent's `request_secret` card over its WebSocket RPC (`secrets.answerRequest`),
+the API the T3 apps use, and refuses MCP sign-ins there. MCP itself has no way to answer one.
+So t3code-nvim holds a second credential, used only for these cards:
+
+- **What:** a standard T3 client session from `t3 auth session issue`, run on this machine. It
+  writes T3's own database, with no browser and no network. Its scopes are only
+  `orchestration:read` (to read the card) and `orchestration:operate` (to answer it): no
+  terminals, settings or access control. It lasts 30 days and is listed in T3 Settings →
+  Access as "t3code-nvim (secret requests)", where you can revoke it.
+- **Where:** `~/.config/t3code-nvim/rpc-token` (mode 600; `T3CODE_NVIM_RPC_TOKEN_FILE`), apart
+  from the MCP token. The `t3` CLI is `~/.t3/bin/t3`, else `t3` on the `PATH`
+  (`T3CODE_NVIM_T3_CLI`).
+- **When:** `t3code-nvim login --secrets` or `:T3Login secrets`. Or answer a card without one:
+  Neovim offers to create it, then carries on. When it expires or is revoked, you are asked
+  again the same way. Each login creates a new session; older ones expire by themselves.
+- **The value's path:** it is read in Neovim with `inputsecret()`, sent to the daemon over its
+  Unix socket, and from there to T3 (`ws://127.0.0.1`). In the daemon it is a `Secret` that
+  never prints and is zeroed when dropped. Nothing logs it or writes it to disk (the daemon's
+  end-to-end test checks every file it leaves behind).
+- **Which cards:** this machine's. A linked machine's T3 isn't reachable over the RPC with the
+  local session, so its cards are answered in the T3 app (`:T3Open`); t3code-nvim says so.
+  Open cards are the ones the chat shows unanswered, so `A` in the list finds them once the
+  thread's chat has been opened.

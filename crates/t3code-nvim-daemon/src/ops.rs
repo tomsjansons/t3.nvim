@@ -98,6 +98,21 @@ impl OpsCtx {
                 (r.map(|()| local).map_err(|e| error_info(&e)), vec![])
             }
             Op::Login => (self.login(corr).map_err(|e| error_info(&e)), vec![]),
+            Op::LoginSecrets => (self.login_secrets(), vec![]),
+            Op::SecretCard { thread_id, item_id } => {
+                let r = self.rpc().and_then(|rpc| {
+                    t3code_nvim_t3rpc::secrets::card(&rpc, &thread_id, &item_id, SECRET_TIMEOUT).map_err(|e| rpc_error(t3code_nvim_t3rpc::secrets::GET_TURN_ITEM, e))
+                });
+                (r.map(|card| serde_json::to_string(&card).unwrap_or_default()), vec![])
+            }
+            Op::SecretAnswer { thread_id, item_id, answer } => {
+                let r = self.rpc().and_then(|rpc| {
+                    t3code_nvim_t3rpc::secrets::answer(&rpc, &thread_id, &item_id, &answer, SECRET_TIMEOUT).map_err(|e| rpc_error(t3code_nvim_t3rpc::secrets::ANSWER, e))
+                });
+                // the value goes with `answer`, dropped (and zeroed) here
+                drop(answer);
+                (r.map(|()| String::new()), vec![])
+            }
             Op::TermOpen { key, env, cwd, title, ssh_auth_sock } => {
                 let vars = t3code_nvim_term::TermTarget::passed_vars(|k| if k == "SSH_AUTH_SOCK" { ssh_auth_sock.clone() } else { None });
                 let target = t3code_nvim_term::TermTarget { key, env, cwd, label: title, vars };
@@ -194,6 +209,33 @@ impl OpsCtx {
         Ok((out, specs.into_iter().map(|s| s.path).collect()))
     }
 
+    /// The RPC client for this machine's T3 with t3code-nvim's own session.
+    fn rpc(&self) -> Result<t3code_nvim_t3rpc::Rpc, ErrorInfo> {
+        let origin = match &self.cfg.rpc_url {
+            Some(u) => u.clone(),
+            None => self.factory.origin().map_err(|e| error_info(&e))?,
+        };
+        let token = std::fs::read_to_string(&self.cfg.rpc_token_file).map(|s| s.trim().to_string()).unwrap_or_default();
+        if token.is_empty() {
+            return Err(ErrorInfo::new(ErrorKind::NeedSecretsLogin, NO_SESSION));
+        }
+        Ok(t3code_nvim_t3rpc::Rpc::new(origin, token))
+    }
+
+    /// `login{secrets}`: a standard session from `t3 auth session issue`, saved (mode 600).
+    fn login_secrets(&self) -> Result<String, ErrorInfo> {
+        let tok = t3code_nvim_t3rpc::issue_token(&self.cfg.t3_cli).map_err(|e| ErrorInfo::new(ErrorKind::Transport, e))?;
+        crate::store::write_atomic(&self.cfg.rpc_token_file, format!("{tok}\n").as_bytes())
+            .map_err(|e| ErrorInfo::new(ErrorKind::Transport, format!("saving the session to {}: {e}", self.cfg.rpc_token_file.display())))?;
+        crate::log!("login: created a T3 session for secret requests ({})", self.cfg.rpc_token_file.display());
+        Ok(format!(
+            "created t3code-nvim's T3 session for secret requests (T3 Settings → Access: \"{}\", {}); saved to {}",
+            t3code_nvim_t3rpc::LABEL,
+            t3code_nvim_t3rpc::TTL,
+            self.cfg.rpc_token_file.display()
+        ))
+    }
+
     /// T3's OAuth: the URL goes out as a note, the token is saved, the environments reread.
     fn login(&self, corr: Corr) -> R<String> {
         let origin = self.factory.origin()?;
@@ -205,6 +247,23 @@ impl OpsCtx {
         self.factory.save_token(&tok)?;
         let _ = self.envs_nudge.send(());
         Ok(format!("signed in; token saved to {}", self.cfg.token_file.display()))
+    }
+}
+
+/// How long a secret card read or answer may take.
+const SECRET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// What to say when there is no session for secret requests.
+const NO_SESSION: &str = "answering secret requests needs t3code-nvim's own T3 session (T3 accepts the MCP sign-in only for MCP)";
+
+/// An RPC failure as the hub wants it: a refused or missing session asks for `login{secrets}`.
+fn rpc_error(method: &str, e: t3code_nvim_t3rpc::RpcError) -> ErrorInfo {
+    use t3code_nvim_t3rpc::RpcError as E;
+    match e {
+        E::Unauthorized(m) => ErrorInfo::new(ErrorKind::NeedSecretsLogin, format!("{NO_SESSION}: {m}")),
+        E::Transport(m) => ErrorInfo::new(ErrorKind::Transport, format!("{method}: {m}")),
+        E::Failed { message, .. } => ErrorInfo { kind: ErrorKind::T3, tool: Some(method.to_string()), message, mismatch: false },
+        E::Protocol(m) => ErrorInfo { kind: ErrorKind::T3, tool: Some(method.to_string()), message: m, mismatch: false },
     }
 }
 
