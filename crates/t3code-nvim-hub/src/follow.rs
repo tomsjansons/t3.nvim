@@ -18,12 +18,13 @@ use crate::io::{ErrorInfo, Lane};
 use crate::{dur, ClientId, Corr, Hub};
 use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use t3code_nvim_follow::{Config, Follower, Meta as FMeta, Next, Phase, ReadError, ReadRequest, ThreadEvent};
 use t3code_nvim_model::{Env, Get, Obj, ThreadKey};
 use t3code_nvim_proto::event::{Append, KeySeq, Meta, Reset, StateEvent};
 use t3code_nvim_proto::request::{ThreadMore, ThreadOpen};
 use t3code_nvim_proto::response::More;
+use t3code_nvim_proto::secret::SecretAsk;
 use t3code_nvim_proto::{Event, ProtoError};
 
 /// How many consecutive failed polls between two `error` events (the first always goes out).
@@ -77,6 +78,8 @@ pub(crate) struct Follow {
     not_found: u32,
     /// T3 no longer has the thread (deleted): the chat was told once, and it isn't read again.
     pub gone: bool,
+    /// Secret cards shown open and not seen answered yet, by item id (`questions` lists them).
+    pub secrets: BTreeMap<String, SecretAsk>,
 }
 
 impl<Tz: TimeZone> Hub<Tz> {
@@ -109,6 +112,7 @@ impl<Tz: TimeZone> Hub<Tz> {
                     start: None,
                     not_found: 0,
                     gone: false,
+                    secrets: BTreeMap::new(),
                 },
             );
         }
@@ -354,6 +358,9 @@ impl<Tz: TimeZone> Hub<Tz> {
                 self.push(key, Stored::Ev(Event::Meta(meta(key, seq, &env, m))));
             }
             ThreadEvent::Item { item, phase } => {
+                if let Some(fl) = self.follows.get_mut(key) {
+                    track_secret(&mut fl.secrets, key, &item, phase);
+                }
                 let seq = self.seq(key);
                 self.push(key, Stored::Item { seq, item, phase, cache: [None, None] });
             }
@@ -508,4 +515,26 @@ fn meta(key: &ThreadKey, seq: u64, env: &Env, m: FMeta) -> Meta {
 pub(crate) fn read_args(key: &ThreadKey, after: i64, limit: i64) -> Value {
     json!({"environmentId": key.env(), "threadId": key.thread(), "view": "activity",
            "maxCharsPerItem": 20000, "afterPosition": after, "limit": limit})
+}
+
+/// Keep `open` to the secret cards the transcript shows unanswered: one shown as an open ask is
+/// added; once it shows final (answered, declined, cancelled with its run) it goes.
+pub(crate) fn track_secret(open: &mut BTreeMap<String, SecretAsk>, key: &ThreadKey, item: &serde_json::Value, phase: Phase) {
+    if item.st("type") != "secret_request" {
+        return;
+    }
+    let item_id = item.st("itemId").to_string();
+    if item_id.is_empty() {
+        return;
+    }
+    match phase {
+        Phase::Ask => {
+            let thread_id = item.s("sourceThreadId").filter(|s| !s.is_empty()).unwrap_or(key.thread()).to_string();
+            let label = item.s("title").filter(|s| !s.trim().is_empty()).map(String::from);
+            open.insert(item_id.clone(), SecretAsk { item_id, thread_id, label });
+        }
+        Phase::Final | Phase::AnsweredAsk => {
+            open.remove(&item_id);
+        }
+    }
 }

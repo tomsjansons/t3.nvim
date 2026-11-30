@@ -138,7 +138,7 @@ function C.handle(chat, method, ev)
       chat.ask_hint = nil
       C.redraw_bars(chat)
     end
-    require("t3.ask").run(chat, ev.requests or {})
+    require("t3.ask").run(chat, ev.requests or {}, { secrets = ev.secrets })
   elseif method == "info" then
     vim.notify("t3: " .. ev.msg, vim.log.levels.INFO)
   elseif method == "error" then

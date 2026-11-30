@@ -15,6 +15,7 @@ t3code-nvim-mcp.workspace = true
 t3code-nvim-daemon.workspace = true
 t3code-nvim-proto.workspace = true
 t3code-nvim-term.workspace = true
+t3code-nvim-t3rpc.workspace = true
 t3code-nvim-lifecycle.workspace = true
 chrono = { workspace = true, features = ["clock"] }
 clap = { version = "4", features = ["derive"] }

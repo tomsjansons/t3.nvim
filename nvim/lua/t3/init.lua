@@ -343,7 +343,14 @@ function M.more(chat)
 end
 
 --- :T3Login: the daemon runs T3's sign-in; its URL (an `info` event) opens in the browser.
-function M.login()
+--- :T3Login secrets: instead, create t3code-nvim's own T3 session on this machine, which
+--- answering secret requests needs (no browser).
+function M.login(what)
+  if what == "secrets" then
+    return conn():request("login", { secrets = true }, function(err)
+      if err then vim.notify("t3: login: " .. proto.message_for(err), vim.log.levels.ERROR) end
+    end, { timeout_ms = 90 * 1000 })
+  end
   M._login_pending = true
   conn():request("login", nil, function(err)
     M._login_pending = false

@@ -8,6 +8,7 @@
 //!
 //! - [`frame`]: untyped JSON-RPC frames.
 //! - [`request`], [`event`], [`response`]: the typed calls, events and results.
+//! - [`secret`]: secret requests (`secret.card`, `secret.answer`) and the [`secret::Secret`] value type.
 //! - [`error`]: the closed error set and its JSON-RPC codes.
 //! - [`codec`]: the JSON-lines decoder and encoder, 1 MiB per frame.
 //! - [`session`]: the `hello` rules and request-id correlation.
@@ -26,6 +27,7 @@ pub mod frame;
 pub mod request;
 pub mod response;
 pub mod schema;
+pub mod secret;
 pub mod session;
 
 #[cfg(test)]

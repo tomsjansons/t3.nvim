@@ -16,6 +16,7 @@ t3code-nvim-lifecycle.workspace = true
 t3code-nvim-inbox.workspace = true
 t3code-nvim-inbox-zellij.workspace = true
 t3code-nvim-term.workspace = true
+t3code-nvim-t3rpc.workspace = true
 base64 = "0.22"
 chrono = { workspace = true, features = ["clock"] }
 libc = "0.2"
@@ -25,4 +26,5 @@ toml = { version = "0.8", default-features = false, features = ["parse"] }
 
 [dev-dependencies]
 t3code-nvim-mcp = { workspace = true, features = ["fake"] }
+t3code-nvim-t3rpc = { workspace = true, features = ["fake"] }
 tempfile.workspace = true
