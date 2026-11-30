@@ -1745,3 +1745,90 @@ fn complete_lists_on_the_threads_machine_in_its_worktree() {
     let eff = h.req_json(1, "complete", json!({"key": "X:t1", "what": "files"}));
     assert!(matches!(&replies_to(&eff, 1)[..], [Err(e)] if e.message.contains("no machine")));
 }
+
+/// Chat reads by followers (not tail or count probes).
+fn follow_reads(h: &H, k: &str) -> usize {
+    h.log
+        .iter()
+        .filter(|e| matches!(e, Effect::CallT3 { tool, args, .. }
+            if tool == "t3_thread_read" && args["maxCharsPerItem"] == 20000 && args["threadId"] == k))
+        .count()
+}
+
+#[test]
+fn active_threads_are_followed_in_the_background() {
+    let mut h = H::with(|c| c.background_follow = true);
+    let mut settled = row("t2", "completed", "r1", t0());
+    settled.insert("settled".into(), true.into());
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0()), settled]);
+    h.t3.items.insert(key("L", "t1"), vec![item("a", 0, "user_message", "hello")]);
+    h.envs(vec![local()]);
+    h.serve();
+    // the active thread is read (a probe, then its page) on the poll lane; the settled one
+    // waits for an open
+    assert_eq!(h.hub.followed(), vec![key("L", "t1")]);
+    let first = follow_reads(&h, "t1");
+    assert!(first > 0);
+    assert_eq!(follow_reads(&h, "t2"), 0);
+    assert!(h.log.iter().any(|e| matches!(e, Effect::CallT3 { lane: Lane::Poll, args, .. } if args["maxCharsPerItem"] == 20000)));
+
+    // nobody watches and the row is unchanged: no more reads, however many list polls
+    for _ in 0..10 {
+        h.advance(3);
+        h.serve();
+    }
+    assert_eq!(follow_reads(&h, "t1"), first);
+
+    // the list sees it change: one read picks the new item up
+    h.t3.items.get_mut(&key("L", "t1")).unwrap().push(item("b", 1, "assistant_message", "fresh news"));
+    h.t3.threads.get_mut("L").unwrap()[0] = row("t1", "completed", "r1", t0() + chrono::Duration::seconds(60));
+    h.advance(3);
+    h.serve();
+    assert_eq!(follow_reads(&h, "t1"), first + 1);
+
+    // opening it shows the whole chat straight from the backlog
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "thread.open", json!({"key": "L:t1"}));
+    let lines = appended(&events_to(&eff, 1), &key("L", "t1"));
+    assert!(lines.iter().any(|l| l.contains("hello")) && lines.iter().any(|l| l.contains("fresh news")), "{lines:?}");
+
+    // closed again, it stays while the thread is active
+    h.req_json(1, "thread.close", json!({"key": "L:t1"}));
+    h.advance(60);
+    h.serve();
+    assert_eq!(h.hub.followed(), vec![key("L", "t1")]);
+
+    // settled: it lingers out like any follower
+    h.t3.threads.get_mut("L").unwrap()[0].insert("settled".into(), true.into());
+    h.advance(3);
+    h.serve();
+    assert_eq!(h.hub.followed(), vec![key("L", "t1")]);
+    h.advance(31);
+    assert!(h.hub.followed().is_empty());
+}
+
+#[test]
+fn a_background_follower_of_a_settled_open_chat_stays_while_it_is_open() {
+    let mut h = H::with(|c| c.background_follow = true);
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
+    h.t3.items.insert(key("L", "t1"), vec![item("a", 0, "user_message", "hello")]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    h.req_json(1, "thread.open", json!({"key": "L:t1"}));
+    h.serve();
+    h.t3.threads.get_mut("L").unwrap()[0].insert("settled".into(), true.into());
+    h.advance(3);
+    h.serve();
+    h.advance(60);
+    h.serve();
+    // still open: still followed (and polled like an open chat)
+    assert_eq!(h.hub.followed(), vec![key("L", "t1")]);
+    let before = follow_reads(&h, "t1");
+    h.advance(5);
+    h.serve();
+    assert!(follow_reads(&h, "t1") > before);
+    h.req_json(1, "thread.close", json!({"key": "L:t1"}));
+    h.advance(31);
+    assert!(h.hub.followed().is_empty());
+}
