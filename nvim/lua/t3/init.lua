@@ -89,6 +89,7 @@ end
 local function subscribe(chat)
   by_key[chat.key] = chat
   pcall(vim.api.nvim_buf_set_name, chat.ibuf, "t3-reply://" .. chat.key)
+  require("t3.unsent").restore(chat)
   chat.client:open(chat.key, { history = 60 }, function(method, ev)
     chat_mod.on_event(chat, method, ev)
   end)
@@ -132,6 +133,7 @@ local function track(chat)
   vim.api.nvim_create_autocmd("BufWipeout", {
     buffer = chat.tbuf,
     callback = function()
+      require("t3.unsent").save(chat) -- before it's closed: what's typed now stays on disk
       chat.closed = true
       chats[chat.tbuf] = nil
       if chat.ibuf then chats[chat.ibuf] = nil end
