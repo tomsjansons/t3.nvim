@@ -224,6 +224,22 @@ T.test("j/k, arrows and C-n/C-p skip headers; moving previews after a pause, foc
   T.eq(vim.api.nvim_win_get_buf(app.chat_win), t3._chats()["L:a"].tbuf)
 end)
 
+T.test("<CR> on a thread opens it with the chat focused, in normal mode", function()
+  start_app({ row("a", "idle"), row("b", "done") })
+  goto_key("L:b")
+  press("<CR>")
+  T.eq(app.current, "L:b")
+  T.eq(vim.api.nvim_get_current_win(), app.chat_win, "the transcript has focus")
+  T.eq(vim.api.nvim_win_get_buf(app.chat_win), t3._chats()["L:b"].tbuf)
+  T.eq(vim.api.nvim_get_mode().mode, "n")
+  -- l does the same
+  vim.api.nvim_set_current_win(app.list_win)
+  goto_key("L:a")
+  press("l")
+  T.eq(app.current, "L:a")
+  T.eq(vim.api.nvim_get_current_win(), app.chat_win)
+end)
+
 T.test("keys map to requests: s settles or unsettles, a lists all, S stops, A asks, o opens the link", function()
   local fake = start_app({ row("a", "idle"), row("s", "settled") })
   goto_key("L:a")
