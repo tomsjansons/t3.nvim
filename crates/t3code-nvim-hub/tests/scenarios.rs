@@ -1946,3 +1946,129 @@ fn login_secrets_is_its_own_op() {
     let eff = h.req_json(1, "login", json!({}));
     assert_eq!(the_op(&eff).1, Op::Login);
 }
+
+// ── questions read ahead ──────────────────────────────────────────────────────
+
+/// t1 asks a question; T3 has its request.
+fn asking_setup() -> H {
+    let mut h = H::with(|c| c.background_follow = true);
+    h.t3.threads.insert("L".into(), vec![row("t1", "running", "r1", t0())]);
+    let mut q = item("q1", 1, "user_input_request", "Which branch?");
+    q["status"] = "waiting".into();
+    h.t3.items.insert(key("L", "t1"), vec![item("a", 0, "user_message", "go"), q]);
+    h.t3.requests.insert(key("L", "t1"), vec![("r-1".into(), json!([{"id": "branch", "question": "Which branch?"}]))]);
+    h
+}
+
+fn pending_calls(eff: &[Effect]) -> usize {
+    eff.iter().filter(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_pending_request")).count()
+}
+
+fn the_questions(eff: &[Effect]) -> Vec<String> {
+    events_to(eff, 1)
+        .into_iter()
+        .find_map(|e| if let Event::Questions(q) = e { Some(q.requests.into_iter().map(|r| r.request_id).collect()) } else { None })
+        .expect("a questions event")
+}
+
+#[test]
+fn questions_are_read_ahead_and_answered_at_once() {
+    let mut h = asking_setup();
+    h.envs(vec![local()]);
+    let eff = h.serve();
+    // the background follower saw the open question and read its request
+    assert_eq!(pending_calls(&eff), 2);
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "questions", json!({"key": "L:t1"}));
+    assert_eq!(pending_calls(&eff), 0, "answered from what was read ahead");
+    assert_eq!(the_questions(&eff), ["r-1"]);
+    assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
+}
+
+#[test]
+fn questions_wait_for_the_read_under_way() {
+    let mut h = asking_setup();
+    h.envs(vec![local()]);
+    h.serve_except("t3_pending_request");
+    let list = h.take("t3_pending_request");
+    assert_eq!(list.lane, Lane::Poll);
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "questions", json!({"key": "L:t1"}));
+    assert_eq!(pending_calls(&eff), 0);
+    assert!(replies_to(&eff, 1).is_empty(), "waits for the read");
+    let result = h.t3.answer(&list).unwrap();
+    h.reply(list.corr, result);
+    // the rest goes on the interactive lane: someone is waiting
+    let read = h.take("t3_pending_request");
+    assert_eq!(read.lane, Lane::Interactive);
+    let result = h.t3.answer(&read).unwrap();
+    let eff = h.reply(read.corr, result);
+    assert_eq!(the_questions(&eff), ["r-1"]);
+    assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
+}
+
+#[test]
+fn a_failed_read_ahead_falls_back_to_reading_for_the_request() {
+    let mut h = asking_setup();
+    h.envs(vec![local()]);
+    h.serve_except("t3_pending_request");
+    let list = h.take("t3_pending_request");
+    h.connect(1, Role::Main);
+    h.req_json(1, "questions", json!({"key": "L:t1"}));
+    let eff = h.reply(list.corr, Err(ErrorInfo::new(ErrorKind::Transport, "relay down")));
+    assert_eq!(pending_calls(&eff), 1, "its own read");
+    let eff = h.serve();
+    assert_eq!(the_questions(&eff), ["r-1"]);
+}
+
+#[test]
+fn answered_questions_leave_the_read_ahead() {
+    let mut h = asking_setup();
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "answer", json!({"key": "L:t1", "request_id": "r-1", "answers": {"branch": "main"}}));
+    assert_eq!(pending_calls(&eff), 1);
+    h.serve();
+    // nothing left read ahead: the request reads for itself
+    h.t3.requests.clear();
+    let eff = h.req_json(1, "questions", json!({"key": "L:t1"}));
+    assert_eq!(pending_calls(&eff), 1);
+    let eff = h.serve();
+    assert!(the_questions(&eff).is_empty());
+}
+
+#[test]
+fn a_failed_answer_forgets_the_read_ahead() {
+    let mut h = asking_setup();
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    h.req_json(1, "answer", json!({"key": "L:t1", "request_id": "r-1", "answers": {"branch": "main"}}));
+    let c = h.take("t3_pending_request");
+    h.reply(c.corr, Err(ErrorInfo::new(ErrorKind::T3, "nope")));
+    let eff = h.req_json(1, "questions", json!({"key": "L:t1"}));
+    assert_eq!(pending_calls(&eff), 1, "read again");
+    let eff = h.serve();
+    assert_eq!(the_questions(&eff), ["r-1"]);
+}
+
+#[test]
+fn a_question_answered_elsewhere_is_read_again() {
+    let mut h = asking_setup();
+    h.envs(vec![local()]);
+    h.serve();
+    // a second question arrives; the list sees the thread change
+    let mut q = item("q2", 2, "user_input_request", "Ship it?");
+    q["status"] = "waiting".into();
+    h.t3.items.get_mut(&key("L", "t1")).unwrap().push(q);
+    h.t3.requests.get_mut(&key("L", "t1")).unwrap().push(("r-2".into(), json!([{"id": "ship"}])));
+    h.t3.threads.get_mut("L").unwrap()[0] = row("t1", "running", "r1", t0() + chrono::Duration::seconds(30));
+    h.advance(10);
+    let eff = h.serve();
+    assert_eq!(pending_calls(&eff), 3, "list and both reads");
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "questions", json!({"key": "L:t1"}));
+    assert_eq!(the_questions(&eff), ["r-1", "r-2"]);
+}
+

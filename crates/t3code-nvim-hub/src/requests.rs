@@ -11,13 +11,13 @@ use t3code_nvim_model::snooze::{parse_span, resolve_all};
 use t3code_nvim_model::text::one_line;
 use t3code_nvim_model::requests::{request_ids, request_questions};
 use t3code_nvim_model::{obj, Get, Obj, ThreadKey};
-use t3code_nvim_proto::event::{PendingRequest, Questions};
+use t3code_nvim_proto::event::PendingRequest;
 use t3code_nvim_proto::request::{Launch, Role, Send, Snooze, SnoozeWhen, Viewing};
 use t3code_nvim_proto::request::MAX_FILES;
 use t3code_nvim_proto::response::{Launched, Projects, SnoozeChoice, SnoozeChoices, Status, Welcome, CUSTOM, UNSNOOZE};
-use t3code_nvim_proto::{ErrorKind, Event, FileRef, ProtoError, Request, PROTOCOL_VERSION};
+use t3code_nvim_proto::{ErrorKind, FileRef, ProtoError, Request, PROTOCOL_VERSION};
 
-fn shutting_down() -> ProtoError {
+pub(crate) fn shutting_down() -> ProtoError {
     ProtoError::new(ErrorKind::Transport, "the daemon is shutting down")
 }
 
@@ -90,15 +90,12 @@ impl<Tz: TimeZone> Hub<Tz> {
             Request::SnoozePresets(p) => self.snooze_presets(reply, &p.key),
             Request::Snooze(p) => self.snooze(reply, p),
             Request::Unsnooze(p) => self.organize(reply, &p.key, "unsnooze", None, "unsnoozed".into()),
-            Request::Questions(p) => {
-                let args = json!({"action": "list", "environmentId": p.key.env(), "threadId": p.key.thread()});
-                let env = p.key.env().to_string();
-                self.request_call(reply, &env, "t3_pending_request", args, TIMEOUT, Then::QuestionsList { key: p.key });
-            }
+            Request::Questions(p) => self.questions(reply, p.key),
             Request::Answer(p) => {
                 let args = json!({"action": "respond", "environmentId": p.key.env(), "threadId": p.key.thread(),
                                   "requestId": p.request_id, "answers": Value::Object(p.answers)});
-                let then = Then::Ack { key: Some(p.key.clone()), info: Some("answered".into()), refetch: None, bump: true };
+                self.questions_answered(&p.key, &p.request_id);
+                let then = Then::Answered { key: p.key.clone() };
                 self.request_call(reply, p.key.env(), "t3_pending_request", args, TIMEOUT, then);
             }
             Request::Verbose(p) => self.verbose(reply, p.key, p.on),
@@ -322,6 +319,9 @@ impl<Tz: TimeZone> Hub<Tz> {
                     // the settle didn't happen: a later one by someone else isn't ours
                     self.unjournal_settle(key, *at);
                 }
+                if let Then::Answered { key } = &then {
+                    self.questions_forget(key);
+                }
                 if e.tool.is_none() {
                     e.tool = Some(tool);
                 }
@@ -354,6 +354,11 @@ impl<Tz: TimeZone> Hub<Tz> {
                 if let Some(env) = refetch {
                     self.refetch(&env);
                 }
+            }
+            Then::Answered { key } => {
+                self.bump(&key);
+                self.info(reply.client, Some(&key), "answered".into());
+                self.reply_ok(&reply, crate::io::empty());
             }
             Then::QuestionsList { key } => {
                 let mut ids = request_ids(&d);
@@ -394,11 +399,8 @@ impl<Tz: TimeZone> Hub<Tz> {
                 self.request_call(reply, key.env(), "t3_pending_request", args, TIMEOUT, then);
             }
             None => {
-                let seq = self.seq(&key);
-                let secrets = self.open_secrets(&key);
-                let ev = Event::Questions(Questions { key, seq, requests: done, secrets });
-                self.send_frame(reply.client, ev.to_frame(), true);
-                self.reply_ok(&reply, crate::io::empty());
+                self.questions_read_live(&key, &done);
+                self.send_questions(&reply, key, done);
             }
         }
     }
