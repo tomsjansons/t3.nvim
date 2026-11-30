@@ -264,18 +264,18 @@ T.test("<CR> on a thread opens it with the chat focused, in normal mode", functi
   T.eq(vim.api.nvim_get_current_win(), app.chat_win)
 end)
 
-T.test("keys map to requests: s settles or unsettles, a lists all, S stops, A asks, o opens the link", function()
+T.test("keys map to requests: S settles or unsettles, a lists all, C-s stops, A asks, o opens the link", function()
   local fake = start_app({ row("a", "idle"), row("s", "settled") })
   goto_key("L:a")
-  press("s")
+  press("S")
   T.wait(function() return last(fake, "settle") end, "settle")
   T.eq(last(fake, "settle"), { key = "L:a" })
   goto_key("L:s")
-  press("s")
+  press("S")
   T.wait(function() return last(fake, "unsettle") end, "unsettle")
   T.eq(last(fake, "unsettle"), { key = "L:s" })
   goto_key("L:a")
-  press("S")
+  press("<C-s>")
   T.wait(function() return last(fake, "stop") end, "stop")
   T.eq(last(fake, "stop"), { key = "L:a" })
   press("r")
@@ -324,7 +324,7 @@ T.test("keys map to requests: s settles or unsettles, a lists all, S stops, A as
   -- a failure is shown
   fake:on("settle", function() return nil, { code = -32006, message = "nope", data = { kind = "t3", tool = "t3_thread_organize" } } end)
   goto_key("L:a")
-  press("s")
+  press("S")
   T.wait(function() return T.notified(notes, "settle: t3_thread_organize: nope") end, "the error")
 end)
 
@@ -483,7 +483,7 @@ T.test("drafts: a new thread's text is listed under DRAFTS, kept on disk, reopen
   T.eq(vim.api.nvim_win_get_buf(app.reply_win), draft)
   -- thread keys on a draft say what it is
   goto_key("t3-new://L/p1")
-  press("s")
+  press("S")
   T.ok(T.notified(notes, "that's a draft"))
   T.eq(#fake:got("settle"), 0)
   -- a new Neovim: the draft comes back from disk, with its launch id
