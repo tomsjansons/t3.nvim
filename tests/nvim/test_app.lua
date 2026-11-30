@@ -562,7 +562,9 @@ T.test("only the last t3_max_followed threads stay followed; showing an evicted 
   vim.g.t3_max_followed = 2
   local fake = start_app({ row("a", "idle", { age = 1 }), row("b", "idle", { age = 2 }), row("c", "idle", { age = 3 }) })
   fake:on("thread.open", function(p, conn)
-    vim.schedule(function() conn:event("append", { key = p.key, seq = 1, lines = { "line of " .. p.key } }) end)
+    vim.schedule(function()
+      conn:event("item", { key = p.key, seq = 1, item = { type = "assistant_message", text = "line of " .. p.key } })
+    end)
   end)
   app.open("L:a")
   local a = t3._chats()["L:a"]
@@ -582,7 +584,7 @@ T.test("only the last t3_max_followed threads stay followed; showing an evicted 
   local opens = vim.tbl_filter(function(f) return f.params.key == "L:a" end, fake:got("thread.open"))
   T.eq(#opens, 2, "followed again")
   T.eq(opens[2].params.since, nil, "a full replay")
-  T.wait(function() return vim.deep_equal(T.lines(a.tbuf), { "line of L:a" }) end, "replayed once")
+  T.wait(function() return vim.deep_equal(T.lines(a.tbuf), { "line of L:a", "", "" }) end, "replayed once")
 end)
 
 T.test("viewing follows focus: the chat's key in its windows, null elsewhere and when Neovim loses focus", function()

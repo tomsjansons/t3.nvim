@@ -4,7 +4,7 @@
 local P = {}
 
 --- Bumped with t3code_nvim_proto::PROTOCOL_VERSION.
-P.PROTOCOL = 1
+P.PROTOCOL = 2
 
 --- The longest frame either side accepts (t3code_nvim_proto::MAX_FRAME).
 P.MAX_FRAME = 1024 * 1024
@@ -12,14 +12,13 @@ P.MAX_FRAME = 1024 * 1024
 --- Request methods (t3code_nvim_proto::Request::METHODS).
 P.METHODS = {
   "hello", "list.sub", "list.unsub", "thread.open", "thread.close", "thread.more", "send", "stop",
-  "settle", "unsettle", "snooze.presets", "snooze", "unsnooze", "questions", "answer", "verbose",
-  "projects", "launch", "viewing", "term.open", "retitle", "complete", "login", "status", "shutdown",
+  "settle", "unsettle", "snooze.presets", "snooze", "unsnooze", "questions", "answer", "projects", "launch", "viewing", "term.open", "retitle", "complete", "login", "status", "shutdown",
 }
 
 --- Event names (t3code_nvim_proto::Event::METHODS).
 P.EVENTS = {
-  "threads", "envs", "reset", "append", "meta", "state", "image", "questions", "info", "error",
-  "settled", "focus", "osc", "conn",
+  "threads", "envs", "reset", "item", "transition", "meta", "state", "image", "questions", "info",
+  "error", "settled", "focus", "osc", "conn",
 }
 
 local function set(list)
@@ -113,11 +112,11 @@ end
 --- Whether a decoded event's params have what the client relies on: a string key and a
 --- numeric seq where the event is per thread, and the fields it reads.
 local NEEDS = {
-  append = { lines = "table" }, meta = { machine = "string" }, state = { state = "string" },
-  questions = { requests = "table" }, osc = { data = "string" }, image = { path = "string" },
-  info = { msg = "string" }, error = { msg = "string" },
+  item = { item = "table" }, transition = { label = "string" }, meta = { machine = "string" },
+  state = { state = "string" }, questions = { requests = "table" }, osc = { data = "string" },
+  image = { path = "string" }, info = { msg = "string" }, error = { msg = "string" },
 }
-local KEYED = set({ "append", "meta", "state", "image", "questions", "settled", "focus", "osc" })
+local KEYED = set({ "item", "transition", "meta", "state", "image", "questions", "settled", "focus", "osc" })
 
 function P.valid_event(method, p)
   if type(p) ~= "table" then return false end

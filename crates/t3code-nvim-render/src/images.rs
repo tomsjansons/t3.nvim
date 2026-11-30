@@ -1,9 +1,8 @@
-//! Image lines in the Neovim view: attachment notes and markdown images in user and assistant
-//! messages become `![name](local path)` lines the view can draw.
+//! Images in the transcript: attachment notes and markdown images in user and assistant
+//! messages, which the Neovim view draws from local files.
 use crate::re;
 use regex::Regex;
 use serde_json::Value;
-use std::collections::HashSet;
 use std::sync::OnceLock;
 use t3code_nvim_model::Get;
 
@@ -46,88 +45,36 @@ pub fn remote_cache_name(env_id: &str, remote: &str) -> String {
     format!("{}{ext}", &digest[..16])
 }
 
-/// Where the images in a transcript are on this machine. The binary implements it with the
-/// image map file, `is_file` checks and background SSH fetches; tests use a fake.
-pub trait ImageResolver {
-    /// The local file to show for an image `path` as the transcript names it, or `None` to
-    /// leave the line as it is.
-    fn resolve(&mut self, path: &str) -> Option<String>;
-    /// Local images t3code-nvim sent along with the user message `text` (they're shown after it).
-    fn sent_with(&mut self, text: &str) -> Vec<String>;
-}
-
-/// Rewrite the image lines of `md`, the rendered markdown of item `it`. Only user and assistant
-/// messages are touched, and attachment notes only in user messages. Each resolved image
-/// becomes `![name](local)` plus a blank line; images sent with a user message that the text
-/// didn't already show are appended.
-pub fn rewrite_images(md: String, it: &Value, r: &mut impl ImageResolver) -> String {
+/// The image paths the text of item `it` names, in order, each once: attachment notes in user
+/// messages, and lines that are only a markdown image with an absolute path in user and
+/// assistant messages. The client draws those lines with the local files the daemon resolves
+/// for these paths.
+pub fn image_paths(it: &Value) -> Vec<String> {
     let typ = it.st("type");
     if typ != "user_message" && typ != "assistant_message" {
-        return md;
+        return vec![];
     }
-    let mut lines: Vec<String> = vec![];
-    let mut shown: HashSet<String> = HashSet::new();
-    for line in md.split('\n') {
-        let (name, path) = if let Some(h) = attached_re().captures(line.trim()) {
-            if typ != "user_message" {
-                lines.push(line.to_string());
-                continue;
-            }
-            (h[1].to_string(), h[2].to_string())
-        } else if let Some(h) = md_image_re().captures(line) {
-            (h[1].to_string(), h[2].to_string())
-        } else {
-            lines.push(line.to_string());
-            continue;
+    let mut out: Vec<String> = vec![];
+    for line in it.st("text").split('\n') {
+        let path = match attached_re().captures(line.trim()) {
+            Some(h) if typ == "user_message" => h[2].to_string(),
+            Some(_) => continue,
+            None => match md_image_re().captures(line) {
+                Some(h) => h[2].to_string(),
+                None => continue,
+            },
         };
-        let name = if name.is_empty() {
-            std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
-        } else {
-            name
-        };
-        match r.resolve(&path) {
-            Some(l) => {
-                lines.push(format!("![{name}]({l})"));
-                lines.push(String::new());
-                shown.insert(l);
-            }
-            None => lines.push(line.to_string()),
+        if !out.contains(&path) {
+            out.push(path);
         }
     }
-    if typ == "user_message" {
-        for l in r.sent_with(it.st("text")) {
-            if !shown.contains(&l) {
-                lines.push(format!("![image]({l})"));
-                lines.push(String::new());
-            }
-        }
-    }
-    lines.join("\n")
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::render_md;
     use serde_json::json;
-    use std::collections::HashMap;
-
-    #[derive(Default)]
-    struct Fake {
-        map: HashMap<String, String>,
-        sent: Vec<String>,
-        asked: Vec<String>,
-    }
-
-    impl ImageResolver for Fake {
-        fn resolve(&mut self, path: &str) -> Option<String> {
-            self.asked.push(path.to_string());
-            self.map.get(path).cloned()
-        }
-        fn sent_with(&mut self, _text: &str) -> Vec<String> {
-            self.sent.clone()
-        }
-    }
 
     #[test]
     fn patterns() {
@@ -138,36 +85,20 @@ mod tests {
     }
 
     #[test]
-    fn rewrites_user_attachments() {
-        let it = json!({"type": "user_message", "text": "look\n[Attached image \"shot.png\" is saved at: /tmp/t3code-nvim/a.png]\n![](/r/b.png)\n![x](/missing.png)"});
-        let mut f = Fake::default();
-        f.map.insert("/tmp/t3code-nvim/a.png".into(), "/cache/a.png".into());
-        f.map.insert("/r/b.png".into(), "/cache/b.png".into());
-        f.sent = vec!["/cache/a.png".into(), "/cache/c.png".into()];
-        let out = rewrite_images(render_md(&it, false).unwrap(), &it, &mut f);
-        assert_eq!(
-            out,
-            "## › you\n\nlook\n![shot.png](/cache/a.png)\n\n![b.png](/cache/b.png)\n\n![x](/missing.png)\n\n![image](/cache/c.png)\n"
-        );
+    fn user_paths() {
+        let it = json!({"type": "user_message", "text": "look\n[Attached image \"shot.png\" is saved at: /tmp/t3code-nvim/a.png]\n![](/r/b.png)\n![x](/missing.png)\n![again](/r/b.png)"});
+        assert_eq!(image_paths(&it), ["/tmp/t3code-nvim/a.png", "/r/b.png", "/missing.png"]);
     }
 
     #[test]
-    fn assistant_keeps_attachment_notes() {
+    fn assistant_skips_attachment_notes() {
         let it = json!({"type": "assistant_message", "text": "[Attached image \"x.png\" is saved at: /tmp/x.png]\n![p](/tmp/p.png)"});
-        let mut f = Fake::default();
-        f.map.insert("/tmp/x.png".into(), "/l/x.png".into());
-        f.map.insert("/tmp/p.png".into(), "/l/p.png".into());
-        f.sent = vec!["/l/never.png".into()];
-        let out = rewrite_images(render_md(&it, false).unwrap(), &it, &mut f);
-        assert_eq!(out, "[Attached image \"x.png\" is saved at: /tmp/x.png]\n![p](/l/p.png)\n\n");
-        assert_eq!(f.asked, ["/tmp/p.png"]);
+        assert_eq!(image_paths(&it), ["/tmp/p.png"]);
     }
 
     #[test]
-    fn other_items_untouched() {
-        let it = json!({"type": "command_execution", "text": "![x](/a.png)"});
-        let mut f = Fake::default();
-        assert_eq!(rewrite_images("same".into(), &it, &mut f), "same");
-        assert!(f.asked.is_empty());
+    fn other_items_name_none() {
+        assert!(image_paths(&json!({"type": "command_execution", "text": "![x](/a.png)"})).is_empty());
+        assert!(image_paths(&json!(null)).is_empty());
     }
 }

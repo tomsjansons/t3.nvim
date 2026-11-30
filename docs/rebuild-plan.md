@@ -52,7 +52,7 @@ Today t3code-nvim mixes three jobs:
 | crate | kind | contents (source today) |
 |---|---|---|
 | `t3code-nvim-model` | pure | Thread rows, `thread_state`, `tail_state`, `needs_tail`, `norm`, tags, state style/order, `request_ids`, `request_questions` (`api.rs` pure parts, `util.rs`) |
-| `t3code-nvim-render` | pure | `render_md`, `is_final`, `is_ask`; image-line rewriting with a resolver closure instead of the filesystem (`render.rs`, `Watcher::render`) |
+| `t3code-nvim-render` | pure | `is_final`, `is_ask`, the image paths an item names, image-map keys (drawing items moved to `nvim/lua/t3/render.lua`, protocol 2) |
 | `t3code-nvim-follow` | pure | Follower state machine: `step(&mut State, ReadResult) -> (Vec<ThreadEvent>, NextRead)`; cursor, printed, running (`Watcher::poll_once`) |
 | `t3code-nvim-board` | pure | List visibility, grouping, sorting, snapshot diffing, cursor-stable keys (`Board::visible`, `draw` grouping) |
 | `t3code-nvim-snooze` | pure | Resolves T3 `snoozePresets` to instants (clock and timezone injected) and labels them; `parse_span` for custom input |
@@ -111,7 +111,7 @@ Focus requests go to `main`. Any client can report `viewing`.
 - **Commands:**
   - Session: `hello{role, version, zellij?}`.
   - List: `list.sub{all}` / `list.unsub`.
-  - Thread view: `thread.open{env, thread, history}` / `thread.close`, `verbose`.
+  - Thread view: `thread.open{env, thread, history}` / `thread.close`, `thread.more` (older `items`). Reasoning on or off (`/v`) is the client's own setting.
   - Messaging: `send{key, text, files}`, `stop`.
   - Organize: `settle`, `unsettle`, `snooze.presets{key}` (T3's presets resolved now, plus Unsnooze when snoozed, plus "Custom"), `snooze{key, until | preset_index | span}`, `unsnooze`.
   - Questions: `questions` / `answer{requestId, answers}`.
@@ -120,7 +120,8 @@ Focus requests go to `main`. Any client can report `viewing`.
   - Terminals: `term.open{env, key?, target}`.
   - Debugging and upgrades: `status`, `shutdown`.
 - **Events:**
-  - Reused from the bridge: `append`, `meta`, `state`, `image`, `questions`, `info`, `error`, `settled`.
+  - Reused from the bridge: `meta`, `state`, `image`, `questions`, `info`, `error`, `settled`.
+  - `item{key, seq, item}`: one T3 transcript item (`id`, `type`, `status`, `text`, `title`, `truncated`, `phase`, plus the daemon's resolved `images` and `sent`); the client renders it. `transition{key, seq, state, label}`: the `──` divider. (Protocol 1's `append` of rendered lines is gone.)
   - New:
     - `threads`: snapshot sent when its hash changes.
     - `envs`: per-machine status, errors, skipped counts.
@@ -154,7 +155,7 @@ Focus requests go to `main`. Any client can report `viewing`.
 | `g?` | help |
 
 **Chat buffer:**
-- Read-only markdown, the daemon's `render_md` output.
+- Read-only markdown, drawn by `t3.render` from the daemon's `item` and `transition` events (it keeps them, so `/v` redraws).
 - Follows the end only in windows that were already at the end.
 - Winbar shows state, title, machine and detail. Kitty images as today.
 - Handles `reset`.

@@ -41,23 +41,29 @@ local function script(fake, events)
   end)
 end
 
+--- An `item` event's params: an assistant message, or another type.
+local function item(seq, text, typ)
+  return { "item", { seq = seq, item = { type = typ or "assistant_message", text = text, status = "completed", phase = "final" } } }
+end
+
 local function wait_lines(buf, want, what)
   T.wait(function() return vim.deep_equal(T.lines(buf), want) end, what or vim.inspect(want))
 end
 
-T.test("append, reset and replay land in order; meta and state set the bars", function()
+T.test("items, transitions, reset and replay land in order; meta and state set the bars", function()
   local fake = setup()
   script(fake, {
-    { "append", { seq = 1, lines = { "old 1", "old 2" } } },
+    item(1, "old 1"),
     { "reset", { seq = 4 } },
     { "meta", { seq = 2, title = "Fix it", machine = "box", ["local"] = false, link = "https://t3/x" } },
-    { "append", { seq = 3, lines = { "**you**", "hello" } } },
+    item(3, "hello", "user_message"),
     { "state", { seq = 4, state = "needs_you", glyph = "◆", label = "NEEDS YOU", detail = "a question" } },
-    { "append", { seq = 5, lines = { "", "**agent**", "hi" } } },
+    { "transition", { seq = 5, state = "needs_you", label = "NEEDS YOU" } },
+    item(6, "hi"),
   })
   local chat = t3.open({ thread = "t1", env = "L" })
   T.eq(chat.key, "L:t1")
-  wait_lines(chat.tbuf, { "**you**", "hello", "", "**agent**", "hi" })
+  wait_lines(chat.tbuf, { "## › you", "", "hello", "", "", "  ── NEEDS YOU", "", "hi", "", "" })
   local open = fake:got("thread.open")[1].params
   T.eq(open, { key = "L:t1", history = 60 })
   T.match(vim.api.nvim_buf_get_name(chat.tbuf), "t3://box/Fix it$")
@@ -76,11 +82,11 @@ end)
 T.test("without an env the local machine's id comes from status", function()
   local fake = setup()
   fake.envs = { { id = "far", label = "far", ["local"] = false }, { id = "L0", label = "here", ["local"] = true } }
-  script(fake, { { "append", { seq = 1, lines = { "x" } } } })
+  script(fake, { item(1, "x") })
   local chat = t3.open("t9")
   T.wait(function() return chat.key end, "the key")
   T.eq(chat.key, "L0:t9")
-  wait_lines(chat.tbuf, { "x" })
+  wait_lines(chat.tbuf, { "x", "", "" })
 end)
 
 T.test(":w sends the text and the attachments, split out of the reply", function()
@@ -116,17 +122,42 @@ T.test("slash commands in the reply become requests", function()
   script(fake, {})
   local chat = t3.open({ thread = "t1", env = "L" })
   T.wait(function() return #fake:got("thread.open") == 1 end, "open")
-  for _, cmd in ipairs({ "/stop", "/settle", "/v", "/verbose", "/answer" }) do
+  for _, cmd in ipairs({ "/stop", "/settle", "/answer" }) do
     vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { cmd })
     vim.api.nvim_buf_call(chat.ibuf, function() vim.cmd("write") end)
   end
   T.wait(function() return #fake:got("questions") == 1 end, "questions")
   T.eq(#fake:got("stop"), 1)
   T.eq(#fake:got("settle"), 1)
-  T.eq(#fake:got("verbose"), 2)
-  T.eq(fake:got("verbose")[1].params, { key = "L:t1", on = true })
   T.eq(fake:got("stop")[1].params, { key = "L:t1" })
   T.eq(#fake:got("send"), 0, "commands aren't sent as text")
+end)
+
+T.test("/v shows reasoning: the chat is drawn again, the cursor stays on its item", function()
+  local fake = setup()
+  script(fake, { item(1, "q", "user_message"), item(2, "deep", "reasoning"), item(3, "a"), item(4, "b"), item(5, "c") })
+  local chat = t3.open({ thread = "t1", env = "L" })
+  local plain = { "## › you", "", "q", "", "", "a", "", "", "b", "", "", "c", "", "" }
+  wait_lines(chat.tbuf, plain)
+  local win = vim.fn.bufwinid(chat.tbuf)
+  vim.api.nvim_win_set_cursor(win, { 6, 0 })
+  for _, cmd in ipairs({ "/v", "/verbose" }) do
+    vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { cmd })
+    vim.api.nvim_buf_call(chat.ibuf, function() vim.cmd("write") end)
+    if cmd == "/v" then
+      T.eq(chat.verbose, true)
+      T.eq(T.lines(chat.tbuf), { "## › you", "", "q", "", "", "> *thinking:* deep", "", "a", "", "", "b", "", "", "c", "", "" })
+      T.eq(vim.api.nvim_win_get_cursor(win)[1], 8, "still on a")
+      T.ok(T.notified(notes, "verbose on"))
+    end
+  end
+  T.eq(T.lines(chat.tbuf), plain)
+  T.eq(vim.api.nvim_win_get_cursor(win)[1], 6)
+  T.eq(#fake:got("verbose"), 0, "nothing asked of the daemon")
+  -- new items follow the setting
+  chat_mod.set_verbose(chat, true)
+  chat_mod.on_event(chat, "item", { key = "L:t1", seq = 6, item = { type = "reasoning", text = "more" } })
+  T.eq(T.lines(chat.tbuf)[#T.lines(chat.tbuf) - 1], "> *thinking:* more")
 end)
 
 T.test("any other /name (a skill, the provider's command) is sent to the agent", function()
@@ -363,17 +394,22 @@ T.test(":T3Login opens the URL the daemon reports", function()
   T.ok(T.notified(notes, "Approve t3code%-nvim"))
 end)
 
-T.test(":T3More puts older lines on top", function()
+T.test(":T3More puts older items on top", function()
   local fake = setup()
-  script(fake, { { "append", { seq = 1, lines = { "new" } } } })
+  script(fake, { item(1, "new") })
   fake:on("thread.more", function(p)
-    if p.before == 0 then return { lines = { "older 1", "older 2" }, first = 5 } end
-    return { lines = {}, first = 0 }
+    if p.before == 0 then
+      return { items = { item(0, "older 1")[2].item, item(0, "hmm", "reasoning")[2].item, item(0, "older 2")[2].item }, first = 5 }
+    end
+    return { items = {}, first = 0 }
   end)
   local chat = t3.open({ thread = "t1", env = "L" })
-  wait_lines(chat.tbuf, { "new" })
+  wait_lines(chat.tbuf, { "new", "", "" })
   t3.more(chat)
-  wait_lines(chat.tbuf, { "older 1", "older 2", "new" })
+  wait_lines(chat.tbuf, { "older 1", "", "", "older 2", "", "", "new", "", "" })
+  -- they are drawn again with the rest
+  chat_mod.set_verbose(chat, true)
+  T.eq(T.lines(chat.tbuf), { "older 1", "", "", "> *thinking:* hmm", "", "older 2", "", "", "new", "", "" })
   t3.more(chat)
   T.wait(function() return #fake:got("thread.more") == 2 end, "the second page")
   T.eq(fake:got("thread.more")[2].params.before, 5)

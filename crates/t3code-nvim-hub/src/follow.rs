@@ -5,8 +5,7 @@
 //!   lines, images), each with the key's `seq`, so a second client, or a client that
 //!   reconnects, gets the same chat. `thread.open{since}` resumes after `since` when the
 //!   backlog still covers it, else the client gets `reset{key, seq}` and the whole backlog.
-//! - Items are kept raw and rendered per verbosity on first use (`t3code_nvim_render::render_md` plus
-//!   the image-line rewrite).
+//! - Items are kept raw and resolved (their images) on first send; the client draws them.
 //! - At most one read is outstanding. Each follower has a **generation**: a result for an
 //!   older one (the thread was closed and reopened, or the follower stopped) is dropped, and
 //!   the follower's own `ReadRequest::seq` drops results it no longer waits for.
@@ -21,13 +20,17 @@ use serde_json::{json, Value};
 use std::collections::{BTreeSet, VecDeque};
 use t3code_nvim_follow::{Config, Follower, Meta as FMeta, Next, Phase, ReadError, ReadRequest, ThreadEvent};
 use t3code_nvim_model::{Env, Get, Obj, ThreadKey};
-use t3code_nvim_proto::event::{Append, KeySeq, Meta, Reset, StateEvent};
+use t3code_nvim_proto::event::{Item, ItemEvent, KeySeq, Meta, Reset, StateEvent, Transition};
 use t3code_nvim_proto::request::{ThreadMore, ThreadOpen};
 use t3code_nvim_proto::response::More;
 use t3code_nvim_proto::{Event, ProtoError};
 
 /// How many consecutive failed polls between two `error` events (the first always goes out).
 const ERROR_EVERY: u32 = 20;
+
+/// The most JSON a `thread.more` reply's items take (a frame is at most 1 MiB): older items
+/// past it are left for the next page.
+const MORE_BYTES: usize = 768 * 1024;
 
 /// How many `not_found` reads in a row make a followed thread gone (one could be a hiccup).
 const GONE_AFTER: u32 = 2;
@@ -37,9 +40,8 @@ const GONE_AFTER: u32 = 2;
 pub(crate) enum Stored {
     /// A ready event.
     Ev(Event),
-    /// An item, rendered on demand: `cache[verbose]` holds the lines (`None` inside: nothing
-    /// to show at that verbosity).
-    Item { seq: u64, item: Value, phase: Phase, cache: [Option<Option<Vec<String>>>; 2] },
+    /// An item, resolved on demand: `cache` holds it as sent (images resolved).
+    Item { seq: u64, item: Value, phase: Phase, cache: Option<Item> },
 }
 
 impl Stored {
@@ -141,18 +143,17 @@ impl<Tz: TimeZone> Hub<Tz> {
 
     /// Send the backlog after `since` to one client.
     fn replay(&mut self, client: ClientId, key: &ThreadKey, since: u64) {
-        let verbose = self.clients.get(&client).and_then(|c| c.threads.get(key)).map(|s| s.verbose).unwrap_or(false);
         let n = self.follows.get(key).map(|f| f.backlog.len()).unwrap_or(0);
         for i in 0..n {
-            let Some(ev) = self.backlog_event(key, i, verbose, since) else { continue };
+            let Some(ev) = self.backlog_event(key, i, since) else { continue };
             if !self.notify(client, ev) {
                 return; // overflowed: the client starts over
             }
         }
     }
 
-    /// Backlog entry `i` as an event at this verbosity, if it is after `since` and shows.
-    fn backlog_event(&mut self, key: &ThreadKey, i: usize, verbose: bool, since: u64) -> Option<Event> {
+    /// Backlog entry `i` as an event, if it is after `since`.
+    fn backlog_event(&mut self, key: &ThreadKey, i: usize, since: u64) -> Option<Event> {
         let Hub { follows, images, .. } = self;
         let fl = follows.get_mut(key)?;
         let env = fl.env.clone();
@@ -163,12 +164,8 @@ impl<Tz: TimeZone> Hub<Tz> {
         match st {
             Stored::Ev(e) => Some(e.clone()),
             Stored::Item { seq, item, phase, cache } => {
-                let slot = &mut cache[verbose as usize];
-                if slot.is_none() {
-                    *slot = Some(images.render(&env, key, item, *phase, verbose));
-                }
-                let lines = slot.clone().flatten()?;
-                Some(Event::Append(Append { key: key.clone(), seq: *seq, lines }))
+                let item = cache.get_or_insert_with(|| images.resolve_item(&env, key, item, *phase)).clone();
+                Some(Event::Item(ItemEvent { key: key.clone(), seq: *seq, item }))
             }
         }
     }
@@ -200,7 +197,7 @@ impl<Tz: TimeZone> Hub<Tz> {
         // the follower started
         let before = if p.before > 0 { p.before as i64 } else { from_sub.or(start).unwrap_or(0) };
         if before <= 0 {
-            return self.reply_with(&reply, &More { lines: vec![], first: 0 });
+            return self.reply_with(&reply, &More { items: vec![], first: 0 });
         }
         // `-1` (from the very first item) only where the server is known to take it: older
         // linked servers reject it, and then item 0 can't be read at all
@@ -213,7 +210,7 @@ impl<Tz: TimeZone> Hub<Tz> {
     fn more_read(&mut self, reply: Reply, key: ThreadKey, after: i64, before: i64) {
         let limit = (before - 1 - after).max(0);
         if limit == 0 {
-            return self.reply_with(&reply, &More { lines: vec![], first: 0 });
+            return self.reply_with(&reply, &More { items: vec![], first: 0 });
         }
         let args = read_args(&key, after, limit);
         let call = Call::More { reply, key: key.clone(), after, before };
@@ -229,26 +226,29 @@ impl<Tz: TimeZone> Hub<Tz> {
             }
             Err(e) => return self.reply_err(&reply, e.to_proto()),
         };
-        let verbose = self.clients.get(&reply.client).and_then(|c| c.threads.get(&key)).map(|s| s.verbose).unwrap_or(false);
         let env = self.env_of(key.env());
-        let mut lines = vec![];
-        let mut first = before;
-        for it in d.arr("items") {
-            let pos = it.i("position");
-            if pos >= before || pos <= after {
-                continue;
+        let mut read: Vec<Value> = d.arr("items").into_iter().filter(|it| it.i("position") < before && it.i("position") > after).collect();
+        read.sort_by_key(|it| it.i("position"));
+        // newest first, while the reply stays well under a frame; the rest is the next page's
+        let (mut items, mut size, mut cut) = (vec![], 0, false);
+        for it in read.iter().rev() {
+            let item = self.images.resolve_item(&env, &key, it, Phase::Final);
+            size += serde_json::to_string(&item).map(|j| j.len()).unwrap_or(0);
+            if size > MORE_BYTES && !items.is_empty() {
+                cut = true;
+                break;
             }
-            first = first.min(pos);
-            if let Some(l) = self.images.render(&env, &key, &it, Phase::Final, verbose) {
-                lines.extend(l);
-            }
+            items.push((it.i("position"), item));
         }
+        items.reverse();
+        let first = items.first().map(|(p, _)| *p).unwrap_or(before);
+        let items: Vec<Item> = items.into_iter().map(|(_, it)| it).collect();
         // read down to the start: nothing older is left
-        let first = if after <= 0 { 0 } else { first };
+        let first = if after <= 0 && !cut { 0 } else { first };
         if let Some(s) = self.clients.get_mut(&reply.client).and_then(|c| c.threads.get_mut(&key)) {
             s.more_before = Some(first);
         }
-        self.reply_with(&reply, &More { lines, first: first.max(0) as u64 });
+        self.reply_with(&reply, &More { items, first: first.max(0) as u64 });
         self.flush_fetches();
     }
 
@@ -355,14 +355,14 @@ impl<Tz: TimeZone> Hub<Tz> {
             }
             ThreadEvent::Item { item, phase } => {
                 let seq = self.seq(key);
-                self.push(key, Stored::Item { seq, item, phase, cache: [None, None] });
+                self.push(key, Stored::Item { seq, item, phase, cache: None });
             }
             ThreadEvent::Transition { new, initial, thread, .. } => {
                 self.observe_row(key, &thread);
                 if !initial {
                     let seq = self.seq(key);
-                    let lines = vec![format!("  ── {}", new.style().label), String::new()];
-                    self.push(key, Stored::Ev(Event::Append(Append { key: key.clone(), seq, lines })));
+                    let label = new.style().label.to_string();
+                    self.push(key, Stored::Ev(Event::Transition(Transition { key: key.clone(), seq, state: new, label })));
                 }
             }
             ThreadEvent::State { state, detail, title } => {
@@ -404,13 +404,12 @@ impl<Tz: TimeZone> Hub<Tz> {
         let i = fl.backlog.len() - 1;
         let subs: Vec<ClientId> = fl.subs.iter().copied().collect();
         for c in subs {
-            let verbose = self.clients.get(&c).and_then(|cl| cl.threads.get(key)).map(|s| s.verbose).unwrap_or(false);
             // the backlog may have been trimmed by a send's overflow; look it up again
             let n = self.follows.get(key).map(|f| f.backlog.len()).unwrap_or(0);
             if i >= n {
                 break;
             }
-            if let Some(ev) = self.backlog_event(key, i, verbose, 0) {
+            if let Some(ev) = self.backlog_event(key, i, 0) {
                 self.notify(c, ev);
             }
         }
@@ -477,17 +476,6 @@ impl<Tz: TimeZone> Hub<Tz> {
             m.local = env.local;
             self.push(key, Stored::Ev(Event::Meta(m)));
         }
-    }
-
-    /// `verbose`: toggle (or set) reasoning for this client's chat.
-    pub(crate) fn verbose(&mut self, reply: Reply, key: ThreadKey, on: Option<bool>) {
-        let Some(sub) = self.clients.get_mut(&reply.client).and_then(|c| c.threads.get_mut(&key)) else {
-            return self.reply_err(&reply, ProtoError::new(t3code_nvim_proto::ErrorKind::NotFound, format!("{key} is not open")));
-        };
-        sub.verbose = on.unwrap_or(!sub.verbose);
-        let v = sub.verbose;
-        self.info(reply.client, Some(&key), format!("verbose {}", if v { "on" } else { "off" }));
-        self.reply_ok(&reply, crate::io::empty());
     }
 }
 

@@ -47,13 +47,31 @@ fn request_wire_shape() {
 
 #[test]
 fn event_wire_shape() {
-    let ev = Event::Append(Append { key: key("e:t"), seq: 3, lines: vec!["hi".into(), "".into()] });
+    let item = Item {
+        id: "i1".into(),
+        typ: "user_message".into(),
+        status: "completed".into(),
+        text: "hi".into(),
+        title: None,
+        truncated: false,
+        phase: Phase::Final,
+        images: vec![ItemImage { path: "/r/a.png".into(), local: "/l/a.png".into() }],
+        sent: vec![],
+    };
+    let ev = Event::Item(ItemEvent { key: key("e:t"), seq: 3, item });
     assert_eq!(
         ev.to_frame().to_value(),
-        json!({"jsonrpc": "2.0", "method": "append", "params": {"key": "e:t", "seq": 3, "lines": ["hi", ""]}})
+        json!({"jsonrpc": "2.0", "method": "item", "params": {"key": "e:t", "seq": 3, "item": {
+            "id": "i1", "type": "user_message", "status": "completed", "text": "hi", "truncated": false,
+            "phase": "final", "images": [{"path": "/r/a.png", "local": "/l/a.png"}]}}})
     );
-    assert_eq!(ev.method(), "append");
+    assert_eq!(ev.method(), "item");
     assert_eq!(ev.key_seq(), Some((&key("e:t"), 3)));
+    let tr = Event::Transition(Transition { key: key("e:t"), seq: 4, state: State::Done, label: "DONE".into() });
+    assert_eq!(
+        tr.to_frame().to_value()["params"],
+        json!({"key": "e:t", "seq": 4, "state": "done", "label": "DONE"})
+    );
     let osc = Event::Osc(Osc { key: key("e:t"), seq: 4, data: "\x1b]133;A\x07".into() });
     assert_eq!(osc.to_frame().to_value()["params"]["data"], "\x1b]133;A\x07");
     let st = Event::State(StateEvent {
@@ -89,7 +107,7 @@ fn threads_full_and_delta() {
 #[test]
 fn unknown_events_are_ignorable_and_resets() {
     assert_eq!(Event::parse("future.thing", Some(json!({"x": 1}))).unwrap(), None);
-    assert!(Event::parse("append", Some(json!({}))).is_err(), "known event, bad params");
+    assert!(Event::parse("item", Some(json!({}))).is_err(), "known event, bad params");
     let all = Event::Reset(Reset { key: None, seq: None });
     assert_eq!(all.to_frame().to_value()["params"], json!({}));
     assert_eq!(all.key_seq(), None);
@@ -332,7 +350,7 @@ fn error_replies_for_bad_lines() {
 
 #[test]
 fn encoder_limits() {
-    let big = Event::Append(Append { key: key("e:t"), seq: 1, lines: vec!["x".repeat(MAX_FRAME)] }).to_frame();
+    let big = Event::Info(Message { key: None, seq: None, msg: "x".repeat(MAX_FRAME), code: None, tool: None }).to_frame();
     assert!(matches!(encode(&big), Err(EncodeError::TooLarge { .. })));
     let small = Event::Conn(Conn { state: ConnState::Up, msg: Some("a\nb".into()) }).to_frame();
     let bytes = encode(&small).unwrap();
@@ -450,7 +468,6 @@ pub(crate) fn request() -> impl Strategy<Value = Request> {
         kp().prop_map(Request::Unsnooze),
         kp().prop_map(Request::Questions),
         (k(), s(), obj()).prop_map(|(key, request_id, answers)| Request::Answer(Answer { key, request_id, answers })),
-        (k(), prop::option::of(any::<bool>())).prop_map(|(key, on)| Request::Verbose(Verbose { key, on })),
         s().prop_map(|env| Request::Projects(EnvParams { env })),
         (s(), s(), s(), files(), prop::option::of(s())).prop_map(|(env, project, message, files, client_request_id)| {
             Request::Launch(Launch { env, project, message, files, client_request_id })
@@ -480,6 +497,26 @@ fn message() -> impl Strategy<Value = Message> {
         .prop_map(|(key, seq, msg, code, tool)| Message { key, seq, msg, code, tool })
 }
 
+pub(crate) fn item() -> impl Strategy<Value = Item> {
+    (
+        (s(), s(), s(), s(), prop::option::of(s()), any::<bool>()),
+        prop_oneof![Just(Phase::Ask), Just(Phase::Final), Just(Phase::AnsweredAsk)],
+        prop::collection::vec((s(), s()).prop_map(|(path, local)| ItemImage { path, local }), 0..3),
+        prop::collection::vec(s(), 0..3),
+    )
+        .prop_map(|((id, typ, status, text, title, truncated), phase, images, sent)| Item {
+            id,
+            typ,
+            status,
+            text,
+            title,
+            truncated,
+            phase,
+            images,
+            sent,
+        })
+}
+
 pub(crate) fn event() -> impl Strategy<Value = Event> {
     prop_oneof![
         prop::collection::vec(obj(), 0..3).prop_map(|full| Event::Threads(Threads::Full { full })),
@@ -493,8 +530,9 @@ pub(crate) fn event() -> impl Strategy<Value = Event> {
                     .collect()
             })),
         (prop::option::of(k()), prop::option::of(any::<u64>())).prop_map(|(key, seq)| Event::Reset(Reset { key, seq })),
-        (k(), any::<u64>(), prop::collection::vec(s(), 0..4))
-            .prop_map(|(key, seq, lines)| Event::Append(Append { key, seq, lines })),
+        (ks(), item()).prop_map(|(ks, item)| Event::Item(ItemEvent { key: ks.key, seq: ks.seq, item })),
+        (ks(), prop::sample::select(State::ALL.to_vec()), s())
+            .prop_map(|(ks, state, label)| Event::Transition(Transition { key: ks.key, seq: ks.seq, state, label })),
         (ks(), prop::option::of(s()), s(), any::<bool>(), prop::option::of(s()), prop::option::of(s()), prop::option::of(s()))
             .prop_map(|(ks, title, machine, local, model, worktree, link)| Event::Meta(Meta {
                 key: ks.key,

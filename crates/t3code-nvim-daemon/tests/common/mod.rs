@@ -218,12 +218,12 @@ pub fn note(f: &t3code_nvim_proto::Frame) -> Option<(&str, &Value)> {
     }
 }
 
-/// The text of every `append` for `key` among frames.
+/// The text of every `item` for `key` among frames.
 pub fn appended(frames: &[t3code_nvim_proto::Frame], key: &str) -> Vec<String> {
     frames
         .iter()
         .filter_map(note)
-        .filter(|(m, p)| *m == "append" && p.st("key") == key)
-        .flat_map(|(_, p)| p.arr("lines").into_iter().filter_map(|l| l.as_str().map(String::from)).collect::<Vec<_>>())
+        .filter(|(m, p)| *m == "item" && p.st("key") == key)
+        .filter_map(|(_, p)| p.get("item").map(|it| it.st("text").to_string()))
         .collect()
 }

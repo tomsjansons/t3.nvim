@@ -1,6 +1,9 @@
--- The chat buffer: the daemon's transcript (markdown, read-only), following the thread live,
--- and its winbar. One chat per thread key; its events come from the daemon connection.
+-- The chat buffer: the thread's transcript (markdown, read-only, drawn by t3.render from the
+-- daemon's `item` and `transition` events), following the thread live, and its winbar. One chat
+-- per thread key; its events come from the daemon connection. `chat.entries` keeps what was
+-- drawn, in order, so `/v` (reasoning on or off) can draw it all again.
 local proto = require("t3.proto")
+local render = require("t3.render")
 
 local C = {}
 
@@ -95,6 +98,7 @@ end
 
 --- Empty the transcript (a `reset`: the replay follows).
 function C.clear(chat)
+  chat.entries = {}
   local buf = chat.tbuf
   if not vim.api.nvim_buf_is_valid(buf) then return end
   vim.bo[buf].modifiable = true
@@ -102,6 +106,76 @@ function C.clear(chat)
   vim.bo[buf].modifiable = false
   chat.more_first = nil
   refresh_images(chat, false)
+end
+
+--- One entry's lines (nil: it shows nothing) at this verbosity. An entry is an item or
+--- { transition = label }.
+local function entry_lines(e, verbose)
+  if e.transition then return render.transition(e.transition) end
+  return render.item(e, { verbose = verbose })
+end
+
+--- Every entry's lines, and the line each starts on (1-based) and its line count.
+local function layout(chat, verbose)
+  local lines, at = {}, {}
+  for i, e in ipairs(chat.entries or {}) do
+    local l = entry_lines(e, verbose) or {}
+    at[i] = { start = #lines + 1, n = #l }
+    vim.list_extend(lines, l)
+  end
+  return lines, at
+end
+
+--- Add an entry at the end (draws it).
+function C.add(chat, e)
+  chat.entries = chat.entries or {}
+  table.insert(chat.entries, e)
+  local lines = entry_lines(e, chat.verbose)
+  if lines then C.append(chat, lines) end
+end
+
+--- Add older items at the top (thread.more).
+function C.add_older(chat, items)
+  chat.entries = chat.entries or {}
+  local lines = {}
+  for i, it in ipairs(items) do
+    table.insert(chat.entries, i, it)
+    vim.list_extend(lines, entry_lines(it, chat.verbose) or {})
+  end
+  C.prepend(chat, lines)
+end
+
+--- Show or hide reasoning: the transcript is drawn again; each window's cursor stays on the
+--- entry it was on (one at the end stays at the end).
+function C.set_verbose(chat, on)
+  if not on == not chat.verbose then return end
+  local _, old = layout(chat, chat.verbose)
+  chat.verbose = on or nil
+  local lines, new = layout(chat, chat.verbose)
+  local buf = chat.tbuf
+  if not vim.api.nvim_buf_is_valid(buf) then return end
+  local count = vim.api.nvim_buf_line_count(buf)
+  local cursors = {}
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do cursors[win] = vim.api.nvim_win_get_cursor(win) end
+  vim.bo[buf].modifiable = true
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, #lines > 0 and lines or { "" })
+  vim.bo[buf].modifiable = false
+  local last = vim.api.nvim_buf_line_count(buf)
+  for win, cur in pairs(cursors) do
+    local row = last
+    if cur[1] < count - 1 then
+      for i = #old, 1, -1 do
+        local o = old[i]
+        if o.n > 0 and o.start <= cur[1] then
+          local n = new[i]
+          row = n.n > 0 and n.start + math.min(cur[1] - o.start, n.n - 1) or n.start
+          break
+        end
+      end
+    end
+    pcall(vim.api.nvim_win_set_cursor, win, { math.max(1, math.min(row, last)), 0 })
+  end
+  refresh_images(chat, has_image(lines))
 end
 
 --- One event for this chat, from the daemon.
@@ -118,8 +192,10 @@ function C.handle(chat, method, ev)
   if method == "reset" then
     chat.gone = nil -- a replay follows: the daemon says again if it still is
     C.clear(chat)
-  elseif method == "append" then
-    C.append(chat, ev.lines)
+  elseif method == "item" then
+    C.add(chat, ev.item)
+  elseif method == "transition" then
+    C.add(chat, { transition = ev.label })
   elseif method == "meta" then
     ev.local_ = ev["local"]
     chat.meta = ev

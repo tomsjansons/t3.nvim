@@ -1,13 +1,11 @@
-//! t3code-nvim's pure transcript rendering: one T3 transcript item as markdown (the Neovim view), plus
-//! the image-line rewriting the Neovim view does.
+//! t3code-nvim's pure transcript item helpers: which items ask the user something, which are
+//! final, and the images an item's text names (with the image map's keys). Drawing items is
+//! the client's job (`nvim/lua/t3/render.lua`).
 //!
-//! Nothing here touches the filesystem or the terminal: the terminal width and the image
-//! lookups are passed in.
+//! Nothing here touches the filesystem or the terminal.
 mod images;
-mod md;
 
-pub use images::{attached_re, is_image_path, md_image_re, remote_cache_name, rewrite_images, text_key, ImageResolver, IMAGE_EXTS};
-pub use md::render_md;
+pub use images::{attached_re, image_paths, is_image_path, md_image_re, remote_cache_name, text_key, IMAGE_EXTS};
 
 use regex::Regex;
 use serde_json::Value;
@@ -26,11 +24,6 @@ pub fn is_final(it: &Value) -> bool {
 
 pub(crate) fn re(cell: &'static OnceLock<Regex>, pat: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(pat).unwrap())
-}
-
-pub(crate) fn tool_name_re() -> &'static Regex {
-    static R: OnceLock<Regex> = OnceLock::new();
-    re(&R, r#""toolName":\s*"([^"]+)""#)
 }
 
 #[cfg(test)]

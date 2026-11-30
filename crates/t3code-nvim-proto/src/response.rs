@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use t3code_nvim_model::ThreadKey;
 
-use crate::event::EnvStatus;
+use crate::event::{EnvStatus, Item};
 
 /// An empty success.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -59,11 +59,11 @@ pub struct Projects {
     pub projects: Vec<Map<String, Value>>,
 }
 
-/// `thread.more`'s result: older chat lines, to put above what the client shows.
+/// `thread.more`'s result: older transcript items, to put above what the client shows.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct More {
-    /// Markdown lines, oldest first.
-    pub lines: Vec<String>,
+    /// The items, oldest first (all `final`).
+    pub items: Vec<Item>,
     /// The T3 position of the oldest item read: pass it as the next `thread.more{before}`
     /// (`0`: nothing older is left).
     pub first: u64,

@@ -94,16 +94,84 @@ pub struct KeySeq {
     pub seq: u64,
 }
 
-/// `append`: chat lines (markdown).
+/// Where a transcript item stands, as the follower saw it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    /// An open question (or secret/link request), shown before it is final.
+    Ask,
+    /// A finished item.
+    Final,
+    /// A question shown earlier as `ask` was answered.
+    AnsweredAsk,
+}
+
+/// An image a transcript item's text names, and the file on this machine to show for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Append {
+pub struct ItemImage {
+    /// The path as the text has it.
+    pub path: String,
+    /// The local file (a remote one may still be on its way: an `image` event follows).
+    pub local: String,
+}
+
+/// One T3 transcript item, for the client to draw: T3's fields, plus the images the daemon
+/// resolved.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Item {
+    /// T3's item id.
+    #[serde(default)]
+    pub id: String,
+    /// T3's item type (`user_message`, `assistant_message`, `reasoning`, `command_execution`, …).
+    #[serde(rename = "type")]
+    pub typ: String,
+    /// T3's status (`completed`, `failed`, `running`, …; may be empty).
+    #[serde(default)]
+    pub status: String,
+    /// The text (at most 20000 chars).
+    #[serde(default)]
+    pub text: String,
+    /// The title, when T3 has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// T3 cut the text short.
+    #[serde(default)]
+    pub truncated: bool,
+    /// Where it stands.
+    pub phase: Phase,
+    /// The images the text names that can be shown, with their local files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<ItemImage>,
+    /// Local images t3code-nvim sent along with this user message.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sent: Vec<String>,
+}
+
+/// `item`: a transcript item (new, or its final form).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ItemEvent {
     /// The thread.
     #[schemars(with = "String")]
     pub key: ThreadKey,
     /// Sequence number.
     pub seq: u64,
-    /// The lines.
-    pub lines: Vec<String>,
+    /// The item.
+    pub item: Item,
+}
+
+/// `transition`: the thread moved to another state while followed (a divider in the chat).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Transition {
+    /// The thread.
+    #[schemars(with = "String")]
+    pub key: ThreadKey,
+    /// Sequence number.
+    pub seq: u64,
+    /// The new state.
+    #[schemars(with = "StateName")]
+    pub state: State,
+    /// Its label (`DONE`, …).
+    pub label: String,
 }
 
 /// `meta`: the chat's header.
@@ -272,9 +340,12 @@ pub enum Event {
     /// Clear this chat; a replay follows.
     #[serde(rename = "reset")]
     Reset(Reset),
-    /// Chat lines.
-    #[serde(rename = "append")]
-    Append(Append),
+    /// A transcript item.
+    #[serde(rename = "item")]
+    Item(ItemEvent),
+    /// A state change divider in the chat.
+    #[serde(rename = "transition")]
+    Transition(Transition),
     /// Chat header.
     #[serde(rename = "meta")]
     Meta(Meta),
@@ -309,9 +380,9 @@ pub enum Event {
 
 impl Event {
     /// Every event name, in declaration order.
-    pub const METHODS: [&'static str; 14] = [
-        "threads", "envs", "reset", "append", "meta", "state", "image", "questions", "info", "error", "settled",
-        "focus", "osc", "conn",
+    pub const METHODS: [&'static str; 15] = [
+        "threads", "envs", "reset", "item", "transition", "meta", "state", "image", "questions", "info", "error",
+        "settled", "focus", "osc", "conn",
     ];
 
     /// An `error` event from a typed error.
@@ -326,17 +397,18 @@ impl Event {
             Event::Threads(_) => 0,
             Event::Envs(_) => 1,
             Event::Reset(_) => 2,
-            Event::Append(_) => 3,
-            Event::Meta(_) => 4,
-            Event::State(_) => 5,
-            Event::Image(_) => 6,
-            Event::Questions(_) => 7,
-            Event::Info(_) => 8,
-            Event::Error(_) => 9,
-            Event::Settled(_) => 10,
-            Event::Focus(_) => 11,
-            Event::Osc(_) => 12,
-            Event::Conn(_) => 13,
+            Event::Item(_) => 3,
+            Event::Transition(_) => 4,
+            Event::Meta(_) => 5,
+            Event::State(_) => 6,
+            Event::Image(_) => 7,
+            Event::Questions(_) => 8,
+            Event::Info(_) => 9,
+            Event::Error(_) => 10,
+            Event::Settled(_) => 11,
+            Event::Focus(_) => 12,
+            Event::Osc(_) => 13,
+            Event::Conn(_) => 14,
         };
         Event::METHODS[i]
     }
@@ -346,7 +418,8 @@ impl Event {
         match self {
             Event::Reset(e) => e.key.as_ref().zip(e.seq),
             Event::Settled(e) | Event::Focus(e) => Some((&e.key, e.seq)),
-            Event::Append(e) => Some((&e.key, e.seq)),
+            Event::Item(e) => Some((&e.key, e.seq)),
+            Event::Transition(e) => Some((&e.key, e.seq)),
             Event::Meta(e) => Some((&e.key, e.seq)),
             Event::State(e) => Some((&e.key, e.seq)),
             Event::Image(e) => Some((&e.key, e.seq)),

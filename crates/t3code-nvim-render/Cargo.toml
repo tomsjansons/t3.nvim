@@ -1,6 +1,6 @@
 [package]
 name = "t3code-nvim-render"
-description = "t3code-nvim's pure transcript rendering: items as markdown, and image-line rewriting"
+description = "t3code-nvim's pure transcript item helpers: asks, finality, the images an item names, image-map keys"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,5 +12,4 @@ serde_json.workspace = true
 sha1_smol.workspace = true
 
 [dev-dependencies]
-insta.workspace = true
 proptest.workspace = true
