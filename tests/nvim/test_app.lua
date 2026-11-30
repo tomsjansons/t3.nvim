@@ -154,6 +154,7 @@ T.test(":T3 opens the app in a new tab: list left, chat and reply right", functi
   T.eq(vim.bo[list.buf].modifiable, false)
   T.eq(vim.bo[list.buf].filetype, "t3")
   T.eq(vim.wo[app.list_win].cursorline, true)
+  T.eq(vim.wo[app.list_win].winhighlight, "CursorLine:T3Cursor")
   T.eq(vim.wo[app.list_win].winfixwidth, true)
   T.eq(vim.api.nvim_win_get_height(app.reply_win), 8)
   T.eq(vim.wo[app.reply_win].winfixheight, true)

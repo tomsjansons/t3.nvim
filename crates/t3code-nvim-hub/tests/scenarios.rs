@@ -1780,3 +1780,330 @@ fn complete_lists_on_the_threads_machine_in_its_worktree() {
     let eff = h.req_json(1, "complete", json!({"key": "X:t1", "what": "files"}));
     assert!(matches!(&replies_to(&eff, 1)[..], [Err(e)] if e.message.contains("no machine")));
 }
+
+/// Chat reads by followers (not tail or count probes).
+fn follow_reads(h: &H, k: &str) -> usize {
+    h.log
+        .iter()
+        .filter(|e| matches!(e, Effect::CallT3 { tool, args, .. }
+            if tool == "t3_thread_read" && args["maxCharsPerItem"] == 20000 && args["threadId"] == k))
+        .count()
+}
+
+#[test]
+fn active_threads_are_followed_in_the_background() {
+    let mut h = H::with(|c| c.background_follow = true);
+    let mut settled = row("t2", "completed", "r1", t0());
+    settled.insert("settled".into(), true.into());
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0()), settled]);
+    h.t3.items.insert(key("L", "t1"), vec![item("a", 0, "user_message", "hello")]);
+    h.envs(vec![local()]);
+    h.serve();
+    // the active thread is read (a probe, then its page) on the poll lane; the settled one
+    // waits for an open
+    assert_eq!(h.hub.followed(), vec![key("L", "t1")]);
+    let first = follow_reads(&h, "t1");
+    assert!(first > 0);
+    assert_eq!(follow_reads(&h, "t2"), 0);
+    assert!(h.log.iter().any(|e| matches!(e, Effect::CallT3 { lane: Lane::Poll, args, .. } if args["maxCharsPerItem"] == 20000)));
+
+    // nobody watches and the row is unchanged: no more reads, however many list polls
+    for _ in 0..10 {
+        h.advance(3);
+        h.serve();
+    }
+    assert_eq!(follow_reads(&h, "t1"), first);
+
+    // the list sees it change: one read picks the new item up
+    h.t3.items.get_mut(&key("L", "t1")).unwrap().push(item("b", 1, "assistant_message", "fresh news"));
+    h.t3.threads.get_mut("L").unwrap()[0] = row("t1", "completed", "r1", t0() + chrono::Duration::seconds(60));
+    h.advance(3);
+    h.serve();
+    assert_eq!(follow_reads(&h, "t1"), first + 1);
+
+    // opening it shows the whole chat straight from the backlog
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "thread.open", json!({"key": "L:t1"}));
+    let lines = appended(&events_to(&eff, 1), &key("L", "t1"));
+    assert!(lines.iter().any(|l| l.contains("hello")) && lines.iter().any(|l| l.contains("fresh news")), "{lines:?}");
+
+    // closed again, it stays while the thread is active
+    h.req_json(1, "thread.close", json!({"key": "L:t1"}));
+    h.advance(60);
+    h.serve();
+    assert_eq!(h.hub.followed(), vec![key("L", "t1")]);
+
+    // settled: it lingers out like any follower
+    h.t3.threads.get_mut("L").unwrap()[0].insert("settled".into(), true.into());
+    h.advance(3);
+    h.serve();
+    assert_eq!(h.hub.followed(), vec![key("L", "t1")]);
+    h.advance(31);
+    assert!(h.hub.followed().is_empty());
+}
+
+#[test]
+fn a_background_follower_of_a_settled_open_chat_stays_while_it_is_open() {
+    let mut h = H::with(|c| c.background_follow = true);
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
+    h.t3.items.insert(key("L", "t1"), vec![item("a", 0, "user_message", "hello")]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    h.req_json(1, "thread.open", json!({"key": "L:t1"}));
+    h.serve();
+    h.t3.threads.get_mut("L").unwrap()[0].insert("settled".into(), true.into());
+    h.advance(3);
+    h.serve();
+    h.advance(60);
+    h.serve();
+    // still open: still followed (and polled like an open chat)
+    assert_eq!(h.hub.followed(), vec![key("L", "t1")]);
+    let before = follow_reads(&h, "t1");
+    h.advance(5);
+    h.serve();
+    assert!(follow_reads(&h, "t1") > before);
+    h.req_json(1, "thread.close", json!({"key": "L:t1"}));
+    h.advance(31);
+    assert!(h.hub.followed().is_empty());
+}
+
+/// `t1` with an open secret card (and a subagent's, whose items carry their own thread).
+fn secret_setup() -> H {
+    let mut h = H::new();
+    h.t3.threads.insert("L".into(), vec![row("t1", "running", "r1", t0())]);
+    let card = |id: &str, pos: i64, src: &str| {
+        json!({"itemId": id, "position": pos, "type": "secret_request", "status": "waiting",
+               "title": "GitHub token", "text": "Asked the user for GitHub token: pending.", "sourceThreadId": src})
+    };
+    h.t3.items.insert(key("L", "t1"), vec![item("a", 0, "user_message", "deploy it"), card("s1", 1, "t1"), card("s2", 2, "sub-9")]);
+    h.envs(vec![local()]);
+    h.serve();
+    h
+}
+
+fn the_op(eff: &[Effect]) -> (t3code_nvim_hub::Corr, Op) {
+    eff.iter().find_map(|e| if let Effect::Ops { corr, op } = e { Some((*corr, op.clone())) } else { None }).expect("an op")
+}
+
+fn questions(h: &mut H) -> t3code_nvim_proto::event::Questions {
+    let mut eff = h.req_json(1, "questions", json!({"key": "L:t1"}));
+    eff.extend(h.serve());
+    events_to(&eff, 1).into_iter().find_map(|e| if let Event::Questions(q) = e { Some(q) } else { None }).expect("questions")
+}
+
+#[test]
+fn questions_list_the_open_secret_cards() {
+    let mut h = secret_setup();
+    h.connect(1, Role::Main);
+    open(&mut h, 1, None);
+    let q = questions(&mut h);
+    let got: Vec<_> = q.secrets.iter().map(|s| (s.item_id.as_str(), s.thread_id.as_str(), s.label.as_deref())).collect();
+    assert_eq!(got, [("s1", "t1", Some("GitHub token")), ("s2", "sub-9", Some("GitHub token"))]);
+    // answered elsewhere: once the transcript shows it final, it isn't listed
+    h.t3.items.get_mut(&key("L", "t1")).unwrap()[1]["status"] = "completed".into();
+    h.advance(5);
+    h.serve();
+    assert_eq!(questions(&mut h).secrets.iter().map(|s| s.item_id.as_str()).collect::<Vec<_>>(), ["s2"]);
+}
+
+#[test]
+fn secret_cards_are_read_and_answered_through_ops() {
+    let mut h = secret_setup();
+    h.connect(1, Role::Main);
+    open(&mut h, 1, None);
+
+    let eff = h.req_json(1, "secret.card", json!({"key": "L:t1", "item_id": "s1", "thread_id": "t1"}));
+    let (corr, op) = the_op(&eff);
+    assert_eq!(op, Op::SecretCard { thread_id: "t1".into(), item_id: "s1".into() });
+    let card = json!({"item_id": "s1", "thread_id": "t1", "label": "GitHub token", "reason": "to push", "status": "pending"});
+    let eff = h.input(InputKind::OpsResult { corr, result: Ok(card.to_string()), files: vec![] });
+    assert_eq!(replies_to(&eff, 1), vec![Ok(card)]);
+
+    let eff = h.req_json(1, "secret.answer", json!({"key": "L:t1", "item_id": "s1", "thread_id": "t1", "answer": {"type": "save", "secret": "hunter2"}}));
+    let (corr, op) = the_op(&eff);
+    match &op {
+        Op::SecretAnswer { thread_id, item_id, answer } => {
+            assert_eq!((thread_id.as_str(), item_id.as_str()), ("t1", "s1"));
+            assert!(matches!(answer, t3code_nvim_proto::secret::SecretAnswer::Save { secret: Some(s), .. } if s.expose() == "hunter2"));
+        }
+        o => panic!("{o:?}"),
+    }
+    // the effect can be logged: the value never prints
+    assert!(!format!("{eff:?}").contains("hunter2"));
+    let eff = h.input(InputKind::OpsResult { corr, result: Ok(String::new()), files: vec![] });
+    assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
+    assert!(events_to(&eff, 1).iter().any(|e| matches!(e, Event::Info(m) if m.msg == "secret saved")));
+    assert_eq!(questions(&mut h).secrets.iter().map(|s| s.item_id.as_str()).collect::<Vec<_>>(), ["s2"]);
+}
+
+#[test]
+fn secret_answers_are_checked_and_failures_keep_their_kind() {
+    let mut h = secret_setup();
+    h.connect(1, Role::Main);
+    open(&mut h, 1, None);
+    // a blank value never becomes an op
+    let eff = h.req_json(1, "secret.answer", json!({"key": "L:t1", "item_id": "s1", "thread_id": "t1", "answer": {"type": "save", "secret": "  "}}));
+    assert!(!eff.iter().any(|e| matches!(e, Effect::Ops { .. })));
+    assert_eq!(replies_to(&eff, 1)[0].as_ref().unwrap_err().data.as_ref().unwrap()["kind"], "bad_request");
+    // no session yet: the client is told to make one
+    let eff = h.req_json(1, "secret.answer", json!({"key": "L:t1", "item_id": "s1", "thread_id": "t1", "answer": {"type": "decline"}}));
+    let (corr, _) = the_op(&eff);
+    let e = t3code_nvim_hub::ErrorInfo::new(ErrorKind::NeedSecretsLogin, "no session");
+    let eff = h.input(InputKind::OpsResult { corr, result: Err(e), files: vec![] });
+    assert_eq!(replies_to(&eff, 1)[0].as_ref().unwrap_err().data.as_ref().unwrap()["kind"], "need_secrets_login");
+    // still open: it wasn't answered
+    assert_eq!(questions(&mut h).secrets.len(), 2);
+}
+
+#[test]
+fn linked_machines_secret_cards_are_refused() {
+    let mut h = H::new();
+    h.t3.threads.insert("R".into(), vec![row("t1", "running", "r1", t0())]);
+    h.envs(vec![local(), remote()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "secret.card", json!({"key": "R:t1", "item_id": "s1", "thread_id": "t1"}));
+    assert!(!eff.iter().any(|e| matches!(e, Effect::Ops { .. })));
+    let err = replies_to(&eff, 1).remove(0).unwrap_err();
+    assert!(err.message.contains("T3 app"), "{}", err.message);
+}
+
+#[test]
+fn login_secrets_is_its_own_op() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "login", json!({"secrets": true}));
+    let (corr, op) = the_op(&eff);
+    assert_eq!(op, Op::LoginSecrets);
+    let eff = h.input(InputKind::OpsResult { corr, result: Ok("created".into()), files: vec![] });
+    assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
+    let eff = h.req_json(1, "login", json!({}));
+    assert_eq!(the_op(&eff).1, Op::Login);
+}
+
+// ── questions read ahead ──────────────────────────────────────────────────────
+
+/// t1 asks a question; T3 has its request.
+fn asking_setup() -> H {
+    let mut h = H::with(|c| c.background_follow = true);
+    h.t3.threads.insert("L".into(), vec![row("t1", "running", "r1", t0())]);
+    let mut q = item("q1", 1, "user_input_request", "Which branch?");
+    q["status"] = "waiting".into();
+    h.t3.items.insert(key("L", "t1"), vec![item("a", 0, "user_message", "go"), q]);
+    h.t3.requests.insert(key("L", "t1"), vec![("r-1".into(), json!([{"id": "branch", "question": "Which branch?"}]))]);
+    h
+}
+
+fn pending_calls(eff: &[Effect]) -> usize {
+    eff.iter().filter(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_pending_request")).count()
+}
+
+fn the_questions(eff: &[Effect]) -> Vec<String> {
+    events_to(eff, 1)
+        .into_iter()
+        .find_map(|e| if let Event::Questions(q) = e { Some(q.requests.into_iter().map(|r| r.request_id).collect()) } else { None })
+        .expect("a questions event")
+}
+
+#[test]
+fn questions_are_read_ahead_and_answered_at_once() {
+    let mut h = asking_setup();
+    h.envs(vec![local()]);
+    let eff = h.serve();
+    // the background follower saw the open question and read its request
+    assert_eq!(pending_calls(&eff), 2);
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "questions", json!({"key": "L:t1"}));
+    assert_eq!(pending_calls(&eff), 0, "answered from what was read ahead");
+    assert_eq!(the_questions(&eff), ["r-1"]);
+    assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
+}
+
+#[test]
+fn questions_wait_for_the_read_under_way() {
+    let mut h = asking_setup();
+    h.envs(vec![local()]);
+    h.serve_except("t3_pending_request");
+    let list = h.take("t3_pending_request");
+    assert_eq!(list.lane, Lane::Poll);
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "questions", json!({"key": "L:t1"}));
+    assert_eq!(pending_calls(&eff), 0);
+    assert!(replies_to(&eff, 1).is_empty(), "waits for the read");
+    let result = h.t3.answer(&list).unwrap();
+    h.reply(list.corr, result);
+    // the rest goes on the interactive lane: someone is waiting
+    let read = h.take("t3_pending_request");
+    assert_eq!(read.lane, Lane::Interactive);
+    let result = h.t3.answer(&read).unwrap();
+    let eff = h.reply(read.corr, result);
+    assert_eq!(the_questions(&eff), ["r-1"]);
+    assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
+}
+
+#[test]
+fn a_failed_read_ahead_falls_back_to_reading_for_the_request() {
+    let mut h = asking_setup();
+    h.envs(vec![local()]);
+    h.serve_except("t3_pending_request");
+    let list = h.take("t3_pending_request");
+    h.connect(1, Role::Main);
+    h.req_json(1, "questions", json!({"key": "L:t1"}));
+    let eff = h.reply(list.corr, Err(ErrorInfo::new(ErrorKind::Transport, "relay down")));
+    assert_eq!(pending_calls(&eff), 1, "its own read");
+    let eff = h.serve();
+    assert_eq!(the_questions(&eff), ["r-1"]);
+}
+
+#[test]
+fn answered_questions_leave_the_read_ahead() {
+    let mut h = asking_setup();
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "answer", json!({"key": "L:t1", "request_id": "r-1", "answers": {"branch": "main"}}));
+    assert_eq!(pending_calls(&eff), 1);
+    h.serve();
+    // nothing left read ahead: the request reads for itself
+    h.t3.requests.clear();
+    let eff = h.req_json(1, "questions", json!({"key": "L:t1"}));
+    assert_eq!(pending_calls(&eff), 1);
+    let eff = h.serve();
+    assert!(the_questions(&eff).is_empty());
+}
+
+#[test]
+fn a_failed_answer_forgets_the_read_ahead() {
+    let mut h = asking_setup();
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    h.req_json(1, "answer", json!({"key": "L:t1", "request_id": "r-1", "answers": {"branch": "main"}}));
+    let c = h.take("t3_pending_request");
+    h.reply(c.corr, Err(ErrorInfo::new(ErrorKind::T3, "nope")));
+    let eff = h.req_json(1, "questions", json!({"key": "L:t1"}));
+    assert_eq!(pending_calls(&eff), 1, "read again");
+    let eff = h.serve();
+    assert_eq!(the_questions(&eff), ["r-1"]);
+}
+
+#[test]
+fn a_question_answered_elsewhere_is_read_again() {
+    let mut h = asking_setup();
+    h.envs(vec![local()]);
+    h.serve();
+    // a second question arrives; the list sees the thread change
+    let mut q = item("q2", 2, "user_input_request", "Ship it?");
+    q["status"] = "waiting".into();
+    h.t3.items.get_mut(&key("L", "t1")).unwrap().push(q);
+    h.t3.requests.get_mut(&key("L", "t1")).unwrap().push(("r-2".into(), json!([{"id": "ship"}])));
+    h.t3.threads.get_mut("L").unwrap()[0] = row("t1", "running", "r1", t0() + chrono::Duration::seconds(30));
+    h.advance(10);
+    let eff = h.serve();
+    assert_eq!(pending_calls(&eff), 3, "list and both reads");
+    h.connect(1, Role::Main);
+    let eff = h.req_json(1, "questions", json!({"key": "L:t1"}));
+    assert_eq!(the_questions(&eff), ["r-1", "r-2"]);
+}
+

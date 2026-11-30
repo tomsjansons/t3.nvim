@@ -246,7 +246,7 @@ fn hello_must_come_first() {
     assert_eq!(reply_kind(&s.accept(hello("0.2.0").to_frame(Id::Num(6)))).0, ErrorKind::BadRequest);
     let bad_params = Frame::Request { id: Id::Num(7), method: "stop".into(), params: Some(json!({})) };
     assert_eq!(reply_kind(&s.accept(bad_params)), (ErrorKind::BadRequest, INVALID_PARAMS));
-    assert!(matches!(s.accept(Request::Login(NoParams {}).to_frame(Id::Num(8))), Accept::Call { .. }));
+    assert!(matches!(s.accept(Request::Login(crate::request::Login::default()).to_frame(Id::Num(8))), Accept::Call { .. }));
     // notifications and responses from clients are ignored
     assert_eq!(s.accept(Frame::Notification { method: "x".into(), params: None }), Accept::Ignore);
     assert_eq!(s.accept(Frame::ok(Id::Num(1), json!(1))), Accept::Ignore);
@@ -476,9 +476,23 @@ pub(crate) fn request() -> impl Strategy<Value = Request> {
         (kp(), prop::option::of(s())).prop_map(|(k, ssh_auth_sock)| Request::TermOpen(crate::request::TermOpen { key: k.key, ssh_auth_sock })),
         (k(), prop_oneof![Just(crate::request::CompleteWhat::Files), Just(crate::request::CompleteWhat::Commands)])
             .prop_map(|(key, what)| Request::Complete(crate::request::Complete { key, what })),
-        Just(Request::Login(NoParams {})),
+        any::<bool>().prop_map(|secrets| Request::Login(crate::request::Login { secrets })),
         Just(Request::Status(NoParams {})),
         any::<bool>().prop_map(|graceful| Request::Shutdown(Shutdown { graceful })),
+        (k(), s(), s()).prop_map(|(key, item_id, thread_id)| Request::SecretCard(crate::secret::SecretCardParams { key, item_id, thread_id })),
+        (k(), s(), s(), secret_answer()).prop_map(|(key, item_id, thread_id, answer)| {
+            Request::SecretAnswer(crate::secret::SecretAnswerParams { key, item_id, thread_id, answer })
+        }),
+    ]
+}
+
+fn secret_answer() -> impl Strategy<Value = crate::secret::SecretAnswer> {
+    use crate::secret::{Secret, SecretAnswer};
+    prop_oneof![
+        Just(SecretAnswer::Decline),
+        s().prop_map(|v| SecretAnswer::Save { secret: Some(Secret::new(v)), values: None }),
+        prop::collection::btree_map(s(), s().prop_map(Secret::new), 0..3)
+            .prop_map(|values| SecretAnswer::Save { secret: None, values: Some(values) }),
     ]
 }
 
@@ -556,13 +570,19 @@ pub(crate) fn event() -> impl Strategy<Value = Event> {
             })
         ),
         (ks(), s()).prop_map(|(ks, path)| Event::Image(Image { key: ks.key, seq: ks.seq, path })),
-        (ks(), prop::collection::vec((s(), prop::collection::vec(json_value(), 0..3)), 0..3)).prop_map(|(ks, r)| {
-            Event::Questions(Questions {
-                key: ks.key,
-                seq: ks.seq,
-                requests: r.into_iter().map(|(request_id, questions)| PendingRequest { request_id, questions }).collect(),
-            })
-        }),
+        (
+            ks(),
+            prop::collection::vec((s(), prop::collection::vec(json_value(), 0..3)), 0..3),
+            prop::collection::vec((s(), s(), prop::option::of(s())), 0..2)
+        )
+            .prop_map(|(ks, r, sec)| {
+                Event::Questions(Questions {
+                    key: ks.key,
+                    seq: ks.seq,
+                    requests: r.into_iter().map(|(request_id, questions)| PendingRequest { request_id, questions }).collect(),
+                    secrets: sec.into_iter().map(|(item_id, thread_id, label)| crate::secret::SecretAsk { item_id, thread_id, label }).collect(),
+                })
+            }),
         message().prop_map(Event::Info),
         message().prop_map(Event::Error),
         ks().prop_map(Event::Settled),

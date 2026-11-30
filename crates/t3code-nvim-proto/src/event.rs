@@ -269,6 +269,9 @@ pub struct Questions {
     pub seq: u64,
     /// The open requests.
     pub requests: Vec<PendingRequest>,
+    /// The open secret cards (answer with `secret.card` / `secret.answer`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secrets: Vec<crate::secret::SecretAsk>,
 }
 
 /// `info` and `error`: a message for the user, about one thread or none. A keyed message

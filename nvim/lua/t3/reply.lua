@@ -7,6 +7,7 @@
 -- provider's slash command) is sent to the agent like any message. Completion (`/`, `@path`,
 -- `$skill`) is t3.complete.
 local proto = require("t3.proto")
+local unsent = require("t3.unsent")
 local IMG_LINE = require("t3.chat").IMG_LINE
 
 local R = {}
@@ -126,7 +127,8 @@ function R.split(lines)
 end
 
 --- :w in the reply: a slash command, or `send`. The buffer is emptied at once; if the send
---- fails and nothing was typed since, the draft comes back.
+--- fails and nothing was typed since, the draft comes back. The copy on disk (t3.unsent) stays
+--- until the send's answer.
 function R.on_write(chat, command)
   local lines = vim.api.nvim_buf_get_lines(chat.ibuf, 0, -1, false)
   local text, files = R.split(lines)
@@ -140,8 +142,11 @@ function R.on_write(chat, command)
   elseif not chat.key then
     return vim.notify("t3: not connected to the thread yet", vim.log.levels.WARN)
   else
+    chat.sending = true
     chat.client:request("send", { key = chat.key, text = text, files = #files > 0 and files or nil }, function(err)
+      chat.sending = false
       if not err then
+        unsent.save(chat)
         vim.notify("t3: sent" .. (#files > 0 and (" with " .. #files .. " attachment(s)") or ""), vim.log.levels.INFO)
         return
       end
@@ -153,10 +158,12 @@ function R.on_write(chat, command)
           vim.bo[chat.ibuf].modified = false
         end
       end
+      unsent.save(chat)
     end)
   end
   vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "" })
   vim.bo[chat.ibuf].modified = false
+  unsent.save(chat)
 end
 
 --- The reply window's options.
@@ -192,6 +199,8 @@ function R.create(chat, command, in_window)
   if in_window ~= false then vim.cmd("botright 8split") end
   R.make_buffer(chat, "t3-reply://" .. (chat.key or chat.thread), function() R.on_write(chat, command) end)
   require("t3.complete").attach(chat.ibuf, chat)
+  unsent.attach(chat)
+  unsent.restore(chat) -- no key yet: done once it has one (t3.subscribe)
   if in_window ~= false then
     vim.api.nvim_win_set_buf(0, chat.ibuf)
     R.setup_win(vim.api.nvim_get_current_win())

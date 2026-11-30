@@ -35,11 +35,14 @@ pub enum ErrorKind {
     Transport,
     /// A T3 tool failed; see `tool` and the message.
     T3,
+    /// Answering a secret request needs t3code-nvim's own T3 session (T3's WebSocket RPC
+    /// refuses the MCP sign-in), and there is none or T3 refused it; send `login{secrets}`.
+    NeedSecretsLogin,
 }
 
 impl ErrorKind {
     /// Every kind.
-    pub const ALL: [ErrorKind; 7] = [
+    pub const ALL: [ErrorKind; 8] = [
         ErrorKind::NeedLogin,
         ErrorKind::Version,
         ErrorKind::BadRequest,
@@ -47,6 +50,7 @@ impl ErrorKind {
         ErrorKind::ModeDenied,
         ErrorKind::Transport,
         ErrorKind::T3,
+        ErrorKind::NeedSecretsLogin,
     ];
 
     /// The JSON-RPC error code for this kind. `BadRequest` uses the standard "invalid request"
@@ -60,6 +64,7 @@ impl ErrorKind {
             ErrorKind::ModeDenied => -32004,
             ErrorKind::Transport => -32005,
             ErrorKind::T3 => -32006,
+            ErrorKind::NeedSecretsLogin => -32007,
             ErrorKind::BadRequest => INVALID_REQUEST,
         }
     }
@@ -82,6 +87,7 @@ impl ErrorKind {
             ErrorKind::ModeDenied => "mode_denied",
             ErrorKind::Transport => "transport",
             ErrorKind::T3 => "t3",
+            ErrorKind::NeedSecretsLogin => "need_secrets_login",
         }
     }
 }

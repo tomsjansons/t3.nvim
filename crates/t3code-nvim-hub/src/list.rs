@@ -130,6 +130,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             .collect();
         for gone in old.into_keys() {
             self.life.known.remove(&gone);
+            self.background_follow_drop(&gone);
         }
         self.envs_ready = true;
         self.envs_error = None;
@@ -416,6 +417,7 @@ impl<Tz: TimeZone> Hub<Tz> {
                 self.observe_row(&k, r);
             }
         }
+        self.background_follow(id);
         self.list_broadcast();
         self.envs_broadcast();
         self.env_tick();

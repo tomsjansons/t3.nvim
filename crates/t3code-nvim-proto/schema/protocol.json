@@ -274,6 +274,11 @@
           "const": "t3",
           "description": "A T3 tool failed; see `tool` and the message.",
           "type": "string"
+        },
+        {
+          "const": "need_secrets_login",
+          "description": "Answering a secret request needs t3code-nvim's own T3 session (T3's WebSocket RPC\nrefuses the MCP sign-in), and there is none or T3 refused it; send `login{secrets}`.",
+          "type": "string"
         }
       ]
     },
@@ -882,6 +887,16 @@
       },
       "type": "object"
     },
+    "Login": {
+      "description": "`login`.",
+      "properties": {
+        "secrets": {
+          "description": "Instead of T3's OAuth for MCP: create t3code-nvim's own T3 session on this machine\n(`t3 auth session issue`), which answering secret requests needs.",
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
     "Message": {
       "description": "`info` and `error`: a message for the user, about one thread or none. A keyed message\ncarries that key's `seq`.",
       "properties": {
@@ -1106,6 +1121,13 @@
           "description": "The open requests.",
           "items": {
             "$ref": "#/$defs/PendingRequest"
+          },
+          "type": "array"
+        },
+        "secrets": {
+          "description": "The open secret cards (answer with `secret.card` / `secret.answer`).",
+          "items": {
+            "$ref": "#/$defs/SecretAsk"
           },
           "type": "array"
         },
@@ -1484,14 +1506,14 @@
           "type": "object"
         },
         {
-          "description": "Run T3's OAuth; the URL comes back as an `info` event.",
+          "description": "Run T3's OAuth; the URL comes back as an `info` event. With `secrets`: create the\nsession secret requests are answered with instead.",
           "properties": {
             "method": {
               "const": "login",
               "type": "string"
             },
             "params": {
-              "$ref": "#/$defs/NoParams"
+              "$ref": "#/$defs/Login"
             }
           },
           "required": [
@@ -1509,6 +1531,40 @@
             },
             "params": {
               "$ref": "#/$defs/NoParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Read one of the thread's secret cards (`questions` lists them).",
+          "properties": {
+            "method": {
+              "const": "secret.card",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/SecretCardParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Answer a secret card: save the value(s) in T3's secret store, or decline.",
+          "properties": {
+            "method": {
+              "const": "secret.answer",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/SecretAnswerParams"
             }
           },
           "required": [
@@ -1704,6 +1760,138 @@
       "required": [
         "code",
         "message"
+      ],
+      "type": "object"
+    },
+    "Secret": {
+      "description": "A value only the user and T3's secret store should see. Never printed; zeroed on drop.",
+      "type": "string"
+    },
+    "SecretAnswer": {
+      "description": "What to answer a card with.",
+      "oneOf": [
+        {
+          "description": "Save the value(s): `secret` for a card without fields, `values` (every field, by\nname) for one with them.",
+          "properties": {
+            "secret": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Secret"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The one value."
+            },
+            "type": {
+              "const": "save",
+              "type": "string"
+            },
+            "values": {
+              "additionalProperties": {
+                "$ref": "#/$defs/Secret"
+              },
+              "description": "Field name → value.",
+              "type": [
+                "object",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Refuse: the agent is told to go on without it.",
+          "properties": {
+            "type": {
+              "const": "decline",
+              "type": "string"
+            }
+          },
+          "required": [
+            "type"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "SecretAnswerParams": {
+      "description": "`secret.answer`: answer one card.",
+      "properties": {
+        "answer": {
+          "$ref": "#/$defs/SecretAnswer",
+          "description": "The answer."
+        },
+        "item_id": {
+          "description": "[`SecretAsk::item_id`].",
+          "type": "string"
+        },
+        "key": {
+          "description": "The chat it shows in.",
+          "type": "string"
+        },
+        "thread_id": {
+          "description": "[`SecretAsk::thread_id`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "item_id",
+        "thread_id",
+        "answer"
+      ],
+      "type": "object"
+    },
+    "SecretAsk": {
+      "description": "One open secret card, as `questions` lists it.",
+      "properties": {
+        "item_id": {
+          "description": "The card's transcript item (T3's `turnItemId`).",
+          "type": "string"
+        },
+        "label": {
+          "description": "What the card asks for, as the transcript names it.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "thread_id": {
+          "description": "The thread the card belongs to: the key's own, or a subagent's whose items the\ntranscript shows.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "item_id",
+        "thread_id"
+      ],
+      "type": "object"
+    },
+    "SecretCardParams": {
+      "description": "`secret.card`: read one card.",
+      "properties": {
+        "item_id": {
+          "description": "[`SecretAsk::item_id`].",
+          "type": "string"
+        },
+        "key": {
+          "description": "The chat it shows in.",
+          "type": "string"
+        },
+        "thread_id": {
+          "description": "[`SecretAsk::thread_id`].",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "item_id",
+        "thread_id"
       ],
       "type": "object"
     },
@@ -2254,6 +2442,7 @@
     "bad_request": -32600,
     "mode_denied": -32004,
     "need_login": -32001,
+    "need_secrets_login": -32007,
     "not_found": -32003,
     "t3": -32006,
     "transport": -32005,

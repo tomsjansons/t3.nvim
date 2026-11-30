@@ -21,6 +21,8 @@ pub fn op_timeout(op: &Op) -> Duration {
         Op::SendWithFiles { .. } | Op::LaunchWithFiles { .. } => Duration::from_secs(300),
         Op::FetchImage { .. } => Duration::from_secs(120),
         Op::Login => Duration::from_secs(900),
+        Op::LoginSecrets => Duration::from_secs(60),
+        Op::SecretCard { .. } | Op::SecretAnswer { .. } => Duration::from_secs(30),
         Op::TermOpen { .. } => Duration::from_secs(30),
         Op::Complete { .. } => Duration::from_secs(20),
     }
@@ -65,6 +67,8 @@ pub(crate) enum Then {
     QuestionsList { key: ThreadKey },
     /// `questions`: one request read; more to go.
     QuestionsRead { key: ThreadKey, current: String, rest: Vec<String>, done: Vec<t3code_nvim_proto::event::PendingRequest> },
+    /// `answer`: as `Ack` (bump, "answered"); a failure forgets the key's read-ahead requests.
+    Answered { key: ThreadKey },
     /// `projects`: pages so far.
     Projects { env: String, acc: Vec<Obj> },
     /// `launch`: answer with the new key.
@@ -89,6 +93,8 @@ pub(crate) enum Call {
     Env { env: String, job: u64, step: EnvStep },
     /// A row missing from a listing: is it settled, or gone?
     Confirm { env: String, key: ThreadKey },
+    /// A read-ahead of a thread's pending requests (`crate::questions`).
+    Questions { key: ThreadKey, gen: u64, step: crate::questions::QStep },
     /// A request's call.
     Request { reply: Reply, tool: String, then: Then },
     /// `send` with files.
@@ -99,6 +105,8 @@ pub(crate) enum Call {
     Fetch { env: String, remote: String },
     /// `login`.
     Login { reply: Reply },
+    /// `secret.card` (`answer: false`) or `secret.answer`.
+    Secret { reply: Reply, key: ThreadKey, item_id: String, answer: Option<&'static str> },
     /// `term.open`.
     Term { reply: Reply, key: ThreadKey },
     /// `complete`.
@@ -108,7 +116,10 @@ pub(crate) enum Call {
 impl Call {
     /// Answered by an [`crate::InputKind::OpsResult`], not a T3 result.
     fn is_op(&self) -> bool {
-        matches!(self, Call::SendFiles { .. } | Call::LaunchFiles { .. } | Call::Fetch { .. } | Call::Login { .. } | Call::Term { .. } | Call::Complete { .. })
+        matches!(
+            self,
+            Call::SendFiles { .. } | Call::LaunchFiles { .. } | Call::Fetch { .. } | Call::Login { .. } | Call::Term { .. } | Call::Complete { .. } | Call::Secret { .. }
+        )
     }
 }
 
@@ -155,7 +166,8 @@ impl<Tz: TimeZone> Hub<Tz> {
             Call::Env { env, job, step } => self.env_result(&env, job, step, result),
             Call::Confirm { env, key } => self.confirm_result(&env, key, result),
             Call::Request { reply, tool, then } => self.request_result(reply, tool, then, result),
-            Call::SendFiles { .. } | Call::LaunchFiles { .. } | Call::Fetch { .. } | Call::Login { .. } | Call::Term { .. } | Call::Complete { .. } => {
+            Call::Questions { key, gen, step } => self.questions_result(key, gen, step, result),
+            Call::SendFiles { .. } | Call::LaunchFiles { .. } | Call::Fetch { .. } | Call::Login { .. } | Call::Term { .. } | Call::Complete { .. } | Call::Secret { .. } => {
                 unreachable!("checked above")
             }
         }
@@ -198,6 +210,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             },
             Call::Term { reply, key } => self.term_opened(reply, key, result),
             Call::Complete { reply } => self.completed(reply, result),
+            Call::Secret { reply, key, item_id, answer } => self.secret_done(reply, key, item_id, answer, result),
             _ => unreachable!("checked above"),
         }
     }

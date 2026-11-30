@@ -339,7 +339,8 @@ function R.markdown(item, verbose)
   elseif typ == "system_notice" then
     return "> [!NOTE]\n> " .. first(title or text) .. "\n"
   elseif ASK[typ] then
-    local head = "the agent is asking you" .. (OPEN[st] and " (`:T3Answer`)" or " (answered)")
+    local what = typ == "secret_request" and "the agent asks you for a secret" or "the agent is asking you"
+    local head = what .. (OPEN[st] and " (`:T3Answer`)" or " (answered)")
     return "> [!IMPORTANT]\n> **◆ " .. head .. "**\n> " .. first(title or text) .. "\n"
   elseif typ == "compaction" then
     return "*⋯ context compacted*"

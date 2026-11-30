@@ -105,6 +105,9 @@ function C.clear(chat)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "" })
   vim.bo[buf].modifiable = false
   chat.more_first = nil
+  -- a page still on its way belongs to the old transcript
+  chat.more_gen = (chat.more_gen or 0) + 1
+  chat.more_loading = nil
   refresh_images(chat, false)
 end
 
@@ -215,7 +218,7 @@ function C.handle(chat, method, ev)
       chat.ask_hint = nil
       C.redraw_bars(chat)
     end
-    require("t3.ask").run(chat, ev.requests or {})
+    require("t3.ask").run(chat, ev.requests or {}, { secrets = ev.secrets })
   elseif method == "info" then
     vim.notify("t3: " .. ev.msg, vim.log.levels.INFO)
   elseif method == "error" then

@@ -12,7 +12,9 @@ P.MAX_FRAME = 1024 * 1024
 --- Request methods (t3code_nvim_proto::Request::METHODS).
 P.METHODS = {
   "hello", "list.sub", "list.unsub", "thread.open", "thread.close", "thread.more", "send", "stop",
-  "settle", "unsettle", "snooze.presets", "snooze", "unsnooze", "questions", "answer", "projects", "launch", "viewing", "term.open", "retitle", "complete", "login", "status", "shutdown",
+  "settle", "unsettle", "snooze.presets", "snooze", "unsnooze", "questions", "answer",
+  "projects", "launch", "viewing", "term.open", "retitle", "complete", "login", "status", "shutdown",
+  "secret.card", "secret.answer",
 }
 
 --- Event names (t3code_nvim_proto::Event::METHODS).
@@ -32,7 +34,7 @@ P.is_event = set(P.EVENTS)
 --- Error kinds and their JSON-RPC codes (t3code_nvim_proto::ErrorKind::code).
 P.CODES = {
   need_login = -32001, version = -32002, not_found = -32003, mode_denied = -32004,
-  transport = -32005, t3 = -32006, bad_request = -32600,
+  transport = -32005, t3 = -32006, need_secrets_login = -32007, bad_request = -32600,
 }
 local BY_CODE = {}
 for k, c in pairs(P.CODES) do BY_CODE[c] = k end
@@ -54,6 +56,8 @@ function P.message_for(err)
   local msg = tostring(err.message or err.msg or "")
   if kind == "need_login" then
     return msg .. (msg ~= "" and " — " or "") .. "not signed in to T3: run :T3Login (or `t3code-nvim login`)"
+  elseif kind == "need_secrets_login" then
+    return msg .. (msg ~= "" and " — " or "") .. "run :T3Login secrets (or `t3code-nvim login --secrets`)"
   elseif kind == "mode_denied" then
     if msg:find("t3code-nvim login", 1, true) then return msg end
     return msg .. (msg ~= "" and " — " or "") .. "run `t3code-nvim login`, pick Full access"

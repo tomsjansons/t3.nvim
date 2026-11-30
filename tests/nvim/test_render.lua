@@ -14,6 +14,9 @@ T.test("items as markdown (render_md's cases)", function()
     "> [!IMPORTANT]\n> **◆ the agent is asking you (`:T3Answer`)**\n> Pick\n")
   -- newer servers report an open question's item as "waiting"
   T.match(md({ type = "user_input_request", status = "waiting", title = "Pick" }), ":T3Answer")
+  local secret = md({ type = "secret_request", status = "waiting", title = "Deploy key" })
+  T.match(secret, "asks you for a secret %(`:T3Answer`%)")
+  T.match(secret, "Deploy key")
 end)
 
 -- render_md's insta snapshots, exactly (with the trailing newline insta leaves out)

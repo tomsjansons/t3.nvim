@@ -103,6 +103,15 @@ pub struct Complete {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct NoParams {}
 
+/// `login`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Login {
+    /// Instead of T3's OAuth for MCP: create t3code-nvim's own T3 session on this machine
+    /// (`t3 auth session issue`), which answering secret requests needs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub secrets: bool,
+}
+
 /// `list.sub`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ListSub {
@@ -325,12 +334,19 @@ pub enum Request {
     /// skills and slash commands (read on the thread's machine).
     #[serde(rename = "complete")]
     Complete(Complete),
-    /// Run T3's OAuth; the URL comes back as an `info` event.
+    /// Run T3's OAuth; the URL comes back as an `info` event. With `secrets`: create the
+    /// session secret requests are answered with instead.
     #[serde(rename = "login")]
-    Login(NoParams),
+    Login(Login),
     /// Daemon status.
     #[serde(rename = "status")]
     Status(NoParams),
+    /// Read one of the thread's secret cards (`questions` lists them).
+    #[serde(rename = "secret.card")]
+    SecretCard(crate::secret::SecretCardParams),
+    /// Answer a secret card: save the value(s) in T3's secret store, or decline.
+    #[serde(rename = "secret.answer")]
+    SecretAnswer(crate::secret::SecretAnswerParams),
     /// Stop the daemon.
     #[serde(rename = "shutdown")]
     Shutdown(Shutdown),
@@ -338,7 +354,7 @@ pub enum Request {
 
 impl Request {
     /// Every method name, in declaration order.
-    pub const METHODS: [&'static str; 24] = [
+    pub const METHODS: [&'static str; 26] = [
         "hello",
         "list.sub",
         "list.unsub",
@@ -363,6 +379,8 @@ impl Request {
         "login",
         "status",
         "shutdown",
+        "secret.card",
+        "secret.answer",
     ];
 
     /// This request's method name.
@@ -392,6 +410,8 @@ impl Request {
             Request::Login(_) => 21,
             Request::Status(_) => 22,
             Request::Shutdown(_) => 23,
+            Request::SecretCard(_) => 24,
+            Request::SecretAnswer(_) => 25,
         };
         Request::METHODS[i]
     }
@@ -414,6 +434,8 @@ impl Request {
             | Request::Retitle(p) => Some(&p.key),
             Request::TermOpen(p) => Some(&p.key),
             Request::Complete(p) => Some(&p.key),
+            Request::SecretCard(p) => Some(&p.key),
+            Request::SecretAnswer(p) => Some(&p.key),
             Request::Viewing(p) => p.key.as_ref(),
             Request::Hello(h) => h.key.as_ref(),
             _ => None,

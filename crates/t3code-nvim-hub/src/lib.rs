@@ -25,6 +25,7 @@
 //!   the single OSC recipient (the key's notifier pane), the inbox context;
 //! - `life`: `t3code_nvim_lifecycle::diff` on list refreshes, the action journal, the policy;
 //! - `requests`: every client request;
+//! - `secrets`: `secret.card` / `secret.answer` (T3's WebSocket RPC, through ops);
 //! - `term`: `term.open` (the thread's terminal session) and which threads have one;
 //! - `timers`: ticks, idle shutdown, persistence.
 //!
@@ -47,7 +48,9 @@ pub mod io;
 mod life;
 mod list;
 pub mod park;
+mod questions;
 mod requests;
+mod secrets;
 mod signals;
 mod term;
 mod timers;
@@ -103,6 +106,9 @@ pub struct HubConfig<Tz: TimeZone> {
     pub history: i64,
     /// How long a follower outlives its last subscriber.
     pub follower_linger: Duration,
+    /// Keep a follower on every active thread in the list, so opening one needn't wait for
+    /// its first read (it reads when the list sees the thread change).
+    pub background_follow: bool,
     /// Items per `thread.more`.
     pub more_page: i64,
     /// Events a follower keeps for replay (older ones force a full replay).
@@ -139,6 +145,7 @@ impl<Tz: TimeZone> HubConfig<Tz> {
             list_limit: 100,
             history: 60,
             follower_linger: Duration::from_secs(30),
+            background_follow: true,
             more_page: 50,
             backlog: 5000,
             idle_exit: Duration::from_secs(600),
