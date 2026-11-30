@@ -1,8 +1,8 @@
 //! Images in chats: the daemon's image map snapshot, and fetches of images on linked machines.
 //!
 //! The image map (`~/.cache/t3code-nvim/images.json`) is the daemon's file; it hands the hub a
-//! snapshot ([`crate::InputKind::ImageMap`]) at startup and after it changes. Rendering an
-//! item resolves its image lines against that snapshot:
+//! snapshot ([`crate::InputKind::ImageMap`]) at startup and after it changes. Sending an
+//! item resolves the image paths its text names against that snapshot:
 //! 1. a remote path t3code-nvim itself copied there (`by_remote`) shows the local original;
 //! 2. on this machine an image path shows as is (the hub can't check files; the chat skips
 //!    images it can't draw);
@@ -20,9 +20,9 @@ use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use t3code_nvim_follow::Phase;
 use t3code_nvim_model::{Env, Get, ThreadKey};
-use t3code_nvim_proto::event::Image;
+use t3code_nvim_proto::event::{Image, Item, ItemImage, Phase as ItemPhase};
 use t3code_nvim_proto::Event;
-use t3code_nvim_render::{is_image_path, remote_cache_name, render_md, rewrite_images, text_key, ImageResolver};
+use t3code_nvim_render::{image_paths, is_image_path, remote_cache_name, text_key};
 
 /// A remote image's fetch.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -44,7 +44,7 @@ pub(crate) struct Images {
     cache_dir: String,
     /// (env, remote path) → its fetch.
     fetches: HashMap<(String, String), Fetch>,
-    /// Images rendering asked for since the last flush: (env, remote, local, key).
+    /// Images resolving asked for since the last flush: (env, remote, local, key).
     wanted: Vec<(Env, String, String, ThreadKey)>,
 }
 
@@ -53,22 +53,26 @@ impl Images {
         Images { map: json!({"by_text": {}, "by_remote": {}}), cache_dir, fetches: HashMap::new(), wanted: vec![] }
     }
 
-    /// An item's chat lines at this verbosity, `None` when it shows nothing.
-    pub fn render(&mut self, env: &Env, key: &ThreadKey, item: &Value, phase: Phase, verbose: bool) -> Option<Vec<String>> {
-        let text = match phase {
-            Phase::AnsweredAsk => "  ◆ answered".to_string(),
-            Phase::Ask | Phase::Final => {
-                let md = render_md(item, verbose)?;
-                let mut r = Resolve { images: self, env, key };
-                rewrite_images(md, item, &mut r)
-            }
-        };
-        if text.trim().is_empty() {
-            return None;
+    /// An item as the chat gets it: T3's fields, with its images resolved.
+    pub fn resolve_item(&mut self, env: &Env, key: &ThreadKey, item: &Value, phase: Phase) -> Item {
+        let mut r = Resolve { images: self, env, key };
+        let images = image_paths(item).into_iter().filter_map(|path| Some(ItemImage { local: r.resolve(&path)?, path })).collect();
+        let sent = if item.st("type") == "user_message" { r.sent_with(item.st("text")) } else { vec![] };
+        Item {
+            id: item.st("itemId").to_string(),
+            typ: item.st("type").to_string(),
+            status: item.st("status").to_string(),
+            text: item.st("text").to_string(),
+            title: item.s("title").map(String::from),
+            truncated: item.b("textTruncated"),
+            phase: match phase {
+                Phase::Ask => ItemPhase::Ask,
+                Phase::Final => ItemPhase::Final,
+                Phase::AnsweredAsk => ItemPhase::AnsweredAsk,
+            },
+            images,
+            sent,
         }
-        let mut lines: Vec<String> = text.split('\n').map(String::from).collect();
-        lines.push(String::new());
-        Some(lines)
     }
 }
 
@@ -78,7 +82,9 @@ struct Resolve<'a> {
     key: &'a ThreadKey,
 }
 
-impl ImageResolver for Resolve<'_> {
+impl Resolve<'_> {
+    /// The local file to show for an image `path` as the transcript names it, or `None` to
+    /// leave its line as it is.
     fn resolve(&mut self, path: &str) -> Option<String> {
         if let Some(l) = self.images.map.get("by_remote").and_then(|b| b.s(path)) {
             return Some(l.to_string()); // something t3code-nvim itself sent there
@@ -95,6 +101,7 @@ impl ImageResolver for Resolve<'_> {
         Some(local)
     }
 
+    /// Local images t3code-nvim sent along with the user message `text`.
     fn sent_with(&mut self, text: &str) -> Vec<String> {
         let k = text_key(self.key.thread(), text);
         let list = self.images.map.get("by_text").and_then(|b| b.get(&k)).and_then(|l| l.as_array());
@@ -103,7 +110,7 @@ impl ImageResolver for Resolve<'_> {
 }
 
 impl<Tz: TimeZone> Hub<Tz> {
-    /// Ask for the images rendering wanted that aren't on their way yet.
+    /// Ask for the images resolving wanted that aren't on their way yet.
     pub(crate) fn flush_fetches(&mut self) {
         let now = self.now;
         for (env, remote, local, key) in std::mem::take(&mut self.images.wanted) {
@@ -125,7 +132,7 @@ impl<Tz: TimeZone> Hub<Tz> {
         }
     }
 
-    /// A fetch finished: tell the chats that show it, or forget it so a later render retries.
+    /// A fetch finished: tell the chats that show it, or forget it so a later send retries.
     pub(crate) fn fetch_done(&mut self, env: &str, remote: &str, result: Result<String, ErrorInfo>) {
         let id = (env.to_string(), remote.to_string());
         let Some(Fetch::Inflight(keys)) = self.images.fetches.remove(&id) else { return };
@@ -152,17 +159,17 @@ fn changed(a: &HashMap<String, Value>, b: &HashMap<String, Value>) -> HashSet<St
 }
 
 impl<Tz: TimeZone> Hub<Tz> {
-    /// A new image map from the daemon. Chat lines rendered against the old one that it
-    /// changes are rendered again the next time they are sent (a replay, a reopen).
+    /// A new image map from the daemon. Items resolved against the old one that it changes
+    /// are resolved again the next time they are sent (a replay, a reopen).
     pub(crate) fn set_image_map(&mut self, map: Value) {
         let texts = changed(&section(&self.images.map, "by_text"), &section(&map, "by_text"));
         let remotes = changed(&section(&self.images.map, "by_remote"), &section(&map, "by_remote"));
         self.images.map = map;
-        self.invalidate_renders(&texts, &remotes);
+        self.invalidate_items(&texts, &remotes);
     }
 
-    /// Forget the rendered lines of items whose images these map entries describe.
-    fn invalidate_renders(&mut self, texts: &HashSet<String>, remotes: &HashSet<String>) {
+    /// Forget the resolved items whose images these map entries describe.
+    fn invalidate_items(&mut self, texts: &HashSet<String>, remotes: &HashSet<String>) {
         if texts.is_empty() && remotes.is_empty() {
             return;
         }
@@ -173,7 +180,7 @@ impl<Tz: TimeZone> Hub<Tz> {
                 let by_text = item.st("type") == "user_message" && texts.contains(&text_key(key.thread(), text));
                 let by_remote = remotes.iter().any(|r| text.contains(r.as_str()));
                 if by_text || by_remote {
-                    *cache = [None, None];
+                    *cache = None;
                 }
             }
         }
@@ -195,6 +202,6 @@ impl<Tz: TimeZone> Hub<Tz> {
             self.images.map["by_text"] = json!({});
         }
         self.images.map["by_text"][&k] = Value::Array(imgs);
-        self.invalidate_renders(&HashSet::from([k]), &HashSet::new());
+        self.invalidate_items(&HashSet::from([k]), &HashSet::new());
     }
 }

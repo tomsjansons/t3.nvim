@@ -555,18 +555,6 @@ function Client:send_open(key, sub, resume)
     if err then
       return pcall(sub.on_event, "error", { key = key, msg = err.message, code = err.kind, tool = err.tool })
     end
-    -- the daemon's subscription is new: bring back what this one had
-    if sub.verbose then self:send_now("verbose", { key = key, on = true }) end
-  end)
-end
-
---- Toggle reasoning for a followed thread (kept across reconnects). cb(err, on).
-function Client:toggle_verbose(key, cb)
-  local sub = self.subs[key]
-  local on = not (sub and sub.verbose)
-  self:request("verbose", { key = key, on = on }, function(err)
-    if not err and self.subs[key] == sub and sub then sub.verbose = on end
-    if cb then cb(err, on) end
   end)
 end
 

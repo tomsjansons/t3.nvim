@@ -1,24 +1,12 @@
-//! `render_md` / image rewriting on arbitrary item JSON.
+//! `image_paths` and the item checks on arbitrary item JSON.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 use serde_json::{json, Value};
 
-struct Echo;
-impl t3code_nvim_render::ImageResolver for Echo {
-    fn resolve(&mut self, path: &str) -> Option<String> {
-        (path.len() % 2 == 0).then(|| format!("/cache{path}"))
-    }
-    fn sent_with(&mut self, text: &str) -> Vec<String> {
-        vec![format!("/sent/{}", text.len())]
-    }
-}
-
 fn check(it: &Value) {
-    for verbose in [false, true] {
-        if let Some(md) = t3code_nvim_render::render_md(it, verbose) {
-            let _ = t3code_nvim_render::rewrite_images(md, it, &mut Echo);
-        }
-    }
+    let paths = t3code_nvim_render::image_paths(it);
+    let text = it.get("text").and_then(|t| t.as_str()).unwrap_or("");
+    assert!(paths.iter().all(|p| text.contains(p.as_str())), "a path the text names");
     let _ = t3code_nvim_render::is_final(it);
 }
 

@@ -40,7 +40,6 @@ pub(crate) fn needs_envs(req: &Request) -> bool {
             | Request::ListSub(_)
             | Request::ListUnsub(_)
             | Request::ThreadClose(_)
-            | Request::Verbose(_)
             | Request::Viewing(_)
             | Request::Login(_)
             | Request::Status(_)

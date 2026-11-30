@@ -325,15 +325,31 @@ pub fn replies_to(eff: &[Effect], client: ClientId) -> Vec<Result<Value, t3code_
         .collect()
 }
 
-/// The chat lines appended for a key, in order.
+/// What a key's chat got, in order, as short strings: each item's text lines, then
+/// `<path> -> <local>` for its images and `sent <local>` for the images sent with it;
+/// `── <label>` for a transition.
 pub fn appended(evs: &[Event], k: &ThreadKey) -> Vec<String> {
     evs.iter()
         .filter_map(|e| match e {
-            Event::Append(a) if &a.key == k => Some(a.lines.clone()),
+            Event::Item(i) if &i.key == k => Some(item_strings(&i.item)),
+            Event::Transition(t) if &t.key == k => Some(vec![format!("── {}", t.label)]),
             _ => None,
         })
         .flatten()
         .collect()
+}
+
+/// One item as [`appended`] shows it.
+pub fn item_strings(it: &t3code_nvim_proto::event::Item) -> Vec<String> {
+    let mut out: Vec<String> = it.text.split('\n').map(String::from).collect();
+    out.extend(it.images.iter().map(|i| format!("{} -> {}", i.path, i.local)));
+    out.extend(it.sent.iter().map(|l| format!("sent {l}")));
+    out
+}
+
+/// The texts of a `thread.more` reply's items.
+pub fn more_texts(r: &Value) -> Vec<String> {
+    r["items"].as_array().map(|a| a.iter().map(|i| i["text"].as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()
 }
 
 /// Inbox effects, as short strings: `track k`, `signal k TurnStart`, `seen k`, `retire k`.

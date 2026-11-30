@@ -98,7 +98,6 @@ impl<Tz: TimeZone> Hub<Tz> {
                 let then = Then::Answered { key: p.key.clone() };
                 self.request_call(reply, p.key.env(), "t3_pending_request", args, TIMEOUT, then);
             }
-            Request::Verbose(p) => self.verbose(reply, p.key, p.on),
             Request::Projects(p) => self.projects(reply, p.env),
             Request::Launch(p) => self.launch(reply, p),
             Request::Viewing(p) => self.viewing(reply, p),

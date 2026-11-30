@@ -28,34 +28,6 @@
       ],
       "type": "object"
     },
-    "Append": {
-      "description": "`append`: chat lines (markdown).",
-      "properties": {
-        "key": {
-          "description": "The thread.",
-          "type": "string"
-        },
-        "lines": {
-          "description": "The lines.",
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "seq": {
-          "description": "Sequence number.",
-          "format": "uint64",
-          "minimum": 0,
-          "type": "integer"
-        }
-      },
-      "required": [
-        "key",
-        "seq",
-        "lines"
-      ],
-      "type": "object"
-    },
     "Complete": {
       "description": "`complete`.",
       "properties": {
@@ -365,14 +337,31 @@
           "type": "object"
         },
         {
-          "description": "Chat lines.",
+          "description": "A transcript item.",
           "properties": {
             "method": {
-              "const": "append",
+              "const": "item",
               "type": "string"
             },
             "params": {
-              "$ref": "#/$defs/Append"
+              "$ref": "#/$defs/ItemEvent"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "A state change divider in the chat.",
+          "properties": {
+            "method": {
+              "const": "transition",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/$defs/Transition"
             }
           },
           "required": [
@@ -695,6 +684,108 @@
       ],
       "type": "object"
     },
+    "Item": {
+      "description": "One T3 transcript item, for the client to draw: T3's fields, plus the images the daemon\nresolved.",
+      "properties": {
+        "id": {
+          "default": "",
+          "description": "T3's item id.",
+          "type": "string"
+        },
+        "images": {
+          "description": "The images the text names that can be shown, with their local files.",
+          "items": {
+            "$ref": "#/$defs/ItemImage"
+          },
+          "type": "array"
+        },
+        "phase": {
+          "$ref": "#/$defs/Phase",
+          "description": "Where it stands."
+        },
+        "sent": {
+          "description": "Local images t3code-nvim sent along with this user message.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "status": {
+          "default": "",
+          "description": "T3's status (`completed`, `failed`, `running`, …; may be empty).",
+          "type": "string"
+        },
+        "text": {
+          "default": "",
+          "description": "The text (at most 20000 chars).",
+          "type": "string"
+        },
+        "title": {
+          "description": "The title, when T3 has one.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "truncated": {
+          "default": false,
+          "description": "T3 cut the text short.",
+          "type": "boolean"
+        },
+        "type": {
+          "description": "T3's item type (`user_message`, `assistant_message`, `reasoning`, `command_execution`, …).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "phase"
+      ],
+      "type": "object"
+    },
+    "ItemEvent": {
+      "description": "`item`: a transcript item (new, or its final form).",
+      "properties": {
+        "item": {
+          "$ref": "#/$defs/Item",
+          "description": "The item."
+        },
+        "key": {
+          "description": "The thread.",
+          "type": "string"
+        },
+        "seq": {
+          "description": "Sequence number.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "key",
+        "seq",
+        "item"
+      ],
+      "type": "object"
+    },
+    "ItemImage": {
+      "description": "An image a transcript item's text names, and the file on this machine to show for it.",
+      "properties": {
+        "local": {
+          "description": "The local file (a remote one may still be on its way: an `image` event follows).",
+          "type": "string"
+        },
+        "path": {
+          "description": "The path as the text has it.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "local"
+      ],
+      "type": "object"
+    },
     "JsonRpc": {
       "description": "Schema-only: the `jsonrpc` member.",
       "enum": [
@@ -912,7 +1003,7 @@
       "type": "object"
     },
     "More": {
-      "description": "`thread.more`'s result: older chat lines, to put above what the client shows.",
+      "description": "`thread.more`'s result: older transcript items, to put above what the client shows.",
       "properties": {
         "first": {
           "description": "The T3 position of the oldest item read: pass it as the next `thread.more{before}`\n(`0`: nothing older is left).",
@@ -920,16 +1011,16 @@
           "minimum": 0,
           "type": "integer"
         },
-        "lines": {
-          "description": "Markdown lines, oldest first.",
+        "items": {
+          "description": "The items, oldest first (all `final`).",
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/Item"
           },
           "type": "array"
         }
       },
       "required": [
-        "lines",
+        "items",
         "first"
       ],
       "type": "object"
@@ -981,6 +1072,26 @@
         "questions"
       ],
       "type": "object"
+    },
+    "Phase": {
+      "description": "Where a transcript item stands, as the follower saw it.",
+      "oneOf": [
+        {
+          "const": "ask",
+          "description": "An open question (or secret/link request), shown before it is final.",
+          "type": "string"
+        },
+        {
+          "const": "final",
+          "description": "A finished item.",
+          "type": "string"
+        },
+        {
+          "const": "answered_ask",
+          "description": "A question shown earlier as `ask` was answered.",
+          "type": "string"
+        }
+      ]
     },
     "Projects": {
       "description": "`projects`' result.",
@@ -1284,23 +1395,6 @@
             },
             "params": {
               "$ref": "#/$defs/Answer"
-            }
-          },
-          "required": [
-            "method",
-            "params"
-          ],
-          "type": "object"
-        },
-        {
-          "description": "Toggle reasoning.",
-          "properties": {
-            "method": {
-              "const": "verbose",
-              "type": "string"
-            },
-            "params": {
-              "$ref": "#/$defs/Verbose"
             }
           },
           "required": [
@@ -2207,23 +2301,33 @@
       },
       "type": "object"
     },
-    "Verbose": {
-      "description": "`verbose`: show or hide reasoning in a chat.",
+    "Transition": {
+      "description": "`transition`: the thread moved to another state while followed (a divider in the chat).",
       "properties": {
         "key": {
           "description": "The thread.",
           "type": "string"
         },
-        "on": {
-          "description": "On or off; toggles when absent.",
-          "type": [
-            "boolean",
-            "null"
-          ]
+        "label": {
+          "description": "Its label (`DONE`, …).",
+          "type": "string"
+        },
+        "seq": {
+          "description": "Sequence number.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "$ref": "#/$defs/StateName",
+          "description": "The new state."
         }
       },
       "required": [
-        "key"
+        "key",
+        "seq",
+        "state",
+        "label"
       ],
       "type": "object"
     },
@@ -2344,5 +2448,5 @@
     "transport": -32005,
     "version": -32002
   },
-  "x-protocol-version": 1
+  "x-protocol-version": 2
 }

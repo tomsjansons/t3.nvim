@@ -61,6 +61,20 @@ fn two_clients_share_one_follower_and_replay() {
 }
 
 #[test]
+fn a_state_change_while_followed_is_a_transition() {
+    let mut h = setup();
+    h.connect(1, Role::Main);
+    open(&mut h, 1, None);
+    set_status(&mut h, "t1", "running", "r2", 10);
+    h.t3.items.get_mut(&key("L", "t1")).unwrap().push(item("c", 2, "user_message", "go on"));
+    h.advance(5);
+    let evs = events_to(&h.serve(), 1);
+    let tr = evs.iter().find_map(|e| if let Event::Transition(t) = e { Some(t.clone()) } else { None });
+    let tr = tr.unwrap_or_else(|| panic!("a transition: {evs:?}"));
+    assert_eq!((tr.state, tr.label.as_str()), (State::Running, tr.state.style().label));
+}
+
+#[test]
 fn resume_with_since_sends_only_what_was_missed() {
     let mut h = setup();
     h.connect(1, Role::Main);
@@ -894,7 +908,7 @@ fn remote_images_are_fetched_and_announced() {
     let mut eff2 = eff.clone();
     eff2.extend(h.serve());
     let local = format!("/cache/remote/{}", t3code_nvim_render::remote_cache_name("R", "/remote/shot.png"));
-    assert!(appended(&events_to(&eff2, 1), &key("R", "t1")).contains(&format!("![shot]({local})")));
+    assert!(appended(&events_to(&eff2, 1), &key("R", "t1")).contains(&format!("/remote/shot.png -> {local}")));
     let (corr, op) = h.ops.pop().unwrap();
     assert_eq!(op, Op::FetchImage { env: remote(), remote: "/remote/shot.png".into(), local: local.clone() });
     let eff = h.input(InputKind::OpsResult { corr, result: Ok(local.clone()), files: vec![] });
@@ -954,8 +968,10 @@ fn thread_more_reads_before_the_start() {
     let eff = h.reply(c.corr, h.t3.answer(&c).unwrap());
     let r = replies_to(&eff, 1).remove(0).unwrap();
     assert_eq!(r["first"], 0);
-    let lines: Vec<&str> = r["lines"].as_array().unwrap().iter().map(|l| l.as_str().unwrap()).collect();
-    assert!(lines.contains(&"msg 0") && lines.contains(&"msg 6") && !lines.contains(&"msg 7"), "{lines:?}");
+    let texts = more_texts(&r);
+    assert_eq!(texts.first().map(String::as_str), Some("msg 0"), "oldest first: {texts:?}");
+    assert!(texts.iter().any(|t| t == "msg 6") && !texts.iter().any(|t| t == "msg 7"), "{texts:?}");
+    assert!(r["items"].as_array().unwrap().iter().all(|i| i["phase"] == "final"));
 }
 
 #[test]
@@ -1063,14 +1079,14 @@ fn sent_images_show_with_the_message_and_map_changes_rerender() {
     h.t3.items.get_mut(&key("L", "t1")).unwrap().push(item("u", 2, "user_message", "look"));
     let mut eff = h.req_json(1, "thread.open", json!({"key": "L:t1"}));
     eff.extend(h.serve());
-    assert!(appended(&events_to(&eff, 1), &key("L", "t1")).contains(&"![image](/spool/p.png)".to_string()));
+    assert!(appended(&events_to(&eff, 1), &key("L", "t1")).contains(&"sent /spool/p.png".to_string()));
 
-    // an older message rendered before the map knew its image is rendered again after a change
+    // an older message resolved before the map knew its image is resolved again after a change
     let k = t3code_nvim_render::text_key("t1", "hello");
     h.input(InputKind::ImageMap { map: json!({"by_text": {k: ["/pics/h.png"]}, "by_remote": {}}) });
     h.connect(2, Role::Aux);
     let e2 = events_to(&open(&mut h, 2, None), 2);
-    assert!(appended(&e2, &key("L", "t1")).contains(&"![image](/pics/h.png)".to_string()), "{:?}", appended(&e2, &key("L", "t1")));
+    assert!(appended(&e2, &key("L", "t1")).contains(&"sent /pics/h.png".to_string()), "{:?}", appended(&e2, &key("L", "t1")));
 }
 
 #[test]
@@ -1285,23 +1301,42 @@ fn legacy_pages_split_around_a_bad_thread() {
 }
 
 #[test]
-fn verbose_is_per_client() {
+fn reasoning_is_always_sent() {
     let mut h = H::new();
     h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
     h.t3.items.insert(key("L", "t1"), vec![json!({"itemId": "r", "position": 0, "type": "reasoning", "status": "completed", "text": "deep thoughts"})]);
     h.envs(vec![local()]);
     h.serve();
     h.connect(1, Role::Main);
-    h.connect(2, Role::Aux);
-    open(&mut h, 1, None);
-    open(&mut h, 2, None);
-    let eff = h.req_json(2, "verbose", json!({"key": "L:t1", "on": true}));
-    assert!(events_to(&eff, 2).iter().any(|e| matches!(e, Event::Info(m) if m.msg == "verbose on")));
-    // reopening replays at each client's own verbosity
     let e1 = events_to(&open(&mut h, 1, None), 1);
-    let e2 = events_to(&open(&mut h, 2, None), 2);
-    assert!(!appended(&e1, &key("L", "t1")).iter().any(|l| l.contains("deep thoughts")));
-    assert!(appended(&e2, &key("L", "t1")).iter().any(|l| l.contains("deep thoughts")), "{e2:?}");
+    let it = e1.iter().find_map(|e| if let Event::Item(i) = e { Some(i.item.clone()) } else { None }).expect("an item");
+    assert_eq!((it.id.as_str(), it.typ.as_str(), it.text.as_str()), ("r", "reasoning", "deep thoughts"));
+    // showing it is the client's choice: there is no `verbose` call any more
+    assert!(t3code_nvim_proto::Request::parse("verbose", Some(json!({"key": "L:t1"}))).is_err());
+}
+
+#[test]
+fn thread_more_stays_under_a_frame() {
+    let mut h = H::new();
+    h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
+    let big = "x".repeat(20_000);
+    h.t3.items.insert(key("L", "t1"), (0..60).map(|i| item(&format!("i{i}"), i, "command_execution", &format!("{i} {big}"))).collect());
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    let mut eff = h.req_json(1, "thread.open", json!({"key": "L:t1", "history": 2}));
+    eff.extend(h.serve());
+    h.req_json(1, "thread.more", json!({"key": "L:t1", "before": 0}));
+    let c = h.take("t3_thread_read");
+    let eff = h.reply(c.corr, h.t3.answer(&c).unwrap());
+    let r = replies_to(&eff, 1).remove(0).unwrap();
+    let size = serde_json::to_string(&r).unwrap().len();
+    assert!(size < t3code_nvim_proto::MAX_FRAME, "{size}");
+    let texts = more_texts(&r);
+    assert!(texts.len() < 50 && texts.last().unwrap().starts_with("57 "), "the newest kept: {}", texts.len());
+    // the next page goes on from the oldest one sent
+    let first = r["first"].as_u64().unwrap();
+    assert!(first > 0 && texts[0].starts_with(&format!("{first} ")), "{first}");
 }
 
 #[test]
@@ -1430,8 +1465,8 @@ fn thread_more_on_an_older_server_goes_on_from_zero() {
     h.req_json(1, "thread.more", json!({"key": "L:t1", "before": 0}));
     let eff = h.serve();
     let r = replies_to(&eff, 1).remove(0).unwrap();
-    let lines: Vec<&str> = r["lines"].as_array().unwrap().iter().map(|l| l.as_str().unwrap()).collect();
-    assert!(lines.contains(&"msg 1") && lines.contains(&"msg 3"), "{lines:?}");
+    let texts = more_texts(&r);
+    assert!(texts.iter().any(|t| t == "msg 1") && texts.iter().any(|t| t == "msg 3"), "{texts:?}");
     assert_eq!(r["first"], 0, "nothing older left to read");
     let minus: Vec<_> = h.log.iter().filter(|e| matches!(e, Effect::CallT3 { args, .. } if args["afterPosition"] == -1)).collect();
     assert!(minus.len() <= 1, "tried -1 at most once: {minus:?}");

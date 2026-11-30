@@ -21,8 +21,6 @@ use t3code_nvim_proto::{Accept, Event, Frame, Hello, ProtoError, Session};
 /// One subscription to a chat.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sub {
-    /// Reasoning shown.
-    pub verbose: bool,
     /// Where `thread.more` goes on from: the lowest position this client has.
     pub more_before: Option<i64>,
 }

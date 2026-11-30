@@ -1,5 +1,5 @@
 -- t3code.nvim: a T3 Code thread as two buffers.
---   top:    the transcript (markdown, read-only, follows the thread live)
+--   top:    the transcript (markdown drawn by t3.render, read-only, follows the thread live)
 --   bottom: your reply (a normal buffer: edit as usual, :w sends it)
 -- Everything T3 (sign-in, linked machines, polling) lives in the t3code-nvim daemon (`t3code-nvim serve`),
 -- which this talks to over its socket (t3.client). This only draws.
@@ -308,7 +308,8 @@ function M.command(name, chat)
   elseif name == "stop" then
     c:request(name, { key = key }, report(name))
   elseif name == "v" or name == "verbose" then
-    c:toggle_verbose(key, report("verbose"))
+    chat_mod.set_verbose(chat, not chat.verbose)
+    vim.notify("t3: verbose " .. (chat.verbose and "on" or "off"), vim.log.levels.INFO)
   elseif name == "more" then
     M.more(chat)
   else
@@ -350,11 +351,13 @@ function M.more(chat, auto)
     chat.more_loading = nil
     if err then return report("more")(err) end
     chat.more_first = res.first or 0
-    if #(res.lines or {}) == 0 then
+    if #(res.items or {}) == 0 then
       if not auto then vim.notify("t3: that's the start of the thread", vim.log.levels.INFO) end
       return
     end
-    chat_mod.prepend(chat, res.lines)
+    if chat_mod.add_older(chat, res.items) == 0 and not auto then
+      vim.notify("t3: nothing to show on that page (reasoning is hidden; /v shows it)", vim.log.levels.INFO)
+    end
   end)
 end
 

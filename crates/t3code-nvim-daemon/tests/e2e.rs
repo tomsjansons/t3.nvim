@@ -270,8 +270,8 @@ fn a_client_that_stops_reading_is_reset() {
         }
     }
     assert_eq!(methods.last().map(String::as_str), Some("reset"), "{methods:?}");
-    let appends = methods.iter().filter(|m| *m == "append").count();
-    assert!(appends < 80, "the stream was cut short ({appends} appends)");
+    let items = methods.iter().filter(|m| *m == "item").count();
+    assert!(items < 80, "the stream was cut short ({items} items)");
     // the connection is still usable: open again, get a fresh replay
     let again = json!({"jsonrpc": "2.0", "id": 3, "method": "status"});
     writeln!(s, "{again}").unwrap();

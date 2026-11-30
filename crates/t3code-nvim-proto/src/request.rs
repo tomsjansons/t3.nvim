@@ -223,17 +223,6 @@ pub struct Answer {
     pub answers: Map<String, Value>,
 }
 
-/// `verbose`: show or hide reasoning in a chat.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct Verbose {
-    /// The thread.
-    #[schemars(with = "String")]
-    pub key: ThreadKey,
-    /// On or off; toggles when absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on: Option<bool>,
-}
-
 /// `launch`: start a new thread.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Launch {
@@ -325,9 +314,6 @@ pub enum Request {
     /// Answer one.
     #[serde(rename = "answer")]
     Answer(Answer),
-    /// Toggle reasoning.
-    #[serde(rename = "verbose")]
-    Verbose(Verbose),
     /// An environment's projects.
     #[serde(rename = "projects")]
     Projects(EnvParams),
@@ -368,7 +354,7 @@ pub enum Request {
 
 impl Request {
     /// Every method name, in declaration order.
-    pub const METHODS: [&'static str; 27] = [
+    pub const METHODS: [&'static str; 26] = [
         "hello",
         "list.sub",
         "list.unsub",
@@ -384,7 +370,6 @@ impl Request {
         "unsnooze",
         "questions",
         "answer",
-        "verbose",
         "projects",
         "launch",
         "viewing",
@@ -416,18 +401,17 @@ impl Request {
             Request::Unsnooze(_) => 12,
             Request::Questions(_) => 13,
             Request::Answer(_) => 14,
-            Request::Verbose(_) => 15,
-            Request::Projects(_) => 16,
-            Request::Launch(_) => 17,
-            Request::Viewing(_) => 18,
-            Request::TermOpen(_) => 19,
-            Request::Retitle(_) => 20,
-            Request::Complete(_) => 21,
-            Request::Login(_) => 22,
-            Request::Status(_) => 23,
-            Request::Shutdown(_) => 24,
-            Request::SecretCard(_) => 25,
-            Request::SecretAnswer(_) => 26,
+            Request::Projects(_) => 15,
+            Request::Launch(_) => 16,
+            Request::Viewing(_) => 17,
+            Request::TermOpen(_) => 18,
+            Request::Retitle(_) => 19,
+            Request::Complete(_) => 20,
+            Request::Login(_) => 21,
+            Request::Status(_) => 22,
+            Request::Shutdown(_) => 23,
+            Request::SecretCard(_) => 24,
+            Request::SecretAnswer(_) => 25,
         };
         Request::METHODS[i]
     }
@@ -440,7 +424,6 @@ impl Request {
             Request::Send(p) => Some(&p.key),
             Request::Snooze(p) => Some(&p.key),
             Request::Answer(p) => Some(&p.key),
-            Request::Verbose(p) => Some(&p.key),
             Request::ThreadClose(p)
             | Request::Stop(p)
             | Request::Settle(p)

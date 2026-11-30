@@ -41,4 +41,4 @@ pub use request::{FileRef, Hello, Request, Role};
 pub use session::{check_hello, Accept, Pending, Session};
 
 /// The protocol's version. Bumped on any incompatible change to the types here.
-pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_VERSION: u32 = 2;

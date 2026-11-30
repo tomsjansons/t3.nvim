@@ -34,8 +34,8 @@ doc = false
 bench = false
 
 [[bin]]
-name = "render_md"
-path = "fuzz_targets/render_md.rs"
+name = "image_paths"
+path = "fuzz_targets/image_paths.rs"
 test = false
 doc = false
 bench = false

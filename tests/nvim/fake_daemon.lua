@@ -2,7 +2,7 @@
 -- JSON lines, answering from canned handlers and recording every frame it got.
 --
 --   local d = Fake.start(sock, { version = "0.2.0+100" })
---   d:on("thread.open", function(params, conn, id) conn:event("append", {...}) return {} end)
+--   d:on("thread.open", function(params, conn, id) conn:event("item", {...}) return {} end)
 --   d.frames          -- every request received, in order: {conn = n, method, params, id}
 --   d:conn(1):raw("…") / :event(method, params) / :close()
 --   d:stop()
@@ -101,10 +101,10 @@ function Fake:handle(c, line)
     if msg.params.version ~= self.version then
       err = { code = -32002, message = "daemon is t3code-nvim " .. self.version, data = { kind = "version" } }
     else
-      result = { version = self.version, protocol = 1, pid = 1 }
+      result = { version = self.version, protocol = require("t3.proto").PROTOCOL, pid = 1 }
     end
   elseif msg.method == "status" then
-    result = { version = self.version, protocol = 1, pid = 1, clients = #self.conns, followed = 0,
+    result = { version = self.version, protocol = require("t3.proto").PROTOCOL, pid = 1, clients = #self.conns, followed = 0,
                uptime_secs = 1, envs = self.envs or {} }
   elseif msg.method == "shutdown" then
     c:reply(msg.id)

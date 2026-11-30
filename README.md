@@ -87,7 +87,9 @@ States: ◆ needs you · ! limited · ✗ failed · ✓ done · ● working · �
 ### Chat and reply
 
 - **Chat** (top): the transcript as read-only markdown (render-markdown etc. apply), following
-  the thread live. The winbar shows state, title, machine and what the agent is doing, and
+  the thread live. The daemon sends T3's items as they are; the plugin draws them (`t3.render`),
+  T3's assistant quotes in your messages as blockquotes. `/v` shows or hides reasoning and
+  draws the chat again. The winbar shows state, title, machine and what the agent is doing, and
   `GONE` once T3 no longer has the thread (deleted): the chat then stops reading it.
   It opens on the last 60 items; moving the cursor to the first line (`gg`, `k`) loads the
   50 before them, as `:T3More` does, until the start of the thread.
