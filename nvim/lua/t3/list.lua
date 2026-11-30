@@ -203,7 +203,7 @@ L.envs = {}       -- the last `envs`
 L.show_all = false
 L.need_login = false
 L.keys = {}       -- line -> key, as drawn
-L.ctx = nil       -- the app: { client(), open(key, opts), preview(key), is_open(key), draft(env, project, label) }
+L.ctx = nil       -- the app: { client(), open(key, opts), preview(key), open_keys(), shown() (the key in its chat window), draft(env, project), drafts(), discard(key) }
 L.preview_ms = 250
 L.tick_ms = 30000 -- redraw this often while shown: ages, snoozes that end
 
@@ -224,7 +224,9 @@ function L.line_of(key)
   for line, k in pairs(L.keys) do if k == key then return line end end
 end
 
---- Redraw. The cursor stays on its thread; when that thread went, on the row now where it was.
+--- Redraw. In a list window you are not in, the cursor goes to the thread the app shows (it
+--- moves between groups as its state changes, and a launched draft becomes a thread). Otherwise
+--- the cursor stays on its thread; when that thread went, on the row now where it was.
 function L.redraw()
   if not valid(L.buf) then return end
   local ws = wins()
@@ -257,9 +259,16 @@ function L.redraw()
   local virt = {}
   for _, f in ipairs(out.footer) do virt[#virt + 1] = { { f[1], f[2] } } end
   vim.api.nvim_buf_set_extmark(L.buf, ns, #out.lines - 1, 0, { virt_lines = virt })
+  local shown = L.ctx and L.ctx.shown and L.ctx.shown() or nil
+  local cur_win = vim.api.nvim_get_current_win()
   for _, w in ipairs(ws) do
     local b = before[w]
-    local line = b.key and L.line_of(b.key)
+    local line = w ~= cur_win and shown and L.line_of(shown) or nil
+    if line then
+      L.last_key = shown
+    else
+      line = b.key and L.line_of(b.key)
+    end
     if not line then
       -- its thread went: the row that is now nearest where it was (by row index)
       local idx = 0
@@ -268,7 +277,7 @@ function L.redraw()
     end
     if line then
       pcall(vim.api.nvim_win_set_cursor, w, { line, 0 })
-      if w == vim.api.nvim_get_current_win() then L.last_key = L.keys[line] end
+      if w == cur_win then L.last_key = L.keys[line] end
     end
   end
   L.cur_key_cache = nil

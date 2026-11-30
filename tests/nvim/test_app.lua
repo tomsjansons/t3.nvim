@@ -194,6 +194,30 @@ T.test("upserts and removes keep the cursor on its thread", function()
   T.eq(cursor_key(), "L:q")
 end)
 
+T.test("in a list window you are not in, the cursor follows the shown thread across groups", function()
+  local fake = start_app({ row("a", "done", { age = 10 }), row("b", "done", { age = 20 }), row("c", "idle", { age = 30 }) })
+  goto_key("L:a")
+  app.open("L:c", { insert = false })
+  T.eq(vim.api.nvim_get_current_win(), app.reply_win)
+  T.eq(cursor_key(), "L:c")
+  local conn = fake:last()
+  -- c starts working, then is done, then works again: the cursor moves with it
+  for _, st in ipairs({ "running", "done", "running" }) do
+    conn:event("threads", { upsert = { row("c", st, { age = 1 }) } })
+    T.wait(function() return list.rows["L:c"].state == st end, "c " .. st)
+    T.eq(cursor_key(), "L:c", st)
+  end
+  -- a new row lands above it: still on c
+  conn:event("threads", { upsert = { row("z", "needs_you") } })
+  T.wait(function() return list.line_of("L:z") end, "the upsert")
+  T.eq(cursor_key(), "L:c")
+  -- in the list itself, the cursor is yours: it stays where you put it
+  goto_key("L:b")
+  conn:event("threads", { upsert = { row("c", "done", { age = 1 }) } })
+  T.wait(function() return list.rows["L:c"].state == "done" end, "c done")
+  T.eq(cursor_key(), "L:b")
+end)
+
 T.test("j/k, arrows and C-n/C-p skip headers; moving previews after a pause, focus stays", function()
   local fake = start_app({ row("a", "needs_you"), row("b", "done"), row("c", "idle") })
   goto_key("L:a")

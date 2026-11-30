@@ -154,12 +154,12 @@ function A.show(key, opts)
   reply.setup_win(A.reply_win)
   A.touch(key)
   chat_mod.redraw_bars(chat)
-  list.redraw()
   if opts.focus then
     vim.api.nvim_set_current_tabpage(A.tab)
     vim.api.nvim_set_current_win(A.reply_win)
     if opts.insert then vim.cmd("startinsert") end
   end
+  list.redraw() -- after the focus moves: the list's cursor then goes to this thread
   A.viewing()
   return chat
 end
@@ -388,12 +388,12 @@ function A.show_draft(d, opts)
   reply.setup_win(A.reply_win)
   vim.wo[A.chat_win].winbar = "%#Title# new thread %*%#Comment#" .. env.label .. " · " .. title .. "%*"
   vim.wo[A.reply_win].winbar = "%#Comment# first message · :w starts the thread%*"
-  list.redraw()
   if opts.focus then
     vim.api.nvim_set_current_tabpage(A.tab)
     vim.api.nvim_set_current_win(A.reply_win)
     vim.cmd("startinsert")
   end
+  list.redraw()
   A.viewing()
   return d
 end
@@ -496,7 +496,8 @@ function A.start(opts)
   listen(c)
   A.restore_drafts()
   list.ctx = { client = conn, open = A.open, preview = A.preview, open_keys = A.open_keys, draft = A.draft,
-               drafts = A.draft_rows, discard = A.discard }
+               drafts = A.draft_rows, discard = A.discard,
+               shown = function() return A.current or A.current_draft end }
   if not hooked then
     hooked = true
     table.insert(chat_mod.hooks, on_chat_event)
