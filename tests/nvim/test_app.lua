@@ -194,6 +194,30 @@ T.test("upserts and removes keep the cursor on its thread", function()
   T.eq(cursor_key(), "L:q")
 end)
 
+T.test("in a list window you are not in, the cursor follows the shown thread across groups", function()
+  local fake = start_app({ row("a", "done", { age = 10 }), row("b", "done", { age = 20 }), row("c", "idle", { age = 30 }) })
+  goto_key("L:a")
+  app.open("L:c", { insert = false })
+  T.eq(vim.api.nvim_get_current_win(), app.reply_win)
+  T.eq(cursor_key(), "L:c")
+  local conn = fake:last()
+  -- c starts working, then is done, then works again: the cursor moves with it
+  for _, st in ipairs({ "running", "done", "running" }) do
+    conn:event("threads", { upsert = { row("c", st, { age = 1 }) } })
+    T.wait(function() return list.rows["L:c"].state == st end, "c " .. st)
+    T.eq(cursor_key(), "L:c", st)
+  end
+  -- a new row lands above it: still on c
+  conn:event("threads", { upsert = { row("z", "needs_you") } })
+  T.wait(function() return list.line_of("L:z") end, "the upsert")
+  T.eq(cursor_key(), "L:c")
+  -- in the list itself, the cursor is yours: it stays where you put it
+  goto_key("L:b")
+  conn:event("threads", { upsert = { row("c", "done", { age = 1 }) } })
+  T.wait(function() return list.rows["L:c"].state == "done" end, "c done")
+  T.eq(cursor_key(), "L:b")
+end)
+
 T.test("j/k, arrows and C-n/C-p skip headers; moving previews after a pause, focus stays", function()
   local fake = start_app({ row("a", "needs_you"), row("b", "done"), row("c", "idle") })
   goto_key("L:a")
@@ -222,6 +246,22 @@ T.test("j/k, arrows and C-n/C-p skip headers; moving previews after a pause, foc
   T.eq(opened[#opened], "L:a")
   T.eq(vim.api.nvim_get_current_win(), app.list_win, "focus stays in the list")
   T.eq(vim.api.nvim_win_get_buf(app.chat_win), t3._chats()["L:a"].tbuf)
+end)
+
+T.test("<CR> on a thread opens it with the chat focused, in normal mode", function()
+  start_app({ row("a", "idle"), row("b", "done") })
+  goto_key("L:b")
+  press("<CR>")
+  T.eq(app.current, "L:b")
+  T.eq(vim.api.nvim_get_current_win(), app.chat_win, "the transcript has focus")
+  T.eq(vim.api.nvim_win_get_buf(app.chat_win), t3._chats()["L:b"].tbuf)
+  T.eq(vim.api.nvim_get_mode().mode, "n")
+  -- l does the same
+  vim.api.nvim_set_current_win(app.list_win)
+  goto_key("L:a")
+  press("l")
+  T.eq(app.current, "L:a")
+  T.eq(vim.api.nvim_get_current_win(), app.chat_win)
 end)
 
 T.test("keys map to requests: S settles or unsettles, a lists all, C-s stops, A asks, o opens the link", function()
@@ -284,7 +324,7 @@ T.test("keys map to requests: S settles or unsettles, a lists all, C-s stops, A 
   -- a failure is shown
   fake:on("settle", function() return nil, { code = -32006, message = "nope", data = { kind = "t3", tool = "t3_thread_organize" } } end)
   goto_key("L:a")
-  press("s")
+  press("S")
   T.wait(function() return T.notified(notes, "settle: t3_thread_organize: nope") end, "the error")
 end)
 
@@ -443,7 +483,7 @@ T.test("drafts: a new thread's text is listed under DRAFTS, kept on disk, reopen
   T.eq(vim.api.nvim_win_get_buf(app.reply_win), draft)
   -- thread keys on a draft say what it is
   goto_key("t3-new://L/p1")
-  press("s")
+  press("S")
   T.ok(T.notified(notes, "that's a draft"))
   T.eq(#fake:got("settle"), 0)
   -- a new Neovim: the draft comes back from disk, with its launch id
