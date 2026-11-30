@@ -141,7 +141,8 @@ function A.touch(key)
   end
 end
 
---- Show a thread in the right-hand windows. opts: { focus (the reply), insert }.
+--- Show a thread in the right-hand windows. opts: { focus (the reply; "chat": the transcript),
+--- insert (with the reply focused) }.
 function A.show(key, opts)
   opts = opts or {}
   if not tab_ok() then A.start() end
@@ -157,20 +158,25 @@ function A.show(key, opts)
   list.redraw()
   if opts.focus then
     vim.api.nvim_set_current_tabpage(A.tab)
-    vim.api.nvim_set_current_win(A.reply_win)
-    if opts.insert then vim.cmd("startinsert") end
+    if opts.focus == "chat" then
+      vim.api.nvim_set_current_win(A.chat_win)
+    else
+      vim.api.nvim_set_current_win(A.reply_win)
+      if opts.insert then vim.cmd("startinsert") end
+    end
   end
   A.viewing()
   return chat
 end
 
---- Open a thread: shown, the reply focused (in insert with opts.insert).
+--- Open a thread: shown, the reply focused (in insert with opts.insert), or the transcript
+--- with opts.focus = "chat". A draft always opens on its reply.
 function A.open(key, opts)
   if A.is_draft_key(key) then
     local d = A.drafts[key]
     return d and A.show_draft(d, { focus = true })
   end
-  return A.show(key, vim.tbl_extend("force", { focus = true }, opts or {}))
+  return A.show(key, vim.tbl_extend("keep", opts or {}, { focus = true }))
 end
 
 --- Preview a thread (focus stays where it is).

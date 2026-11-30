@@ -427,7 +427,7 @@ end
 
 L.actions = {}
 
-local open_thread = with_row(function(_, key) L.ctx.open(key, { focus = true, insert = true }) end)
+local open_thread = with_row(function(_, key) L.ctx.open(key, { focus = "chat" }) end)
 L.actions.open = function()
   local key = L.current_key()
   if L.is_draft(key) then return L.ctx.open(key, { focus = true, insert = true }) end
@@ -575,7 +575,7 @@ L.HELP = {
   " T3 threads",
   "",
   " j/k ↑/↓ C-n/C-p  move (previews the thread)",
-  " <CR> / l         open, type a reply",
+  " <CR> / l         open (the chat; a draft: its reply)",
   " s                settle / unsettle",
   " z                snooze (T3's presets)",
   " a                show all (settled, snoozed, subagents)",
