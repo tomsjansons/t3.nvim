@@ -89,6 +89,8 @@ States: ◆ needs you · ! limited · ✗ failed · ✓ done · ● working · �
 - **Chat** (top): the transcript as read-only markdown (render-markdown etc. apply), following
   the thread live. The winbar shows state, title, machine and what the agent is doing, and
   `GONE` once T3 no longer has the thread (deleted): the chat then stops reading it.
+  It opens on the last 60 items; moving the cursor to the first line (`gg`, `k`) loads the
+  50 before them, as `:T3More` does, until the start of the thread.
 - **Reply** (bottom): an ordinary buffer; **`:w` sends it**. Drafts survive switching threads.
   `/answer`, `/settle`, `/stop`, `/open`, `/v`, `/more` typed alone and `:w` work too; any other
   `/name` (a skill, a provider command: `/simplify`, `/code-review high`) is sent to the agent.

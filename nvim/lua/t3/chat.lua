@@ -101,6 +101,9 @@ function C.clear(chat)
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "" })
   vim.bo[buf].modifiable = false
   chat.more_first = nil
+  -- a page still on its way belongs to the old transcript
+  chat.more_gen = (chat.more_gen or 0) + 1
+  chat.more_loading = nil
   refresh_images(chat, false)
 end
 
