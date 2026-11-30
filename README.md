@@ -67,14 +67,14 @@ listed at the bottom with the reason.
 |---|---|
 | `j` `k` `↑` `↓` `C-n` `C-p` | move (previews the thread on the right) |
 | `<CR>` / `l` | open it and start typing a reply |
-| `s` | settle / unsettle (if T3 refuses because it is running or has background work, you are offered Stop and settle) |
+| `S` | settle / unsettle (if T3 refuses because it is running or has background work, you are offered Stop and settle) |
 | `z` | snooze: T3's own presets (your `snoozePresets`), Unsnooze, or Custom hours |
 | `a` | show all (settled, snoozed) |
 | `n` | new thread: machine (or one of the last 3 machine + project pairs started), project, then a reply buffer; `:w` starts it (until then it's under DRAFTS) |
 | `d` | discard the draft under the cursor |
 | `o` | open in the browser |
 | `A` | answer its questions |
-| `S` | stop the running turn |
+| `C-s` | stop the running turn |
 | `r` | regenerate its title (T3 writes a new one from the conversation) |
 | `t` | its terminal session: switch to `t3@<machine>-<tag>` (see Terminals) |
 | `R` | refetch |
@@ -214,7 +214,7 @@ that session's own inbox.
   daemon after: `t3code-nvim ctl shutdown`):
   ```toml
   [lifecycle]
-  on_manual_settle = "kill"    # settled from t3code-nvim (s in the list, :T3Settle); or "keep"
+  on_manual_settle = "kill"    # settled from t3code-nvim (S in the list, :T3Settle); or "keep"
   on_auto_settle = "keep"      # settled by T3 when a linked PR merged
   on_other_settle = "keep"     # settled from the phone, the web app, an idle rule …
   ```

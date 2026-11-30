@@ -576,14 +576,14 @@ L.HELP = {
   "",
   " j/k ↑/↓ C-n/C-p  move (previews the thread)",
   " <CR> / l         open, type a reply",
-  " s                settle / unsettle",
+  " S                settle / unsettle",
   " z                snooze (T3's presets)",
   " a                show all (settled, snoozed)",
   " n                new thread (kept under DRAFTS until :w starts it)",
   " d                discard the draft under the cursor",
   " o                open in the browser",
   " A                answer its questions",
-  " S                stop the running turn",
+  " C-s              stop the running turn",
   " r                regenerate its title",
   " t                terminal session (shells on its machine)",
   " R                refetch",
@@ -613,8 +613,8 @@ L.actions.help = function()
 end
 
 L.KEYS = {
-  ["<CR>"] = "open", l = "open", s = "settle", z = "snooze", a = "toggle_all", n = "new", o = "web",
-  A = "answer", S = "stop", r = "retitle", t = "term", R = "refetch", ["g?"] = "help", d = "discard",
+  ["<CR>"] = "open", l = "open", S = "settle", z = "snooze", a = "toggle_all", n = "new", o = "web",
+  A = "answer", ["<C-s>"] = "stop", r = "retitle", t = "term", R = "refetch", ["g?"] = "help", d = "discard",
 }
 
 --- The list buffer (made once).

@@ -161,7 +161,7 @@ local function fake_calls(env)
   return out
 end
 
-T.test(":T3 shows the fake T3's threads, and s settles through the real daemon", function()
+T.test(":T3 shows the fake T3's threads, and S settles through the real daemon", function()
   local env = start(world_items())
   local notes = T.capture_notify()
   vim.cmd("T3")
@@ -178,10 +178,10 @@ T.test(":T3 shows the fake T3's threads, and s settles through the real daemon",
   T.wait(function() return count(chat, "hi there") > 0 end, "the transcript", 15000)
   T.eq(vim.api.nvim_get_current_win(), app.reply_win)
   vim.cmd("stopinsert")
-  -- s in the list settles through the real daemon
+  -- S in the list settles through the real daemon
   vim.api.nvim_set_current_win(app.list_win)
   vim.api.nvim_win_set_cursor(app.list_win, { list.line_of("L:t1"), 0 })
-  vim.api.nvim_feedkeys("s", "mx", false)
+  vim.api.nvim_feedkeys("S", "mx", false)
   T.wait(function()
     for _, c in ipairs(fake_calls(env)) do
       if c.tool == "t3_thread_organize" then return true end
