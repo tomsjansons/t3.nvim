@@ -31,6 +31,7 @@ t3code-nvim                   # create or attach the Zellij session "t3" ($T3COD
 t3code-nvim up --fresh        # kill and recreate it (after an update or a layout change)
 t3code-nvim up --app          # in the Zellij desktop terminal (tray, desktop notifications)
 t3code-nvim up --write-layout # just write ~/.config/zellij/layouts/t3.kdl ($T3CODE_NVIM_LAYOUT)
+t3code-nvim restart [--force] # after a rebuild, without a terminal: new daemon, session recreated in the background
 t3code-nvim list [--all]      # status of every thread on every machine (no daemon needed)
 t3code-nvim login             # sign t3code-nvim in to T3
 t3code-nvim term-session <thread>   # the thread's terminal session (see Terminals)
@@ -244,6 +245,19 @@ that is another build than its own; otherwise (its own binary was rebuilt in pla
 rebuild is told to restart (the message names both versions). After an upgrade, `t3code-nvim up
 --fresh`, run from outside the session, rebuilds it so the layout points at the new binary.
 
+`t3code-nvim restart` does the same with no terminal, for an agent or a script (e.g. after
+`cargo build --release`, which the installed symlink into `target/release` picks up). It rewrites
+the layout, hands the daemon over to this binary (the same make-way as above), and, when the
+`t3` session is running, kills it and creates it again in the background with the new layout
+(`t3code-nvim up` attaches). It never attaches and never signs in: when T3 wants a sign-in it
+stops and tells you to run `t3code-nvim login` (or `up`) yourself. With nothing running it does
+nothing and says so; run inside the session it refuses, like `--fresh`. If a client is attached
+to the session (you, in a terminal), it is left running rather than thrown out: the daemon is
+still replaced, so its Neovim and inbox pane ask to be restarted; detach and run `restart`
+again, or pass `--force` to recreate it anyway (attached clients are disconnected, and
+`t3code-nvim up` reattaches). It ends with a summary: what became of the daemon and the
+session, and the layout's path.
+
 ## Layout of the code
 
 Crates under `crates/`: pure ones (`t3code-nvim-model`, `t3code-nvim-render`, `t3code-nvim-follow`, `t3code-nvim-signals`,
@@ -259,6 +273,9 @@ inbox's attention fields, jumps, the bounce and that nothing outlives the sessio
 `T3CODE_NVIM_ZELLIJ_TESTS=1 tools/zellij-term-session-test` (throwaway `t3nt-*` terminal sessions:
 first pane, new pane and new tab run the wrapper in the worktree, the switch from inside Zellij,
 `term.open`, prune, and the kill on settle).
+`T3CODE_NVIM_ZELLIJ_TESTS=1 tools/zellij-restart-test` (`t3code-nvim restart` with no TTY: the
+no-op, an older daemon making way, the sign-in and in-session refusals, an unattended session
+recreated, an attached one kept, and `--force`).
 
 ## Limits
 

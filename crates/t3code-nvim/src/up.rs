@@ -72,7 +72,17 @@ fn layout_path() -> PathBuf {
     std::env::var_os("T3CODE_NVIM_LAYOUT").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| config_home().join("zellij/layouts/t3.kdl"))
 }
 
-fn check_zellij() -> R<()> {
+/// Write the layout for this executable; where it went.
+pub fn write_layout() -> R<PathBuf> {
+    let layout = layout_path();
+    if let Some(dir) = layout.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    std::fs::write(&layout, layout_kdl(&self_exe(), &nvim_rtp())).map_err(|e| T3Error::Local(format!("{}: {e}", layout.display())))?;
+    Ok(layout)
+}
+
+pub fn check_zellij() -> R<()> {
     let out = Command::new("zellij").arg("--version").output().map_err(|e| T3Error::Local(format!("zellij: {e} (is Zellij installed?)")))?;
     let text = String::from_utf8_lossy(&out.stdout);
     match parse_version(&text) {
@@ -86,11 +96,7 @@ fn check_zellij() -> R<()> {
 }
 
 pub fn cmd_up(a: UpArgs) -> R<()> {
-    let layout = layout_path();
-    if let Some(dir) = layout.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    std::fs::write(&layout, layout_kdl(&self_exe(), &nvim_rtp())).map_err(|e| T3Error::Local(format!("{}: {e}", layout.display())))?;
+    let layout = write_layout()?;
     if a.write_layout {
         println!("wrote {}", layout.display());
         return Ok(());

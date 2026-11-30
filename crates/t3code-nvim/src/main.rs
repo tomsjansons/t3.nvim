@@ -9,6 +9,7 @@ mod api;
 mod daemon_cmd;
 mod list;
 mod panes;
+mod restart;
 mod term;
 mod up;
 mod util;
@@ -29,6 +30,9 @@ struct Cli {
 enum Cmd {
     /// start or attach the zellij session (default)
     Up(up::UpArgs),
+    /// after a rebuild: hand the daemon over to this binary and recreate the session in the
+    /// background with the new layout; needs no terminal (for agents and scripts)
+    Restart(restart::RestartArgs),
     /// print threads and their state, on every machine
     List {
         #[arg(long)]
@@ -63,6 +67,7 @@ fn run(cli: Cli) -> R<()> {
     match cli.cmd {
         None => up::cmd_up(up::UpArgs::default()),
         Some(Cmd::Up(a)) => up::cmd_up(a),
+        Some(Cmd::Restart(a)) => restart::cmd_restart(a),
         Some(Cmd::List { all }) => list::cmd_list(all),
         Some(Cmd::TermSession(a)) => term::cmd_term_session(a),
         Some(Cmd::Term(a)) => term::cmd_term(a),

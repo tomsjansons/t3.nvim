@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# Opt-in end-to-end test of `t3code-nvim restart` against a real Zellij, run with no TTY (stdin
+# /dev/null, output captured), the way an agent runs it:
+#
+#   - nothing running: a no-op that says so (and writes the layout);
+#   - a daemon of an older build: it makes way, and the new one runs this build;
+#   - a sign-in that would need the browser: refused, nothing touched;
+#   - run inside the session: refused;
+#   - the session with no client attached: recreated in the background with the layout;
+#   - a client attached (script(1)): left running, the client stays; `--force` recreates it.
+#
+#   T3CODE_NVIM_ZELLIJ_TESTS=1 tools/zellij-restart-test
+#
+# The session is `t3nt-<pid>-restart` (T3CODE_NVIM_SESSION), the T3 server the t3code-nvim-mcp
+# `fake_server` example, every path in a temp dir: no real session, daemon or T3 is touched.
+# Needs zellij >= 0.46.1, nvim, script(1), jq, cargo.
+if [ "${T3CODE_NVIM_ZELLIJ_TESTS:-}" != 1 ]; then
+  echo "skip zellij-restart-test: set T3CODE_NVIM_ZELLIJ_TESTS=1"
+  exit 0
+fi
+set -euo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+(cd "$root" && cargo build -q -p t3code-nvim && cargo build -q -p t3code-nvim-mcp --example fake_server --features fake)
+BIN=$root/target/debug/t3code-nvim
+FAKE=$root/target/debug/examples/fake_server
+
+tmp=$(mktemp -d /tmp/t3nt-restart.XXXXXX)
+S=t3nt-$$-restart
+export T3CODE_NVIM_SOCKET=$tmp/sock T3CODE_NVIM_CACHE_DIR=$tmp/cache T3CODE_NVIM_TOKEN_FILE=$tmp/token T3CODE_NVIM_CONFIG=$tmp/t3code-nvim.toml \
+  T3CODE_NVIM_T3_SETTINGS=$tmp/settings.json T3CODE_NVIM_HOSTS_FILE=$tmp/hosts.json T3CODE_NVIM_SPOOL_DIR=$tmp/spool T3CODE_NVIM_TEST=1 \
+  T3CODE_NVIM_SESSION=$S T3CODE_NVIM_LAYOUT=$tmp/layout/t3.kdl ZELLIJ_CONFIG_FILE=$tmp/zellij.kdl NVIM_APPNAME=t3nt-restart-test
+unset ZELLIJ ZELLIJ_SESSION_NAME ZELLIJ_PANE_ID
+echo tok > "$T3CODE_NVIM_TOKEN_FILE"
+printf 'show_startup_tips false\nshow_release_notes false\n' > "$tmp/zellij.kdl"
+
+FAKE_PID= SCRIPT_PID=
+fails=0
+ok() { echo "ok   $*"; }
+bad() { echo "FAIL $*"; fails=$((fails + 1)); }
+
+running() { zellij list-sessions --no-formatting 2>/dev/null | grep -v EXITED | grep -q "^$S "; }
+# by process: an older daemon doesn't answer this build's ctl
+daemon_pid() { pgrep -f "serve --detach --socket $T3CODE_NVIM_SOCKET" | head -1 || true; }
+clients() { zellij --session "$S" action list-clients 2>/dev/null | grep -c '^[0-9]' || true; }
+# a pane named marker: gone once the session was recreated
+mark() { zellij --session "$S" run --name marker -- sleep 100000 > /dev/null; }
+marked() { zellij --session "$S" action list-panes -j 2>/dev/null | jq -e 'any(.[]; .title == "marker")' > /dev/null; }
+restart() { "$BIN" restart "$@" < /dev/null > "$tmp/out" 2>&1; }
+show() { sed 's/^/     /' "$tmp/out"; }
+
+cleanup() {
+  set +e
+  [ -n "$SCRIPT_PID" ] && kill "$SCRIPT_PID" 2>/dev/null
+  zellij kill-session "$S" > /dev/null 2>&1
+  zellij delete-session "$S" --force > /dev/null 2>&1
+  pid=$(daemon_pid); [ -n "$pid" ] && kill "$pid" 2>/dev/null
+  exec 3>&- 2>/dev/null
+  [ -n "$FAKE_PID" ] && kill "$FAKE_PID" 2>/dev/null
+  [ "${KEEP:-}" = 1 ] && echo "kept $tmp" || rm -rf "$tmp"
+}
+trap cleanup EXIT
+
+wait_for() { # seconds, what, command...
+  local secs=$1 what=$2
+  shift 2
+  local until=$((SECONDS + secs))
+  while [ $SECONDS -lt $until ]; do
+    if "$@"; then return 0; fi
+    sleep 0.2
+  done
+  echo "timed out waiting for $what"
+  return 1
+}
+
+jq -n '{env: "L", threads: [], items: {}}' > "$tmp/world.json"
+mkfifo "$tmp/fake.in"
+"$FAKE" --token tok --world "$tmp/world.json" --log "$tmp/calls.jsonl" < "$tmp/fake.in" > "$tmp/fake.out" 2>&1 &
+FAKE_PID=$!
+exec 3> "$tmp/fake.in"
+wait_for 10 "the fake's origin" grep -q http "$tmp/fake.out"
+export T3CODE_NVIM_SERVER_URL; T3CODE_NVIM_SERVER_URL=$(grep -o 'http://[^ ]*' "$tmp/fake.out" | head -1)
+VERSION=$("$BIN" serve --print-version)
+
+# 1. nothing running
+if restart && grep -q "nothing to restart" "$tmp/out"; then ok "nothing running: a no-op that says so"; else bad "no-op"; show; fi
+[ -s "$T3CODE_NVIM_LAYOUT" ] && grep -q "$BIN" "$T3CODE_NVIM_LAYOUT" && ok "… and the layout is written" || bad "no layout"
+running && bad "a session was created" || true
+[ -S "$T3CODE_NVIM_SOCKET" ] && "$BIN" ctl status --no-spawn --timeout 2 > /dev/null 2>&1 && bad "a daemon was started" || true
+
+# 2. an older daemon makes way
+T3CODE_NVIM_SERVE_VERSION=0.0.1+1 "$BIN" serve --detach --socket "$T3CODE_NVIM_SOCKET"
+wait_for 10 "the old daemon" test -S "$T3CODE_NVIM_SOCKET"
+old=$(daemon_pid)
+if restart; then ok "restart with an older daemon succeeds"; else bad "restart failed"; show; fi
+show
+new=$(daemon_pid)
+[ -n "$new" ] && [ "$new" != "$old" ] && ok "the old daemon ($old) made way for a new one ($new)" || bad "daemon pid $old -> $new"
+[ "$("$BIN" ctl status --no-spawn | jq -r .version)" = "$VERSION" ] && ok "… running this build" || bad "daemon version"
+grep -q "daemon:  restarted" "$tmp/out" && grep -q "no Zellij session $S" "$tmp/out" && ok "the summary says so" || bad "summary"
+restart; grep -q "already runs this build" "$tmp/out" && ok "again: the daemon already runs this build" || { bad "second restart"; show; }
+
+# 3. a sign-in is needed: refused, nothing touched
+echo revoked > "$T3CODE_NVIM_TOKEN_FILE"
+if ! restart && grep -q 't3code-nvim login' "$tmp/out"; then ok "sign-in needed: refused, pointing at \`t3code-nvim login\`"; else bad "login"; show; fi
+[ "$(daemon_pid)" = "$new" ] && ok "… and the daemon was left alone" || bad "daemon touched"
+echo tok > "$T3CODE_NVIM_TOKEN_FILE"
+
+# 4. the session, nobody attached: recreated in the background
+zellij attach --create-background "$S" options --default-layout "$T3CODE_NVIM_LAYOUT"
+wait_for 10 "the session" running
+inbox() { zellij --session "$S" action list-panes -j 2>/dev/null | jq -e 'any(.[]; .title == "T3 inbox")' > /dev/null; }
+wait_for 10 "the layout" inbox
+mark
+wait_for 10 "the marker" marked
+if ZELLIJ=0 ZELLIJ_SESSION_NAME=$S restart; then bad "ran inside its session"; else grep -q "would restart the session it runs in" "$tmp/out" && ok "inside the session: refused" || { bad "in-session"; show; }; fi
+marked && ok "… and the session was left alone" || bad "session touched"
+if restart; then ok "restart with an unattended session succeeds"; else bad "restart failed"; fi
+show
+running && ! marked && ok "the session was recreated" || bad "session not recreated"
+grep -q "session: $S recreated in the background" "$tmp/out" && ok "the summary says so" || bad "summary"
+wait_for 10 "the inbox pane" inbox && ok "… with the layout's inbox tab" || bad "no inbox pane"
+
+# 5. a client attached: left running; --force recreates it
+mark
+wait_for 10 "the marker" marked
+SHELL=/bin/sh script -qfc "zellij attach '$S'" /dev/null > "$tmp/client.out" 2>&1 < /dev/null &
+SCRIPT_PID=$!
+attached() { [ "$(clients)" -ge 1 ]; }
+wait_for 10 "the client" attached
+if restart; then ok "restart with a client attached succeeds"; else bad "restart failed"; fi
+show
+marked && attached && ok "the session and its client were left alone" || bad "session touched"
+grep -q "left running: a client is attached" "$tmp/out" && grep -q -- "--force" "$tmp/out" && ok "the summary says why, and offers --force" || bad "summary"
+if restart --force; then ok "restart --force succeeds"; else bad "restart --force failed"; fi
+show
+running && ! marked && ok "--force recreated the session" || bad "--force didn't"
+gone() { ! kill -0 "$SCRIPT_PID" 2>/dev/null; }
+wait_for 10 "the client to exit" gone && ok "… disconnecting its client" || bad "client still there"
+SCRIPT_PID=
+
+echo
+if [ $fails -eq 0 ]; then echo "zellij-restart-test: all passed"; else echo "zellij-restart-test: $fails failed (KEEP=1 keeps $tmp)"; fi
+exit $fails
