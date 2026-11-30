@@ -90,6 +90,8 @@ pub(crate) struct Follow {
     stamp: String,
     /// Secret cards shown open and not seen answered yet, by item id (`questions` lists them).
     pub secrets: BTreeMap<String, SecretAsk>,
+    /// Open questions and their requests, read ahead for `questions` (see `crate::questions`).
+    pub questions: crate::questions::Pending,
 }
 
 impl<Tz: TimeZone> Hub<Tz> {
@@ -161,6 +163,7 @@ impl<Tz: TimeZone> Hub<Tz> {
                 stale: false,
                 stamp: String::new(),
                 secrets: BTreeMap::new(),
+                questions: Default::default(),
             },
         );
     }
@@ -383,6 +386,7 @@ impl<Tz: TimeZone> Hub<Tz> {
                 if unsettled {
                     fl.settled = false;
                 }
+                self.questions_poll_done(&key);
             }
             Next::Failed if self.follows.get(&key).is_some_and(|f| f.not_found >= GONE_AFTER) => self.follow_gone(&key),
             // the first `not_found`: say nothing until the next read confirms it
@@ -438,6 +442,7 @@ impl<Tz: TimeZone> Hub<Tz> {
                 if let Some(fl) = self.follows.get_mut(key) {
                     track_secret(&mut fl.secrets, key, &item, phase);
                 }
+                self.questions_item(key, &item, phase);
                 let seq = self.seq(key);
                 self.push(key, Stored::Item { seq, item, phase, cache: [None, None] });
             }

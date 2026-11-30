@@ -51,6 +51,8 @@ pub struct FakeT3 {
     pub threads: BTreeMap<String, Vec<Obj>>,
     /// key → items.
     pub items: HashMap<ThreadKey, Vec<Value>>,
+    /// key → pending requests (`t3_pending_request`): id and its questions.
+    pub requests: HashMap<ThreadKey, Vec<(String, Value)>>,
     /// The listing fails for these envs.
     pub list_fails: HashMap<String, ErrorInfo>,
     /// Tools to leave unanswered.
@@ -135,6 +137,18 @@ impl FakeT3 {
                 let page: Vec<Value> = items.iter().filter(|i| i.i("position") > after).take(limit).cloned().collect();
                 let more = items.iter().filter(|i| i.i("position") > after).count() > page.len();
                 Ok(obj(json!({"thread": thread, "items": page, "hasMore": more})))
+            }
+            "t3_pending_request" if c.args.st("action") != "respond" => {
+                let reqs = self.requests.get(&key(&env, c.args.st("threadId"))).cloned().unwrap_or_default();
+                if c.args.st("action") == "list" {
+                    Ok(obj(json!({"requests": reqs.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>()})))
+                } else {
+                    let rid = c.args.st("requestId");
+                    match reqs.into_iter().find(|(id, _)| id == rid) {
+                        Some((_, q)) => Ok(obj(json!({"requestId": rid, "questions": q}))),
+                        None => Err(ErrorInfo { kind: ErrorKind::NotFound, tool: None, message: "no such request".into(), mismatch: false }),
+                    }
+                }
             }
             _ => Ok(obj(json!({"ok": true}))),
         })

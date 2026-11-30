@@ -67,6 +67,8 @@ pub(crate) enum Then {
     QuestionsList { key: ThreadKey },
     /// `questions`: one request read; more to go.
     QuestionsRead { key: ThreadKey, current: String, rest: Vec<String>, done: Vec<t3code_nvim_proto::event::PendingRequest> },
+    /// `answer`: as `Ack` (bump, "answered"); a failure forgets the key's read-ahead requests.
+    Answered { key: ThreadKey },
     /// `projects`: pages so far.
     Projects { env: String, acc: Vec<Obj> },
     /// `launch`: answer with the new key.
@@ -91,6 +93,8 @@ pub(crate) enum Call {
     Env { env: String, job: u64, step: EnvStep },
     /// A row missing from a listing: is it settled, or gone?
     Confirm { env: String, key: ThreadKey },
+    /// A read-ahead of a thread's pending requests (`crate::questions`).
+    Questions { key: ThreadKey, gen: u64, step: crate::questions::QStep },
     /// A request's call.
     Request { reply: Reply, tool: String, then: Then },
     /// `send` with files.
@@ -162,6 +166,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             Call::Env { env, job, step } => self.env_result(&env, job, step, result),
             Call::Confirm { env, key } => self.confirm_result(&env, key, result),
             Call::Request { reply, tool, then } => self.request_result(reply, tool, then, result),
+            Call::Questions { key, gen, step } => self.questions_result(key, gen, step, result),
             Call::SendFiles { .. } | Call::LaunchFiles { .. } | Call::Fetch { .. } | Call::Login { .. } | Call::Term { .. } | Call::Complete { .. } | Call::Secret { .. } => {
                 unreachable!("checked above")
             }
