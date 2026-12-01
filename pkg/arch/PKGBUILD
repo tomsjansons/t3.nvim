@@ -15,7 +15,7 @@ provides=('t3code-nvim')
 conflicts=('t3code-nvim')
 options=('!debug')
 source=("$url/releases/download/v$pkgver/t3code-nvim-v$pkgver-x86_64-linux.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('6206b237cf26b867b220ae946049167a3a0a94348f8b2be268e7425205a064db')
 
 package() {
   cd "t3code-nvim-v$pkgver-x86_64-linux"

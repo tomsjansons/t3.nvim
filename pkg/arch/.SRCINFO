@@ -14,6 +14,6 @@ pkgbase = t3code-nvim-bin
 	conflicts = t3code-nvim
 	options = !debug
 	source = https://github.com/tomsjansons/t3code.nvim/releases/download/v0.2.0/t3code-nvim-v0.2.0-x86_64-linux.tar.gz
-	sha256sums = SKIP
+	sha256sums = 6206b237cf26b867b220ae946049167a3a0a94348f8b2be268e7425205a064db
 
 pkgname = t3code-nvim-bin
