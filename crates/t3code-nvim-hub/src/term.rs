@@ -1,8 +1,9 @@
 //! `term.open`: the thread's terminal session.
 //!
-//! The hub knows the thread's row (its machine, `worktreePath`, project root) from the list,
-//! so the daemon opens the session without asking T3 again. A thread the list doesn't show
-//! (settled while only active threads are listed) is read once (`t3_thread_read`). The daemon
+//! The hub knows the thread's machine and project from the list, and where it works (its
+//! worktree, which T3's list leaves out) from its background reads (`crate::cwds`), so the
+//! daemon usually opens the session without asking T3 again. A thread the hub doesn't know
+//! that for yet (not listed, or changed since it was read) is read once (`t3_thread_read`). The daemon
 //! runs [`Op::TermOpen`] (t3code-nvim-term's `ZellijSessionHost`, in the background); the reply names
 //! the session, and the client switches to it (`zellij action switch-session`), since only the
 //! client's own Zellij pane can move the client that is looking at it.
@@ -36,7 +37,7 @@ impl<Tz: TimeZone> Hub<Tz> {
         if !self.envs.iter().any(|e| e.env.id == key.env()) {
             return self.reply_err(&reply, ProtoError::new(ErrorKind::NotFound, format!("no machine {}", key.env())));
         }
-        if let Some(row) = self.listed_row(&key).cloned() {
+        if let Some(row) = self.listed_row_with_cwd(&key) {
             return self.term_open_row(reply, key, ssh_auth_sock, &row);
         }
         let args = json!({"environmentId": key.env(), "threadId": key.thread(), "view": "activity",
@@ -45,8 +46,9 @@ impl<Tz: TimeZone> Hub<Tz> {
         self.request_call(reply, &env, "t3_thread_read", args, TIMEOUT, Then::TermRow { key, ssh_auth_sock });
     }
 
-    /// `t3_thread_read`'s answer for a thread the list didn't show.
+    /// `t3_thread_read`'s answer for the thread.
     pub(crate) fn term_read(&mut self, reply: Reply, key: ThreadKey, ssh_auth_sock: Option<String>, d: Obj) {
+        self.remember_cwd(key.env(), &d, None);
         let row = obj(d.get("thread").cloned().unwrap_or(Value::Null));
         if row.s("threadId").is_none() {
             return self.reply_err(&reply, ProtoError::new(ErrorKind::NotFound, format!("no thread {key}")));

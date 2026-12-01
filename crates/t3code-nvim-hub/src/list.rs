@@ -12,6 +12,9 @@
 //!    only `t3_thread_read` has it), that count, cached per `(env, thread, updatedAt)`;
 //! 6. rows get their project's title and root.
 //!
+//! After that, the worktrees of listed threads the hub doesn't know yet are read in the
+//! background (`crate::cwds`).
+//!
 //! Then the lifecycle diff runs, every row feeds the signal engine, and list subscribers get
 //! `threads` deltas: `{full}` once, then `{upsert, remove}` by row hash. `envs` goes out when
 //! any machine's status changes. This machine is polled every `local_every`, linked ones every
@@ -268,6 +271,11 @@ impl<Tz: TimeZone> Hub<Tz> {
                 self.next_legacy(id);
             }
             (EnvStep::Tail { idx }, res) => {
+                let at = j.rows.get(idx).map(|r| r.st("updatedAt").to_string());
+                if let (Ok(d), Some(at)) = (&res, &at) {
+                    self.remember_cwd(id, d, Some(at));
+                }
+                let Some(j) = self.env_mut(id).and_then(|e| e.job.as_mut()) else { return };
                 let run = j.rows.get(idx).and_then(|r| r.s("latestRunId").map(String::from));
                 // a failed read reads as no tail, cached like one (as the board did)
                 let tail = res.ok().and_then(|d| tail_state(&d.arr("items"), run.as_deref()));
@@ -284,6 +292,11 @@ impl<Tz: TimeZone> Hub<Tz> {
             (EnvStep::Pending { idx }, res) => {
                 // a failed read counts no questions this time and isn't cached (the next poll
                 // reads again)
+                let at = j.rows.get(idx).map(|r| r.st("updatedAt").to_string());
+                if let (Ok(d), Some(at)) = (&res, &at) {
+                    self.remember_cwd(id, d, Some(at));
+                }
+                let Some(j) = self.env_mut(id).and_then(|e| e.job.as_mut()) else { return };
                 let n = res.ok().and_then(|d| d.get("thread").and_then(|t| t.get("pendingRequestCount")).and_then(Value::as_i64));
                 let Some(r) = j.rows.get_mut(idx) else { return };
                 r.insert("pendingRequestCount".into(), n.unwrap_or(0).into());
@@ -420,6 +433,7 @@ impl<Tz: TimeZone> Hub<Tz> {
         self.background_follow(id);
         self.list_broadcast();
         self.envs_broadcast();
+        self.fill_cwds(id);
         self.env_tick();
     }
 

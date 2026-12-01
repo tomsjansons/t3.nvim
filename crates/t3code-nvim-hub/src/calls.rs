@@ -73,9 +73,9 @@ pub(crate) enum Then {
     Projects { env: String, acc: Vec<Obj> },
     /// `launch`: answer with the new key.
     Launch { env: String },
-    /// `term.open` for a thread the list doesn't show: its row came back.
+    /// `term.open` for a thread whose worktree the hub doesn't know: its row came back.
     TermRow { key: ThreadKey, ssh_auth_sock: Option<String> },
-    /// `complete` for a thread the list doesn't show: its row came back.
+    /// `complete` for a thread whose worktree the hub doesn't know: its row came back.
     CompleteRow { key: ThreadKey, what: t3code_nvim_proto::request::CompleteWhat },
     /// settle / unsettle / snooze / unsnooze: answer `{}`, show the row changed at once, fetch
     /// the list again. A settle's journal entry (`journaled`) is taken back if it fails.
@@ -93,6 +93,8 @@ pub(crate) enum Call {
     Env { env: String, job: u64, step: EnvStep },
     /// A row missing from a listing: is it settled, or gone?
     Confirm { env: String, key: ThreadKey },
+    /// A background read of a listed thread's worktree, for its listed `updatedAt` (`crate::cwds`).
+    Cwd { env: String, thread: String, at: String },
     /// A read-ahead of a thread's pending requests (`crate::questions`).
     Questions { key: ThreadKey, gen: u64, step: crate::questions::QStep },
     /// A request's call.
@@ -165,6 +167,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             Call::More { reply, key, after, before } => self.more_result(reply, key, after, before, result),
             Call::Env { env, job, step } => self.env_result(&env, job, step, result),
             Call::Confirm { env, key } => self.confirm_result(&env, key, result),
+            Call::Cwd { env, thread, at } => self.cwd_result(&env, thread, at, result),
             Call::Request { reply, tool, then } => self.request_result(reply, tool, then, result),
             Call::Questions { key, gen, step } => self.questions_result(key, gen, step, result),
             Call::SendFiles { .. } | Call::LaunchFiles { .. } | Call::Fetch { .. } | Call::Login { .. } | Call::Term { .. } | Call::Complete { .. } | Call::Secret { .. } => {

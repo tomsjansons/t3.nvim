@@ -3,7 +3,7 @@
 //! T3's MCP has no listing of a provider's skills or of a workspace's files, so the daemon
 //! looks itself ([`Op::Complete`]): files under the thread's worktree (else its project root),
 //! or the skills and slash commands its provider (the row's `providerInstanceId`) would find
-//! there. The hub only resolves the thread's row, as `term.open` does.
+//! there. The hub only resolves the thread's row and worktree, as `term.open` does.
 use crate::calls::{Call, Reply, Then, TIMEOUT};
 use crate::io::{ErrorInfo, Op};
 use crate::Hub;
@@ -19,7 +19,7 @@ impl<Tz: TimeZone> Hub<Tz> {
         if !self.envs.iter().any(|e| e.env.id == key.env()) {
             return self.reply_err(&reply, ProtoError::new(ErrorKind::NotFound, format!("no machine {}", key.env())));
         }
-        if let Some(row) = self.listed_row(&key).cloned() {
+        if let Some(row) = self.listed_row_with_cwd(&key) {
             return self.complete_row(reply, key, what, &row);
         }
         let args = json!({"environmentId": key.env(), "threadId": key.thread(), "view": "activity",
@@ -28,8 +28,9 @@ impl<Tz: TimeZone> Hub<Tz> {
         self.request_call(reply, &env, "t3_thread_read", args, TIMEOUT, Then::CompleteRow { key, what });
     }
 
-    /// `t3_thread_read`'s answer for a thread the list didn't show.
+    /// `t3_thread_read`'s answer for the thread.
     pub(crate) fn complete_read(&mut self, reply: Reply, key: ThreadKey, what: CompleteWhat, d: Obj) {
+        self.remember_cwd(key.env(), &d, None);
         let row = obj(d.get("thread").cloned().unwrap_or(Value::Null));
         if row.s("threadId").is_none() {
             return self.reply_err(&reply, ProtoError::new(ErrorKind::NotFound, format!("no thread {key}")));

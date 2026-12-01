@@ -42,6 +42,7 @@ use t3code_nvim_signals::{Attention, DoneMode};
 mod calls;
 mod clients;
 mod complete;
+mod cwds;
 mod follow;
 mod images;
 pub mod io;
@@ -182,6 +183,8 @@ pub struct Hub<Tz: TimeZone = Utc> {
     pub(crate) tails: HashMap<(String, String, String), Option<t3code_nvim_model::Tail>>,
     /// Open questions per `(env, thread, updatedAt)`, for rows the listing gives no count for.
     pub(crate) pending: HashMap<(String, String, String), i64>,
+    /// Where listed threads work (`crate::cwds`).
+    pub(crate) cwds: cwds::Cwds,
     pub(crate) last_envs: Option<Vec<t3code_nvim_proto::event::EnvStatus>>,
     pub(crate) follows: BTreeMap<ThreadKey, follow::Follow>,
     pub(crate) seqs: HashMap<ThreadKey, u64>,
@@ -215,6 +218,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             envs: vec![],
             tails: HashMap::new(),
             pending: HashMap::new(),
+            cwds: Default::default(),
             last_envs: None,
             follows: BTreeMap::new(),
             seqs: HashMap::new(),
