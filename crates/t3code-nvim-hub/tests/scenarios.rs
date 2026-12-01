@@ -1675,18 +1675,37 @@ fn term_open_runs_the_host_and_names_the_session() {
     h.t3.threads.insert("L".into(), vec![r, row("t2", "completed", "r1", t0())]);
     h.envs(vec![local()]);
     h.serve();
+    // T3's list has no worktreePath: after the listing, each thread is read for it in the background
+    let reads = |h: &H, tid: &str| h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, args, lane: Lane::Poll, .. } if tool == "t3_thread_read" && args["threadId"] == tid)).count();
+    assert_eq!((reads(&h, "t1"), reads(&h, "t2")), (1, 1));
+    h.advance(3);
+    h.serve();
+    assert_eq!((reads(&h, "t1"), reads(&h, "t2")), (1, 1), "known threads aren't read again");
     h.connect(1, Role::Main);
-    // a listed thread: no T3 call, its worktree
+    // so a listed thread opens at once, in its worktree
     h.req_json(1, "term.open", json!({"key": "L:t1", "ssh_auth_sock": "/run/agent"}));
+    assert!(!h.pending.iter().any(|c| c.tool == "t3_thread_read"));
     let (corr, op) = h.ops.pop().expect("an op");
     assert_eq!(op, Op::TermOpen { key: key("L", "t1"), env: local(), cwd: Some("/w/t1".into()), title: "title t1".into(), ssh_auth_sock: Some("/run/agent".into()) });
-    assert!(!h.pending.iter().any(|c| c.tool == "t3_thread_read"));
     let eff = h.input(InputKind::OpsResult { corr, result: Ok(json!({"session": "t3@here-abc", "created": true}).to_string()), files: vec![] });
     assert_eq!(replies_to(&eff, 1), vec![Ok(json!({"session": "t3@here-abc", "created": true, "attach": "zellij attach t3@here-abc"}))]);
     // no worktree: the project root
     h.req_json(1, "term.open", json!({"key": "L:t2"}));
     let (_, op) = h.ops.pop().unwrap();
     assert!(matches!(op, Op::TermOpen { cwd: Some(ref c), .. } if c == "/w"), "{op:?}");
+    // a thread that changed since it was read (here: given a worktree) is read again in the background
+    {
+        let r = &mut h.t3.threads.get_mut("L").unwrap()[1];
+        r.insert("worktreePath".into(), "/w/t2".into());
+        r.insert("updatedAt".into(), (t0() + chrono::Duration::seconds(1)).to_rfc3339().into());
+    }
+    h.advance(3);
+    h.serve();
+    assert_eq!(reads(&h, "t2"), 2);
+    h.req_json(1, "term.open", json!({"key": "L:t2"}));
+    assert!(!h.pending.iter().any(|c| c.tool == "t3_thread_read"));
+    let (_, op) = h.ops.pop().unwrap();
+    assert!(matches!(op, Op::TermOpen { cwd: Some(ref c), .. } if c == "/w/t2"), "{op:?}");
     // a thread the list doesn't show is read first
     let mut s = row("t3", "completed", "r1", t0());
     s.insert("settled".into(), true.into());
@@ -1711,6 +1730,32 @@ fn term_open_runs_the_host_and_names_the_session() {
 }
 
 #[test]
+fn worktrees_are_read_in_the_background_a_few_at_a_time() {
+    let mut h = H::new();
+    let rows: Vec<_> = (0..6).map(|i| row(&format!("t{i}"), "completed", "r1", t0() - chrono::Duration::seconds(i))).collect();
+    h.t3.threads.insert("L".into(), rows);
+    h.envs(vec![local()]);
+    h.serve_except("t3_thread_read");
+    let out: Vec<_> = h.pending.iter().filter(|c| c.tool == "t3_thread_read").cloned().collect();
+    assert_eq!(out.len(), 4, "{out:?}");
+    assert!(out.iter().all(|c| c.lane == Lane::Poll));
+    assert_eq!(out.iter().map(|c| c.args["threadId"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>(), ["t0", "t1", "t2", "t3"], "newest first");
+    // a failed read isn't tried again until the thread changes
+    let c = h.take("t3_thread_read");
+    h.reply(c.corr, Err(ErrorInfo::new(ErrorKind::Transport, "timeout")));
+    h.serve();
+    let reads = |h: &H, tid: &str| h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, args, .. } if tool == "t3_thread_read" && args["threadId"] == tid)).count();
+    assert_eq!((0..6).map(|i| reads(&h, &format!("t{i}"))).collect::<Vec<_>>(), [1; 6]);
+    h.advance(3);
+    h.serve();
+    assert_eq!(reads(&h, "t0"), 1);
+    h.t3.threads.get_mut("L").unwrap()[0].insert("updatedAt".into(), (t0() + chrono::Duration::seconds(5)).to_rfc3339().into());
+    h.advance(3);
+    h.serve();
+    assert_eq!(reads(&h, "t0"), 2);
+}
+
+#[test]
 fn an_opened_session_is_killed_by_our_settle() {
     let mut h = H::new();
     h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
@@ -1718,6 +1763,7 @@ fn an_opened_session_is_killed_by_our_settle() {
     h.serve();
     h.connect(1, Role::Main);
     h.req_json(1, "term.open", json!({"key": "L:t1"}));
+    h.serve();
     let (corr, _) = h.ops.pop().unwrap();
     h.input(InputKind::OpsResult { corr, result: Ok(json!({"session": "t3@here-abc"}).to_string()), files: vec![] });
     h.req_json(1, "settle", json!({"key": "L:t1"}));
@@ -1759,6 +1805,7 @@ fn complete_lists_on_the_threads_machine_in_its_worktree() {
     h.serve();
     h.connect(1, Role::Main);
     h.req_json(1, "complete", json!({"key": "L:t1", "what": "files"}));
+    h.serve();
     let (corr, op) = h.ops.pop().expect("an op");
     assert_eq!(
         op,
@@ -1774,6 +1821,7 @@ fn complete_lists_on_the_threads_machine_in_its_worktree() {
     assert_eq!(replies_to(&eff, 1), vec![Ok(out)]);
     // a failed listing is the client's error
     h.req_json(1, "complete", json!({"key": "L:t1", "what": "commands"}));
+    h.serve();
     let (corr, _) = h.ops.pop().unwrap();
     let eff = h.input(InputKind::OpsResult { corr, result: Err(ErrorInfo::new(ErrorKind::Transport, "ssh: no route")), files: vec![] });
     assert!(matches!(&replies_to(&eff, 1)[..], [Err(e)] if e.message.contains("no route")));

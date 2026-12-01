@@ -95,8 +95,9 @@ impl FakeT3 {
                     .into_iter()
                     .filter(|r| !(active_only && r.b("settled")))
                     .map(|mut r| {
-                        // as T3 does: only `t3_thread_read` has the count
+                        // as T3 does: only `t3_thread_read` has the count and the worktree
                         r.remove("pendingRequestCount");
+                        r.remove("worktreePath");
                         r
                     })
                     .collect();
@@ -132,6 +133,7 @@ impl FakeT3 {
                 let mut thread = thread;
                 thread.insert("itemCount".into(), (items.len() as i64).into());
                 thread.entry("pendingRequestCount").or_insert(0.into());
+                thread.entry("worktreePath").or_insert(Value::Null);
                 let after = c.args.i("afterPosition");
                 let limit = c.args.i("limit").max(0) as usize;
                 let page: Vec<Value> = items.iter().filter(|i| i.i("position") > after).take(limit).cloned().collect();
