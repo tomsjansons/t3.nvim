@@ -1,0 +1,27 @@
+# Maintainer: Toms Jansons
+#
+# Kept up to date by .github/workflows/release.yml: pkgver and sha256sums are rewritten on every
+# release. Install with paru as a PKGBUILD repo, see README.md "Install".
+pkgname=t3code-nvim-bin
+pkgver=0.2.0
+pkgrel=1
+pkgdesc="T3 Code in Neovim and Zellij: thread list, chat and inbox for the T3 server"
+arch=('x86_64')
+url="https://github.com/tomsjansons/t3code.nvim"
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'zellij>=0.46.1' 'neovim>=0.10')
+optdepends=('openssh: threads on linked machines')
+provides=('t3code-nvim')
+conflicts=('t3code-nvim')
+options=('!debug')
+source=("$url/releases/download/v$pkgver/t3code-nvim-v$pkgver-x86_64-linux.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "t3code-nvim-v$pkgver-x86_64-linux"
+  install -Dm755 bin/t3code-nvim "$pkgdir/usr/bin/t3code-nvim"
+  install -dm755 "$pkgdir/usr/share/t3code-nvim"
+  cp -r --no-preserve=ownership share/t3code-nvim/nvim "$pkgdir/usr/share/t3code-nvim/"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}
