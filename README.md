@@ -14,6 +14,28 @@ and web clients (T3 Connect) keep working unchanged. `t3code-nvim` is one more c
 | inbox | a notifier pane per thread in a "T3 inbox" tab, which Zellij's attention tracker lists |
 | terminals | a Zellij session per thread, `t3@<machine>-<tag>`, whose every pane is a shell on the thread's machine in its worktree (SSH for linked machines) |
 
+## Install
+
+Every merge to `main` publishes a release (see *Releases* in [AGENTS.md](AGENTS.md)) with an
+x86_64 Linux tarball, a ready-built Arch package and its PKGBUILD.
+
+**Arch, with paru** (updates come with `paru -Syu`): add this repo as a PKGBUILD repository in
+`~/.config/paru/paru.conf`,
+
+```ini
+[t3code]
+Url = https://github.com/tomsjansons/t3code.nvim
+Path = pkg/arch
+```
+
+then `paru -Sya && paru -S t3code-nvim-bin`. It installs `/usr/bin/t3code-nvim` and the Neovim
+plugin in `/usr/share/t3code-nvim/nvim`, which `t3code-nvim up` finds on its own.
+
+**Arch, one-off**: `sudo pacman -U <url of the .pkg.tar.zst on the release page>`.
+
+**Anything else**: unpack the tarball and put `bin/t3code-nvim` on your PATH; keep `share/` next to
+`bin/` so it finds the plugin.
+
 ## Build
 
 ```sh
