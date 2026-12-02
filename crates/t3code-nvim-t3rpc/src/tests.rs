@@ -34,7 +34,12 @@ fn a_call_gets_a_ticket_and_its_exit() {
     assert!(!card.fields[0].secret && card.fields[1].secret, "secret unless said otherwise");
     assert_eq!(card.status, "pending");
     assert_eq!(f.requests.lock().unwrap()[0].1, json!({"threadId": "th-1", "itemId": "item-1"}));
-    assert_eq!(f.others.lock().unwrap()[0], json!({"_tag": "Ack", "requestId": "1"}));
+    // the ack is written before our exit is read, but the fake may not have read it yet
+    let deadline = std::time::Instant::now() + T;
+    while f.others.lock().unwrap().is_empty() && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(f.others.lock().unwrap().first(), Some(&json!({"_tag": "Ack", "requestId": "1"})));
 }
 
 #[test]
