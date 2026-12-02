@@ -1,6 +1,6 @@
 pkgbase = t3code-nvim-bin
 	pkgdesc = T3 Code in Neovim and Zellij: thread list, chat and inbox for the T3 server
-	pkgver = 0.5.0
+	pkgver = 0.5.1
 	pkgrel = 1
 	url = https://github.com/tomsjansons/t3code.nvim
 	arch = x86_64
@@ -13,7 +13,7 @@ pkgbase = t3code-nvim-bin
 	provides = t3code-nvim
 	conflicts = t3code-nvim
 	options = !debug
-	source = https://github.com/tomsjansons/t3code.nvim/releases/download/v0.5.0/t3code-nvim-v0.5.0-x86_64-linux.tar.gz
-	sha256sums = 44845f9d0baafee10b7bb5c5b117889ecb68ea35aa25bf9256b238f2d27b9fdd
+	source = https://github.com/tomsjansons/t3code.nvim/releases/download/v0.5.1/t3code-nvim-v0.5.1-x86_64-linux.tar.gz
+	sha256sums = 1b07281058ce8ccf51d6ec629ce53c542f1d9dce63b50de62af0d468b122499a
 
 pkgname = t3code-nvim-bin
