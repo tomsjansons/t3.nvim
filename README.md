@@ -162,8 +162,8 @@ States: ◆ needs you · ! limited · ✗ failed · ✓ done · ● working · �
 | `:T3AskDemo [long]` | the question form on fake questions (`long`: ten of them); answers are shown, not sent |
 
 **Images and files**: in the reply, **Ctrl+V** pastes a clipboard image (`wl-paste`, or `xclip`
-on X11; with no image it does what it normally does). Each attachment is a line `![name](/path)`
-in your reply: delete or move it like text. On `:w`, threads on this machine get real T3
+on X11; with no image it does what it normally does). Each attachment is a tag `![name](/path)`
+put right at the cursor, inline, with the cursor just after it: delete or move it like text. On `:w`, threads on this machine get real T3
 attachments; threads on linked machines can't carry attachments over a link yet, so the file is
 copied over SSH to `/tmp/t3code-nvim/` there and the message says where it is. The SSH host is the
 machine's T3 name unless `~/.config/t3code-nvim/hosts.json` maps it:

@@ -112,10 +112,25 @@ T.test(":w sends the text and the attachments, split out of the reply", function
   vim.api.nvim_buf_call(chat.ibuf, function() vim.cmd("write") end)
   T.wait(function() return #fake:got("send") == 2 end, "the second send")
   T.eq(fake:got("send")[2].params, { key = "L:t1", text = "just text" })
-  -- :T3Attach adds a line
+  -- inline tags are attachments too, and leave their text behind
+  vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "see ![a](" .. img .. ") here", "![b](" .. img .. ")" })
+  vim.api.nvim_buf_call(chat.ibuf, function() vim.cmd("write") end)
+  T.wait(function() return #fake:got("send") == 3 end, "the third send")
+  T.eq(fake:got("send")[3].params, { key = "L:t1", text = "see here",
+    files = { { path = img, name = "a" }, { path = img, name = "b" } } })
+  -- :T3Attach puts the tag after the cursor's character, inline, cursor on its end
   vim.api.nvim_set_current_buf(chat.ibuf)
+  vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "ab" })
+  vim.api.nvim_win_set_cursor(0, { 1, 0 })
   t3.attach(img)
-  T.eq(T.lines(chat.ibuf), { "![shot.png](" .. img .. ")", "" })
+  local tag = "![shot.png](" .. img .. ")"
+  T.eq(T.lines(chat.ibuf), { "a" .. tag .. "b" })
+  T.eq(vim.api.nvim_win_get_cursor(0), { 1, 1 + #tag }) -- normal mode: on the char after the tag
+  -- in insert mode (Ctrl+V): at the insert position, typing goes on right after the tag
+  vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "" })
+  _G.T3_ADD = function() require("t3.reply").add_attachment(chat, img, "shot.png") end
+  vim.api.nvim_feedkeys(vim.keycode("Ahi <Cmd>lua T3_ADD()<CR>z"), "xt", false)
+  T.eq(T.lines(chat.ibuf), { "hi " .. tag .. "z" })
 end)
 
 T.test("slash commands in the reply become requests", function()
