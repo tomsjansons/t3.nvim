@@ -341,15 +341,12 @@ T.test("questions are asked one by one and answered", function()
     conn:reply(id)
     return Fake.NO_REPLY
   end)
-  local orig_select, orig_input = vim.ui.select, vim.ui.input
-  vim.ui.select = function(items, _, cb) cb(items[2]) end
-  vim.ui.input = function(_, cb) cb("because") end
   local chat = t3.open({ thread = "t1", env = "L" })
   T.wait(function() return #fake:got("thread.open") == 1 end, "open")
   vim.api.nvim_set_current_buf(chat.ibuf)
   t3.command("answer")
+  T.answer_form({ "B" }, { "because" })
   T.wait(function() return #fake:got("answer") == 1 end, "the answer")
-  vim.ui.select, vim.ui.input = orig_select, orig_input
   T.eq(fake:got("answer")[1].params, { key = "L:t1", request_id = "r1", answers = { q1 = "B", q2 = "because" } })
 end)
 

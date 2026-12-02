@@ -760,14 +760,11 @@ T.test("a focus event shows the thread with its reply focused, and asks when it 
       end
     )
   end)
-  vim.ui.select = function(items, _, cb)
-    asked = items
-    cb("That")
-  end
   conn:event("focus", { key = "L:q", seq = 1 })
+  asked = T.answer_form({ "That" })
   T.wait(function() return last(fake, "answer") end, "the answer")
   T.eq(app.current, "L:q")
-  T.eq(asked, { "This", "That", "Other…" })
+  T.eq(vim.tbl_filter(function(l) return l:match("^%- %[") end, asked), { "- [ ] This", "- [x] That", "- [ ] Other: " })
   T.eq(last(fake, "answer"), { key = "L:q", request_id = "r1", answers = { q1 = "That" } })
   -- focus for a followed thread comes through its chat: the same
   conn:event("focus", { key = "L:a", seq = 2 })
@@ -838,12 +835,7 @@ T.test("asked twice for the same request (a replay of its states): one form, gon
       end
     )
   end)
-  local function forms()
-    return vim.tbl_filter(
-      function(w) return vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)):match("^t3://answer%-form/") ~= nil end,
-      vim.api.nvim_list_wins()
-    )
-  end
+  local forms = T.answer_forms
   app.open("L:a", { focus = "chat" })
   T.wait(function() return #fake:got("questions") == 2 end, "asked twice")
   T.wait(function() return #forms() == 1 end, "a form")

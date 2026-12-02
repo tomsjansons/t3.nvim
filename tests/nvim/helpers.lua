@@ -63,6 +63,37 @@ end
 --- The lines of a buffer.
 function T.lines(buf) return vim.api.nvim_buf_get_lines(buf, 0, -1, false) end
 
+--- The windows showing an answer form (t3.ask).
+function T.answer_forms()
+  return vim.tbl_filter(
+    function(w) return vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)):match("^t3://answer%-form/") ~= nil end,
+    vim.api.nvim_list_wins()
+  )
+end
+
+--- Wait for the answer form, fill it in and :w it. `ticks` are option labels to tick,
+--- `others` the text typed after each bare `Other:` line, in order. Returns the form's lines.
+function T.answer_form(ticks, others)
+  T.wait(function() return #T.answer_forms() == 1 end, "the answer form")
+  local w = T.answer_forms()[1]
+  local buf = vim.api.nvim_win_get_buf(w)
+  local ls = T.lines(buf)
+  local n = 0
+  for i, l in ipairs(ls) do
+    for _, t in ipairs(ticks or {}) do
+      if l == "- [ ] " .. t then ls[i] = "- [x] " .. t end
+    end
+    if l:match("^Other:") then
+      n = n + 1
+      if (others or {})[n] then ls[i] = "Other: " .. others[n] end
+    end
+  end
+  vim.api.nvim_buf_set_lines(buf, 0, -1, false, ls)
+  vim.api.nvim_set_current_win(w)
+  vim.cmd("write")
+  return ls
+end
+
 function T.run()
   local failed = 0
   for _, t in ipairs(tests) do
