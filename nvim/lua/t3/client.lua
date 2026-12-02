@@ -23,7 +23,11 @@ local ROOT = vim.fn.fnamemodify(here, ":p:h:h:h:h") -- nvim/lua/t3/client.lua ->
 
 --- The t3code-nvim binary: $T3CODE_NVIM_BIN, the repo's release build, its debug build, or `t3code-nvim` on PATH.
 function M.bin()
-  for _, p in ipairs({ vim.env.T3CODE_NVIM_BIN or "", ROOT .. "/target/release/t3code-nvim", ROOT .. "/target/debug/t3code-nvim" }) do
+  for _, p in ipairs({
+    vim.env.T3CODE_NVIM_BIN or "",
+    ROOT .. "/target/release/t3code-nvim",
+    ROOT .. "/target/debug/t3code-nvim",
+  }) do
     if p ~= "" and vim.fn.executable(p) == 1 then return p end
   end
   return vim.fn.exepath("t3code-nvim") ~= "" and vim.fn.exepath("t3code-nvim") or "t3code-nvim"
@@ -42,9 +46,7 @@ end
 
 local versions = {} -- "<path>\0<mtime>" -> version (this process)
 
-local function version_cache_file()
-  return vim.fn.stdpath("cache") .. "/t3code-nvim-version.json"
-end
+local function version_cache_file() return vim.fn.stdpath("cache") .. "/t3code-nvim-version.json" end
 
 --- The version `bin` says hello with: `bin serve --print-version`, cached in memory and in
 --- stdpath("cache") per binary path and mtime. nil, why when it can't be read.
@@ -89,9 +91,7 @@ local function json_params(p)
   return p
 end
 
-local function absent(err)
-  return type(err) == "string" and (err:match("ENOENT") or err:match("ECONNREFUSED")) ~= nil
-end
+local function absent(err) return type(err) == "string" and (err:match("ENOENT") or err:match("ECONNREFUSED")) ~= nil end
 
 --- A new client. opts (all optional):
 ---   socket, bin, version (else `bin`'s, read once at the first hello and kept: a rebuild
@@ -114,12 +114,12 @@ function M.new(opts)
   self.state = "idle" -- idle | connecting | up | reconnecting | down | outdated
   self.msg = nil
   self.next_id = 1
-  self.pending = {}  -- id -> { cb, timer, method }
-  self.queue = {}    -- requests waiting for the hello
-  self.subs = {}     -- key -> { params, on_event, last_seq }
+  self.pending = {} -- id -> { cb, timer, method }
+  self.queue = {} -- requests waiting for the hello
+  self.subs = {} -- key -> { params, on_event, last_seq }
   self.handlers = {} -- method -> { fn, … } (events without a key, and every `reset`)
   self.listeners = {} -- fn(state, msg) on status changes
-  self.holds = {}    -- name -> true: reasons to stay connected (the app's list)
+  self.holds = {} -- name -> true: reasons to stay connected (the app's list)
   self.parts, self.part_len = {}, 0 -- a partial frame
   self.backoff = 50
   self.failing_since = nil
@@ -134,13 +134,13 @@ end
 function Client:set_state(state, msg)
   if self.state == state and self.msg == msg then return end
   self.state, self.msg = state, msg
-  for _, fn in ipairs(self.listeners) do pcall(fn, state, msg) end
+  for _, fn in ipairs(self.listeners) do
+    pcall(fn, state, msg)
+  end
 end
 
 --- Call fn(state, msg) whenever the connection's state changes.
-function Client:on_status(fn)
-  table.insert(self.listeners, fn)
-end
+function Client:on_status(fn) table.insert(self.listeners, fn) end
 
 --- A short winbar text for the connection: "" while up.
 function Client:status_text()
@@ -183,23 +183,26 @@ function Client:connect()
   self.pipe = pipe
   self.greeted = false
   self.parts, self.part_len = {}, 0
-  pipe:connect(self.socket, vim.schedule_wrap(function(err)
-    if self.pipe ~= pipe then return end -- given up on meanwhile
-    if err then
-      self.pipe = nil
-      pcall(pipe.close, pipe)
-      if absent(err) then self:maybe_spawn() end
-      return self:retry(err)
-    end
-    pipe:read_start(function(rerr, data)
-      vim.schedule(function()
-        if self.pipe ~= pipe then return end
-        if rerr or not data then return self:lost(rerr or "the daemon hung up") end
-        self:feed(data)
+  pipe:connect(
+    self.socket,
+    vim.schedule_wrap(function(err)
+      if self.pipe ~= pipe then return end -- given up on meanwhile
+      if err then
+        self.pipe = nil
+        pcall(pipe.close, pipe)
+        if absent(err) then self:maybe_spawn() end
+        return self:retry(err)
+      end
+      pipe:read_start(function(rerr, data)
+        vim.schedule(function()
+          if self.pipe ~= pipe then return end
+          if rerr or not data then return self:lost(rerr or "the daemon hung up") end
+          self:feed(data)
+        end)
       end)
+      self:hello()
     end)
-    self:hello()
-  end))
+  )
 end
 
 --- Start a daemon (at most once a second while retrying), without our ZELLIJ* variables: it
@@ -218,7 +221,9 @@ function Client:maybe_spawn()
     args = { "serve", "--detach", "--socket", self.socket },
     env = env,
     detached = true,
-  }, function() if handle then handle:close() end end)
+  }, function()
+    if handle then handle:close() end
+  end)
   if not handle then self.msg = "can't start " .. self:binary() end
 end
 
@@ -243,17 +248,28 @@ function Client:retry(why)
   self.backoff = math.min(self.backoff * 2, self.max_backoff_ms)
   local timer = uv.new_timer()
   self.retry_timer = timer
-  timer:start(wait, 0, vim.schedule_wrap(function()
-    timer:close()
-    if self.retry_timer ~= timer then return end
-    self.retry_timer = nil
-    if self:wanted() then self:connect() else self:set_state("idle") end
-  end))
+  timer:start(
+    wait,
+    0,
+    vim.schedule_wrap(function()
+      timer:close()
+      if self.retry_timer ~= timer then return end
+      self.retry_timer = nil
+      if self:wanted() then
+        self:connect()
+      else
+        self:set_state("idle")
+      end
+    end)
+  )
 end
 
 --- Whether there is a reason to be connected.
 function Client:wanted()
-  return self.role == "main" or next(self.subs) ~= nil or next(self.holds) ~= nil or #self.queue > 0
+  return self.role == "main"
+    or next(self.subs) ~= nil
+    or next(self.holds) ~= nil
+    or #self.queue > 0
     or next(self.pending) ~= nil
 end
 
@@ -328,9 +344,7 @@ end
 function Client:frame(line)
   local ok, msg = pcall(vim.json.decode, line, { luanil = { object = true, array = true } })
   if not ok or type(msg) ~= "table" then return end
-  if msg.method ~= nil and msg.id == nil then
-    return self:dispatch(msg.method, msg.params or {})
-  end
+  if msg.method ~= nil and msg.id == nil then return self:dispatch(msg.method, msg.params or {}) end
   if msg.result ~= nil or msg.error ~= nil then
     local p = msg.id ~= nil and self.pending[msg.id]
     if not p then
@@ -341,7 +355,11 @@ function Client:frame(line)
     end
     self.pending[msg.id] = nil
     if p.timer then pcall(p.timer.close, p.timer) end
-    if msg.error then p.cb(proto.error_of(msg.error)) else p.cb(nil, msg.result) end
+    if msg.error then
+      p.cb(proto.error_of(msg.error))
+    else
+      p.cb(nil, msg.result)
+    end
     self:touch()
   end
 end
@@ -351,7 +369,9 @@ function Client:dispatch(method, p)
   if not proto.valid_event(method, p) and method ~= "reset" then return end
   if method == "reset" and p.key == nil then
     -- the whole connection was reset (overflow): every chat starts over
-    for key, sub in pairs(self.subs) do self:send_open(key, sub, true) end
+    for key, sub in pairs(self.subs) do
+      self:send_open(key, sub, true)
+    end
   end
   local sub = p.key and self.subs[p.key]
   if sub then
@@ -379,13 +399,17 @@ function Client:send_now(method, params, cb, timeout_ms)
   if t and t > 0 then
     local timer = uv.new_timer()
     entry.timer = timer
-    timer:start(t, 0, vim.schedule_wrap(function()
-      pcall(timer.close, timer)
-      if self.pending[id] ~= entry then return end
-      self.pending[id] = nil
-      entry.cb({ kind = "transport", message = "no answer from the daemon (" .. method .. ")" })
-      self:touch()
-    end))
+    timer:start(
+      t,
+      0,
+      vim.schedule_wrap(function()
+        pcall(timer.close, timer)
+        if self.pending[id] ~= entry then return end
+        self.pending[id] = nil
+        entry.cb({ kind = "transport", message = "no answer from the daemon (" .. method .. ")" })
+        self:touch()
+      end)
+    )
   end
   self.pending[id] = entry
   if not self:write({ jsonrpc = "2.0", id = id, method = method, params = json_params(params) }) then
@@ -403,23 +427,25 @@ function Client:request(method, params, cb, opts)
     if cb then cb({ kind = "version", message = self.msg or "t3code-nvim was updated; restart Neovim" }) end
     return
   end
-  if self.greeted then
-    return self:send_now(method, params, cb, opts.timeout_ms)
-  end
+  if self.greeted then return self:send_now(method, params, cb, opts.timeout_ms) end
   -- the deadline runs from now, connection time included
   local t = opts.timeout_ms or self.timeout_ms
   local r = { method = method, params = params, cb = cb, deadline = now_ms() + t }
   r.timer = uv.new_timer()
-  r.timer:start(t, 0, vim.schedule_wrap(function()
-    pcall(r.timer.close, r.timer)
-    for i, q in ipairs(self.queue) do
-      if q == r then
-        table.remove(self.queue, i)
-        if cb then cb({ kind = "transport", message = "no t3code-nvim daemon answered (" .. method .. ")" }) end
-        return self:touch()
+  r.timer:start(
+    t,
+    0,
+    vim.schedule_wrap(function()
+      pcall(r.timer.close, r.timer)
+      for i, q in ipairs(self.queue) do
+        if q == r then
+          table.remove(self.queue, i)
+          if cb then cb({ kind = "transport", message = "no t3code-nvim daemon answered (" .. method .. ")" }) end
+          return self:touch()
+        end
       end
-    end
-  end))
+    end)
+  )
   table.insert(self.queue, r)
   self:touch()
   self:connect()
@@ -469,6 +495,9 @@ function Client:hello()
   end
   self:send_now("hello", h, function(err, welcome)
     if not err then
+      -- seqs are per daemon: resume only on the one that sent them, else replay from the start
+      local prev = self.welcome
+      local same = type(prev) == "table" and type(welcome) == "table" and prev.pid ~= nil and prev.pid == welcome.pid
       self.greeted = true
       self.ever_up = true
       self.welcome = welcome
@@ -477,7 +506,9 @@ function Client:hello()
       self.replaced = false
       self.gave_up = false
       self:set_state("up")
-      for key, sub in pairs(self.subs) do self:send_open(key, sub, true) end
+      for key, sub in pairs(self.subs) do
+        self:send_open(key, sub, same)
+      end
       self:flush_queue()
       self:touch()
       return
@@ -509,21 +540,42 @@ function Client:version_mismatch(ours, err)
         if serr and self.replacing then
           -- no answer, or a refusal, and it didn't hang up: don't wait forever
           self.replacing = false
-          self:give_up("down", string.format("the t3code-nvim daemon (%s) didn't stop for this Neovim's %s (%s): %s",
-            theirs, ours, self:binary(), serr.message))
+          self:give_up(
+            "down",
+            string.format(
+              "the t3code-nvim daemon (%s) didn't stop for this Neovim's %s (%s): %s",
+              theirs,
+              ours,
+              self:binary(),
+              serr.message
+            )
+          )
         end
       end, 10000)
       return
     end
     if proto.replaces(ours, theirs) then
-      self:give_up("down", string.format(
-        "the daemon still runs t3code-nvim %s after it was asked to make way for %s (%s): %s",
-        theirs, ours, self:binary(), err.message))
+      self:give_up(
+        "down",
+        string.format(
+          "the daemon still runs t3code-nvim %s after it was asked to make way for %s (%s): %s",
+          theirs,
+          ours,
+          self:binary(),
+          err.message
+        )
+      )
       return
     end
-    self:give_up("outdated", string.format(
-      "t3code-nvim was updated: the daemon runs %s, this Neovim speaks for %s (%s); restart Neovim",
-      theirs, ours, self:binary()))
+    self:give_up(
+      "outdated",
+      string.format(
+        "t3code-nvim was updated: the daemon runs %s, this Neovim speaks for %s (%s); restart Neovim",
+        theirs,
+        ours,
+        self:binary()
+      )
+    )
   end, 5000)
 end
 
@@ -564,7 +616,11 @@ function Client:open(key, params, on_event)
   local sub = { params = params or {}, on_event = on_event, last_seq = 0 }
   self.subs[key] = sub
   self:touch()
-  if self.greeted then self:send_open(key, sub, false) else self:connect() end
+  if self.greeted then
+    self:send_open(key, sub, false)
+  else
+    self:connect()
+  end
   return sub
 end
 
@@ -577,9 +633,7 @@ function Client:close_thread(key)
 end
 
 --- The last seq seen for a key (what a reconnect resumes from).
-function Client:last_seq(key)
-  return self.subs[key] and self.subs[key].last_seq or nil
-end
+function Client:last_seq(key) return self.subs[key] and self.subs[key].last_seq or nil end
 
 --- An aux client with nothing open hangs up after idle_close_ms, so the daemon can exit.
 function Client:touch()
@@ -590,12 +644,16 @@ function Client:touch()
   if self.role == "main" or self.idle_close_ms <= 0 or self:wanted() then return end
   local timer = uv.new_timer()
   self.idle_timer = timer
-  timer:start(self.idle_close_ms, 0, vim.schedule_wrap(function()
-    pcall(timer.close, timer)
-    if self.idle_timer ~= timer then return end
-    self.idle_timer = nil
-    if not self:wanted() then self:disconnect() end
-  end))
+  timer:start(
+    self.idle_close_ms,
+    0,
+    vim.schedule_wrap(function()
+      pcall(timer.close, timer)
+      if self.idle_timer ~= timer then return end
+      self.idle_timer = nil
+      if not self:wanted() then self:disconnect() end
+    end)
+  )
 end
 
 --- Hang up (a later request connects again).

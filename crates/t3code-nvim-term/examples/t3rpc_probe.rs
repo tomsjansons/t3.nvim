@@ -114,8 +114,10 @@ fn ticket(a: &Args, token: &str) -> R<String> {
     let auth = format!("Bearer {token}");
 
     let (st, session) = http(agent.get(&format!("{}/api/auth/session", a.origin)).set("authorization", &auth), None)?;
-    println!("GET /api/auth/session [{st}] authenticated={} scopes={} permissions={} sessionMethod={}",
-        session["authenticated"], session["scopes"], session["permissions"], session["sessionMethod"]);
+    println!(
+        "GET /api/auth/session [{st}] authenticated={} scopes={} permissions={} sessionMethod={}",
+        session["authenticated"], session["scopes"], session["permissions"], session["sessionMethod"]
+    );
 
     for path in ["/api/auth/websocket-ticket/rpc", "/api/auth/websocket-ticket"] {
         let (st, v) = http(agent.post(&format!("{}{path}", a.origin)).set("authorization", &auth), None)?;
@@ -172,7 +174,9 @@ impl Rpc {
             }
             Ok(Message::Close(c)) => Err(format!("server closed: {c:?}")),
             Ok(_) => Ok(Some(vec![])),
-            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => Ok(None),
+            Err(tungstenite::Error::Io(e)) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                Ok(None)
+            }
             Err(e) => Err(format!("ws read: {e}")),
         }
     }

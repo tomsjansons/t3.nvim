@@ -53,7 +53,9 @@ mod tests {
     }
 
     fn routes(pairs: &[(&str, &[&str])]) -> TermRoutes {
-        TermRoutes { routes: pairs.iter().map(|(k, v)| (k.to_string(), v.iter().map(|s| s.to_string()).collect())).collect() }
+        TermRoutes {
+            routes: pairs.iter().map(|(k, v)| (k.to_string(), v.iter().map(|s| s.to_string()).collect())).collect(),
+        }
     }
 
     #[test]
@@ -65,7 +67,12 @@ mod tests {
 
     #[test]
     fn id_then_label_then_default() {
-        let r = routes(&[("devinator", &["t3rpc", "ssh"]), ("env-2", &["local"]), ("default", &["t3rpc"]), ("local", &["ssh"])]);
+        let r = routes(&[
+            ("devinator", &["t3rpc", "ssh"]),
+            ("env-2", &["local"]),
+            ("default", &["t3rpc"]),
+            ("local", &["ssh"]),
+        ]);
         assert_eq!(r.route_for(&env("R1", "devinator", false)), vec!["t3rpc", "ssh"]);
         assert_eq!(r.route_for(&env("env-2", "devinator", false)), vec!["local"], "the id wins over the label");
         assert_eq!(r.route_for(&env("R3", "other", false)), vec!["t3rpc"], "default for linked machines");

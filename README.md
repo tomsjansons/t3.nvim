@@ -319,6 +319,10 @@ first pane, new pane and new tab run the wrapper in the worktree, the switch fro
 no-op, an older daemon making way, the sign-in and in-session refusals, an unattended session
 recreated, an attached one kept, and `--force`).
 
+Formatting: `cargo fmt --all` (`rustfmt.toml`) and `stylua nvim tests` (`.stylua.toml`, StyLua 2.4.1).
+Every pull request runs `.github/workflows/ci.yml`: the format checks, the workspace build and
+`cargo test`, the release build, and `tests/nvim/run.sh` on stable Neovim.
+
 ## Limits
 
 - Permission approvals can't be answered over this API: `o` / `:T3Open`, or the phone.

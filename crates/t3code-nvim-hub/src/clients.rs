@@ -137,7 +137,8 @@ impl<Tz: TimeZone> Hub<Tz> {
         }
         let bytes = serde_json::to_string(&frame).map(|s| s.len() as u64).unwrap_or(0);
         let c = self.clients.get_mut(&client).expect("checked above");
-        let hard = c.queued_frames >= limits.frames * limits.hard_factor || c.queued_bytes >= limits.bytes * limits.hard_factor;
+        let hard = c.queued_frames >= limits.frames * limits.hard_factor
+            || c.queued_bytes >= limits.bytes * limits.hard_factor;
         if hard {
             c.closing = true;
             self.drop_streams(client);

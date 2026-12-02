@@ -64,7 +64,8 @@ pub(crate) struct Pools {
 
 impl Pools {
     pub fn new(factory: Arc<Factory>, results: Sender<Msg>, poll_workers: usize, interactive_workers: usize) -> Pools {
-        let workers = HashMap::from([(Lane::Poll, poll_workers.max(1)), (Lane::Interactive, interactive_workers.max(1))]);
+        let workers =
+            HashMap::from([(Lane::Poll, poll_workers.max(1)), (Lane::Interactive, interactive_workers.max(1))]);
         Pools { factory, results, workers, lanes: HashMap::new(), known: HashSet::new() }
     }
 
@@ -94,7 +95,9 @@ impl Pools {
                 }
             }
         }
-        let _ = self.results.send(Msg::T3Result { corr: job.corr, result: Err(ErrorInfo::new(ErrorKind::Transport, "no T3 worker")) });
+        let _ = self
+            .results
+            .send(Msg::T3Result { corr: job.corr, result: Err(ErrorInfo::new(ErrorKind::Transport, "no T3 worker")) });
     }
 
     /// Stop lanes idle for [`LANE_IDLE`]: their workers finish what is queued, then exit.
@@ -108,7 +111,11 @@ impl Pools {
         let n = self.workers[&lane];
         for i in 0..n {
             let (rx, factory, results) = (rx.clone(), self.factory.clone(), self.results.clone());
-            let name = format!("t3code-nvim-{}-{}-{i}", if lane == Lane::Poll { "poll" } else { "ui" }, t3code_nvim_model::text::take(env, 8));
+            let name = format!(
+                "t3code-nvim-{}-{}-{i}",
+                if lane == Lane::Poll { "poll" } else { "ui" },
+                t3code_nvim_model::text::take(env, 8)
+            );
             let spawned = std::thread::Builder::new().name(name).spawn(move || worker(&rx, &factory, &results));
             if let Err(e) = spawned {
                 crate::log!("could not start a T3 worker: {e}");

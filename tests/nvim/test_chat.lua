@@ -14,8 +14,12 @@ local function setup(fake_opts)
   vim.g.t3_replies_dir = dir .. "/replies"
   local sock = dir .. "/sock"
   local fake = Fake.start(sock, fake_opts)
-  local c = client.new({ socket = sock, bin = T.root .. "/tests/nvim/fake_t3code-nvim.sh", version = "0.2.0+100",
-                         idle_close_ms = 0 })
+  local c = client.new({
+    socket = sock,
+    bin = T.root .. "/tests/nvim/fake_t3code-nvim.sh",
+    version = "0.2.0+100",
+    idle_close_ms = 0,
+  })
   client.set(c)
   table.insert(live, fake)
   notes = T.capture_notify()
@@ -28,7 +32,9 @@ T.after_each = function()
     if vim.api.nvim_buf_is_valid(chat.ibuf) then pcall(vim.api.nvim_buf_delete, chat.ibuf, { force = true }) end
   end
   client.set(nil)
-  for _, f in ipairs(live) do pcall(f.stop, f) end
+  for _, f in ipairs(live) do
+    pcall(f.stop, f)
+  end
   live = {}
   vim.cmd("stopinsert")
 end
@@ -37,14 +43,19 @@ end
 local function script(fake, events)
   fake:on("thread.open", function(p, conn)
     vim.schedule(function()
-      for _, e in ipairs(events) do conn:event(e[1], vim.tbl_extend("keep", e[2], { key = p.key })) end
+      for _, e in ipairs(events) do
+        conn:event(e[1], vim.tbl_extend("keep", e[2], { key = p.key }))
+      end
     end)
   end)
 end
 
 --- An `item` event's params: an assistant message, or another type.
 local function item(seq, text, typ)
-  return { "item", { seq = seq, item = { type = typ or "assistant_message", text = text, status = "completed", phase = "final" } } }
+  return {
+    "item",
+    { seq = seq, item = { type = typ or "assistant_message", text = text, status = "completed", phase = "final" } },
+  }
 end
 
 local function wait_lines(buf, want, what)
@@ -97,13 +108,19 @@ T.test(":w sends the text and the attachments, split out of the reply", function
   vim.fn.writefile({ "png" }, img)
   local chat = t3.open({ thread = "t1", env = "L" })
   T.wait(function() return #fake:got("thread.open") == 1 end, "open")
-  vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false,
-    { "look at this", "![screen](" .. img .. ")", "![gone](/nope/missing.png)", "", "thanks" })
+  vim.api.nvim_buf_set_lines(
+    chat.ibuf,
+    0,
+    -1,
+    false,
+    { "look at this", "![screen](" .. img .. ")", "![gone](/nope/missing.png)", "", "thanks" }
+  )
   vim.api.nvim_buf_call(chat.ibuf, function() vim.cmd("write") end)
   T.eq(T.lines(chat.ibuf), { "" }, "emptied")
   T.wait(function() return #fake:got("send") == 1 end, "the send")
   T.eq(fake:got("send")[1].params, {
-    key = "L:t1", text = "look at this\n![gone](/nope/missing.png)\n\nthanks",
+    key = "L:t1",
+    text = "look at this\n![gone](/nope/missing.png)\n\nthanks",
     files = { { path = img, name = "screen" } },
   })
   T.wait(function() return T.notified(notes, "sent with 1 attachment") end, "the note")
@@ -116,8 +133,10 @@ T.test(":w sends the text and the attachments, split out of the reply", function
   vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "see ![a](" .. img .. ") here", "![b](" .. img .. ")" })
   vim.api.nvim_buf_call(chat.ibuf, function() vim.cmd("write") end)
   T.wait(function() return #fake:got("send") == 3 end, "the third send")
-  T.eq(fake:got("send")[3].params, { key = "L:t1", text = "see here",
-    files = { { path = img, name = "a" }, { path = img, name = "b" } } })
+  T.eq(
+    fake:got("send")[3].params,
+    { key = "L:t1", text = "see here", files = { { path = img, name = "a" }, { path = img, name = "b" } } }
+  )
   -- :T3Attach puts the tag after the cursor's character, inline, cursor on its end
   vim.api.nvim_set_current_buf(chat.ibuf)
   vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "ab" })
@@ -162,7 +181,10 @@ T.test("/v shows reasoning: the chat is drawn again, the cursor stays on its ite
     vim.api.nvim_buf_call(chat.ibuf, function() vim.cmd("write") end)
     if cmd == "/v" then
       T.eq(chat.verbose, true)
-      T.eq(T.lines(chat.tbuf), { "## › you", "", "q", "", "", "> *thinking:* deep", "", "a", "", "", "b", "", "", "c", "", "" })
+      T.eq(
+        T.lines(chat.tbuf),
+        { "## › you", "", "q", "", "", "> *thinking:* deep", "", "a", "", "", "b", "", "", "c", "", "" }
+      )
       T.eq(vim.api.nvim_win_get_cursor(win)[1], 8, "still on a")
       T.ok(T.notified(notes, "verbose on"))
     end
@@ -186,7 +208,10 @@ T.test("any other /name (a skill, the provider's command) is sent to the agent",
     vim.api.nvim_buf_call(chat.ibuf, function() vim.cmd("write") end)
   end
   T.wait(function() return #fake:got("send") == 3 end, "the sends")
-  T.eq(vim.tbl_map(function(f) return f.params.text end, fake:got("send")), { "/simplify", "/code-review high", "/git:push" })
+  T.eq(
+    vim.tbl_map(function(f) return f.params.text end, fake:got("send")),
+    { "/simplify", "/code-review high", "/git:push" }
+  )
 end)
 
 T.test("completion: /skills, @files from the thread's machine, cached", function()
@@ -196,15 +221,22 @@ T.test("completion: /skills, @files from the thread's machine, cached", function
   cm.clear()
   fake:on("complete", function(p)
     if p.what == "files" then
-      return { cwd = "/w/t1", items = {
-        { word = "src/", kind = "dir" }, { word = "src/main.rs", kind = "file" }, { word = "README.md", kind = "file" },
-      } }
+      return {
+        cwd = "/w/t1",
+        items = {
+          { word = "src/", kind = "dir" },
+          { word = "src/main.rs", kind = "file" },
+          { word = "README.md", kind = "file" },
+        },
+      }
     end
-    return { items = {
-      { word = "/simplify", kind = "skill", info = "Review the code", source = "user" },
-      { word = "/stop", kind = "skill", source = "user" },
-      { word = "$review", kind = "skill", source = "user" },
-    } }
+    return {
+      items = {
+        { word = "/simplify", kind = "skill", info = "Review the code", source = "user" },
+        { word = "/stop", kind = "skill", source = "user" },
+        { word = "$review", kind = "skill", source = "user" },
+      },
+    }
   end)
   local chat = t3.open({ thread = "t1", env = "L" })
   T.wait(function() return #fake:got("thread.open") == 1 end, "open")
@@ -217,7 +249,11 @@ T.test("completion: /skills, @files from the thread's machine, cached", function
   T.wait(function() return got ~= nil end, "the listing")
   T.eq(fake:got("complete")[1].params, { key = "L:t1", what = "commands" })
   local words = vim.tbl_map(function(i) return i.word end, cm.items("/", "", got))
-  T.eq(words, { "/answer", "/stop", "/settle", "/open", "/verbose", "/v", "/more", "/simplify" }, "ours first, no shadowed one")
+  T.eq(
+    words,
+    { "/answer", "/stop", "/settle", "/open", "/verbose", "/v", "/more", "/simplify" },
+    "ours first, no shadowed one"
+  )
   T.eq(cm.items("/", "smpl", got)[1].word, "/simplify", "fuzzy")
   T.eq(cm.items("/", "smpl", got)[1].info, "Review the code")
   T.eq(vim.tbl_map(function(i) return i.word end, cm.items("$", "", got)), { "$review" })
@@ -226,7 +262,11 @@ T.test("completion: /skills, @files from the thread's machine, cached", function
   local files
   cm.fetch(chat, "files", function(items) files = items end)
   T.wait(function() return files ~= nil end, "the files")
-  T.eq(vim.tbl_map(function(i) return i.word end, cm.items("@", "", files)), { "@src/", "@README.md" }, "top level, folders first")
+  T.eq(
+    vim.tbl_map(function(i) return i.word end, cm.items("@", "", files)),
+    { "@src/", "@README.md" },
+    "top level, folders first"
+  )
   T.eq(cm.items("@", "main", files)[1].word, "@src/main.rs")
   -- the reply's omnifunc
   vim.api.nvim_set_current_buf(chat.ibuf)
@@ -238,9 +278,13 @@ T.test("completion: /skills, @files from the thread's machine, cached", function
   -- typing opens the menu by itself
   vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "" })
   local seen
-  vim.api.nvim_create_autocmd("CompleteChanged", { buffer = chat.ibuf, once = true, callback = function()
-    seen = vim.tbl_map(function(i) return i.word end, vim.fn.complete_info({ "items" }).items)
-  end })
+  vim.api.nvim_create_autocmd("CompleteChanged", {
+    buffer = chat.ibuf,
+    once = true,
+    callback = function()
+      seen = vim.tbl_map(function(i) return i.word end, vim.fn.complete_info({ "items" }).items)
+    end,
+  })
   -- (fed keys don't raise TextChangedI headless: refresh as it would)
   vim.api.nvim_feedkeys("i/smp" .. vim.keycode("<Cmd>lua require't3.complete'.refresh_current()<CR>"), "tx", false)
   T.wait(function() return seen ~= nil end, "the menu")
@@ -249,8 +293,12 @@ T.test("completion: /skills, @files from the thread's machine, cached", function
 end)
 
 T.test("error codes become messages that say what to do", function()
-  T.match(proto.message_for({ kind = "mode_denied", message = "refused" }), "run `t3code%-nvim login`, pick Full access")
-  local hinted = "x (t3code-nvim's sign-in allows less than this thread's mode: run `t3code-nvim login`, pick Full access)"
+  T.match(
+    proto.message_for({ kind = "mode_denied", message = "refused" }),
+    "run `t3code%-nvim login`, pick Full access"
+  )
+  local hinted =
+    "x (t3code-nvim's sign-in allows less than this thread's mode: run `t3code-nvim login`, pick Full access)"
   T.eq(proto.message_for({ kind = "mode_denied", message = hinted }), hinted, "no second hint")
   T.match(proto.message_for({ kind = "need_login", message = "401" }), ":T3Login")
   T.eq(proto.message_for({ kind = "version", message = "x" }), "t3code-nvim was updated; restart Neovim")
@@ -277,24 +325,28 @@ T.test("questions are asked one by one and answered", function()
   local fake = setup()
   script(fake, {})
   fake:on("questions", function(p, conn, id)
-    conn:event("questions", { key = p.key, seq = 7, requests = {
-      { request_id = "r1", questions = {
-        { id = "q1", header = "Pick", question = "Which?", options = { { label = "A" }, { label = "B" } } },
-        { id = "q2", question = "Why?" },
-      } },
-    } })
+    conn:event("questions", {
+      key = p.key,
+      seq = 7,
+      requests = {
+        {
+          request_id = "r1",
+          questions = {
+            { id = "q1", header = "Pick", question = "Which?", options = { { label = "A" }, { label = "B" } } },
+            { id = "q2", question = "Why?" },
+          },
+        },
+      },
+    })
     conn:reply(id)
     return Fake.NO_REPLY
   end)
-  local orig_select, orig_input = vim.ui.select, vim.ui.input
-  vim.ui.select = function(items, _, cb) cb(items[2]) end
-  vim.ui.input = function(_, cb) cb("because") end
   local chat = t3.open({ thread = "t1", env = "L" })
   T.wait(function() return #fake:got("thread.open") == 1 end, "open")
   vim.api.nvim_set_current_buf(chat.ibuf)
   t3.command("answer")
+  T.answer_form({ "B" }, { "because" })
   T.wait(function() return #fake:got("answer") == 1 end, "the answer")
-  vim.ui.select, vim.ui.input = orig_select, orig_input
   T.eq(fake:got("answer")[1].params, { key = "L:t1", request_id = "r1", answers = { q1 = "B", q2 = "because" } })
 end)
 
@@ -314,7 +366,14 @@ T.test("a not_found error marks the chat gone; a reset clears it", function()
   local fake = setup()
   script(fake, {
     { "meta", { seq = 1, title = "Old one", machine = "here", ["local"] = true } },
-    { "error", { seq = 2, msg = "this thread is gone: T3 no longer has it (deleted?). The chat stopped following it.", code = "not_found" } },
+    {
+      "error",
+      {
+        seq = 2,
+        msg = "this thread is gone: T3 no longer has it (deleted?). The chat stopped following it.",
+        code = "not_found",
+      },
+    },
   })
   local chat = t3.open({ thread = "t1", env = "L" })
   T.wait(function() return chat.gone end, "gone")
@@ -333,15 +392,22 @@ T.test(":T3Settle on a thread with background work offers Stop and settle", func
   fake:on("settle", function()
     if refusals > 0 then
       refusals = refusals - 1
-      return nil, { code = -32006, data = { kind = "t3", tool = "t3_thread_organize" },
-        message = "Thread x is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle." }
+      return nil,
+        {
+          code = -32006,
+          data = { kind = "t3", tool = "t3_thread_organize" },
+          message = "Thread x is still running background agents or commands, and settling would end them. Wait for them to finish, or press Stop, then settle.",
+        }
     end
   end)
   local settle = require("t3.settle")
   settle.retry_ms = 20
   local asked
   local orig = vim.ui.select
-  vim.ui.select = function(items, o, cb) asked = { items = items, prompt = o.prompt }; cb(items[1]) end
+  vim.ui.select = function(items, o, cb)
+    asked = { items = items, prompt = o.prompt }
+    cb(items[1])
+  end
   local chat = t3.open({ thread = "t1", env = "L" })
   T.wait(function() return chat.meta end, "meta")
   vim.api.nvim_set_current_buf(chat.ibuf)
@@ -358,10 +424,17 @@ end)
 T.test("a settle refusal a stop can't clear just says why", function()
   local fake = setup()
   script(fake, {})
-  fake:on("settle", function()
-    return nil, { code = -32006, data = { kind = "t3", tool = "t3_thread_organize" },
-      message = "Thread x is waiting on an approval or question. Answer it before settling." }
-  end)
+  fake:on(
+    "settle",
+    function()
+      return nil,
+        {
+          code = -32006,
+          data = { kind = "t3", tool = "t3_thread_organize" },
+          message = "Thread x is waiting on an approval or question. Answer it before settling.",
+        }
+    end
+  )
   local picked = false
   local orig = vim.ui.select
   vim.ui.select = function() picked = true end
@@ -400,7 +473,11 @@ T.test(":T3Login opens the URL the daemon reports", function()
   local orig = vim.ui.open
   vim.ui.open = function(u) opened = u end
   fake:on("login", function(_, conn)
-    vim.schedule(function() conn:event("info", { msg = "Approve t3code-nvim in T3 (choose Full access): https://t3.test/oauth?x=1" }) end)
+    vim.schedule(
+      function()
+        conn:event("info", { msg = "Approve t3code-nvim in T3 (choose Full access): https://t3.test/oauth?x=1" })
+      end
+    )
     return Fake.NO_REPLY
   end)
   t3.login()
@@ -415,7 +492,10 @@ T.test(":T3More puts older items on top", function()
   script(fake, { item(1, "new") })
   fake:on("thread.more", function(p)
     if p.before == 0 then
-      return { items = { item(0, "older 1")[2].item, item(0, "hmm", "reasoning")[2].item, item(0, "older 2")[2].item }, first = 5 }
+      return {
+        items = { item(0, "older 1")[2].item, item(0, "hmm", "reasoning")[2].item, item(0, "older 2")[2].item },
+        first = 5,
+      }
     end
     return { items = {}, first = 0 }
   end)
@@ -466,9 +546,10 @@ T.test("the winbar shows the connection when it isn't up", function()
   local chat = t3.open({ thread = "t1", env = "L" })
   T.wait(function() return c.state == "up" end, "up")
   fake:stop()
-  T.wait(function()
-    return vim.wo[vim.fn.bufwinid(chat.tbuf)].winbar:find("connecting", 1, true) ~= nil
-  end, "a reconnecting winbar")
+  T.wait(
+    function() return vim.wo[vim.fn.bufwinid(chat.tbuf)].winbar:find("connecting", 1, true) ~= nil end,
+    "a reconnecting winbar"
+  )
 end)
 
 T.test("a send that can't reach the daemon gives the draft back", function()
@@ -500,7 +581,10 @@ T.test("an unsent reply is kept on disk and comes back when the chat is made aga
   -- what's typed right before the chat goes is saved too (as on quitting Neovim)
   vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "a whole thought" })
   vim.api.nvim_buf_delete(chat.tbuf, { force = true })
-  T.wait(function() return not vim.api.nvim_buf_is_valid(chat.ibuf) or vim.api.nvim_buf_get_name(chat.ibuf):find("closed") end, "the old reply set aside")
+  T.wait(
+    function() return not vim.api.nvim_buf_is_valid(chat.ibuf) or vim.api.nvim_buf_get_name(chat.ibuf):find("closed") end,
+    "the old reply set aside"
+  )
   if vim.api.nvim_buf_is_valid(chat.ibuf) then vim.api.nvim_buf_delete(chat.ibuf, { force = true }) end
   local again = t3.chat_for("L:t1")
   T.ok(again ~= chat, "a new chat")
@@ -577,18 +661,29 @@ T.test("a secret card: a session is offered first, the value is read masked and 
   local VALUE = "hunter2-nvim"
   local has_session = false
   fake:on("questions", function(p, conn, id)
-    conn:event("questions", { key = p.key, seq = 7, requests = {},
-      secrets = { { item_id = "card-1", thread_id = "t1", label = "Deploy key" } } })
+    conn:event("questions", {
+      key = p.key,
+      seq = 7,
+      requests = {},
+      secrets = { { item_id = "card-1", thread_id = "t1", label = "Deploy key" } },
+    })
     conn:reply(id)
     return Fake.NO_REPLY
   end)
   local function need()
-    return nil, { code = proto.CODES.need_secrets_login, message = "no session", data = { kind = "need_secrets_login" } }
+    return nil,
+      { code = proto.CODES.need_secrets_login, message = "no session", data = { kind = "need_secrets_login" } }
   end
   fake:on("secret.card", function(p)
     if not has_session then return need() end
-    return { item_id = p.item_id, thread_id = p.thread_id, label = "Deploy key", reason = "for the deploy",
-             url = "https://example.com/keys", status = "pending" }
+    return {
+      item_id = p.item_id,
+      thread_id = p.thread_id,
+      label = "Deploy key",
+      reason = "for the deploy",
+      url = "https://example.com/keys",
+      status = "pending",
+    }
   end)
   fake:on("login", function(p)
     if p.secrets then has_session = true end
@@ -596,8 +691,14 @@ T.test("a secret card: a session is offered first, the value is read masked and 
   end)
   local prompts, confirms = {}, {}
   local orig = { secret.read_secret, secret.read_plain, secret.confirm }
-  secret.read_secret = function(prompt) table.insert(prompts, prompt) return VALUE end
-  secret.confirm = function(msg) table.insert(confirms, msg) return 1 end
+  secret.read_secret = function(prompt)
+    table.insert(prompts, prompt)
+    return VALUE
+  end
+  secret.confirm = function(msg)
+    table.insert(confirms, msg)
+    return 1
+  end
 
   local chat = t3.open({ thread = "t1", env = "L" })
   T.wait(function() return #fake:got("thread.open") == 1 end, "open")
@@ -616,8 +717,10 @@ T.test("a secret card: a session is offered first, the value is read masked and 
   T.match(shown, "https://example.com/keys")
   vim.api.nvim_feedkeys(vim.api.nvim_replace_termcodes("<CR>", true, false, true), "x", false)
   T.wait(function() return #fake:got("secret.answer") == 1 end, "the answer")
-  T.eq(fake:got("secret.answer")[1].params,
-    { key = "L:t1", item_id = "card-1", thread_id = "t1", answer = { type = "save", secret = VALUE } })
+  T.eq(
+    fake:got("secret.answer")[1].params,
+    { key = "L:t1", item_id = "card-1", thread_id = "t1", answer = { type = "save", secret = VALUE } }
+  )
   T.eq(prompts, { "Deploy key: " })
   T.wait(function() return T.notified(notes, "secret saved") end, "saved")
   -- typed at the prompt only: no buffer holds it
@@ -633,15 +736,33 @@ T.test("a secret card with fields asks each; an empty one cancels; d declines", 
   local fake = setup()
   script(fake, {})
   local secret = require("t3.secret")
-  fake:on("secret.card", function(p)
-    return { item_id = p.item_id, thread_id = p.thread_id, label = "Login", reason = "r", status = "pending",
-             fields = { { name = "user", label = "User", secret = false }, { name = "pass", label = "Password", secret = true } } }
-  end)
+  fake:on(
+    "secret.card",
+    function(p)
+      return {
+        item_id = p.item_id,
+        thread_id = p.thread_id,
+        label = "Login",
+        reason = "r",
+        status = "pending",
+        fields = {
+          { name = "user", label = "User", secret = false },
+          { name = "pass", label = "Password", secret = true },
+        },
+      }
+    end
+  )
   local orig = { secret.read_secret, secret.read_plain, secret.confirm }
   local answers = { "me@x.org", "" }
   local asked = {}
-  secret.read_plain = function(p) table.insert(asked, "plain " .. p) return table.remove(answers, 1) end
-  secret.read_secret = function(p) table.insert(asked, "secret " .. p) return table.remove(answers, 1) end
+  secret.read_plain = function(p)
+    table.insert(asked, "plain " .. p)
+    return table.remove(answers, 1)
+  end
+  secret.read_secret = function(p)
+    table.insert(asked, "secret " .. p)
+    return table.remove(answers, 1)
+  end
   secret.confirm = function() return 1 end
   local chat = t3.open({ thread = "t1", env = "L" })
   T.wait(function() return #fake:got("thread.open") == 1 end, "open")

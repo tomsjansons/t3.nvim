@@ -5,8 +5,8 @@ use std::time::Duration;
 use t3code_nvim_lifecycle::{Action, ActionJournal};
 use t3code_nvim_model::{Env, Obj, ThreadKey};
 use t3code_nvim_proto::{ErrorKind, FileRef, Frame, ProtoError};
-use t3code_nvim_signals::{Attention, Baseline};
 pub use t3code_nvim_signals::inbox::{InboxContext, InboxEntry, InboxEvent};
+use t3code_nvim_signals::{Attention, Baseline};
 
 /// One connection, as the daemon numbers them. Never reused within a daemon's life.
 pub type ClientId = u64;

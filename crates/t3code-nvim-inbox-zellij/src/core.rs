@@ -372,8 +372,12 @@ impl Core {
         if self.ctx.session.is_none() {
             return;
         }
-        let want: Vec<ThreadKey> =
-            self.slots.iter().filter(|(_, s)| s.pane.is_none() && !s.spawning && !s.retired && s.entry.is_some()).map(|(k, _)| k.clone()).collect();
+        let want: Vec<ThreadKey> = self
+            .slots
+            .iter()
+            .filter(|(_, s)| s.pane.is_none() && !s.spawning && !s.retired && s.entry.is_some())
+            .map(|(k, _)| k.clone())
+            .collect();
         for key in want {
             if !self.make_room(&key) {
                 return; // every pane is still being made: wait for one
@@ -554,8 +558,12 @@ impl Core {
             self.orphans_checked = true;
             self.list(true);
         }
-        let idle: Vec<ThreadKey> =
-            self.slots.iter().filter(|(_, s)| self.idle_deadline(s).is_some_and(|t| t <= self.now)).map(|(k, _)| k.clone()).collect();
+        let idle: Vec<ThreadKey> = self
+            .slots
+            .iter()
+            .filter(|(_, s)| self.idle_deadline(s).is_some_and(|t| t <= self.now))
+            .map(|(k, _)| k.clone())
+            .collect();
         for key in idle {
             let slot = self.slots.remove(&key).expect("listed above");
             if let Some(p) = slot.pane {
@@ -636,8 +644,12 @@ impl Core {
             .chain(self.ctx.main_pane)
             .collect();
         // a pane being made isn't known by id yet: spare its tag
-        let spawning: BTreeSet<String> =
-            self.slots.values().filter(|s| s.spawning).filter_map(|s| s.entry.as_ref().map(|e| e.tag.clone())).collect();
+        let spawning: BTreeSet<String> = self
+            .slots
+            .values()
+            .filter(|s| s.spawning)
+            .filter_map(|s| s.entry.as_ref().map(|e| e.tag.clone()))
+            .collect();
         for p in panes {
             let tag = pane_tag(&p.title);
             if p.tab == tab && tag.is_some_and(|t| !spawning.contains(t)) && !claimed.contains(&p.id) {

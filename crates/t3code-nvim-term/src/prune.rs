@@ -10,7 +10,10 @@
 //! `Other` (a linked PR's merge can't be seen after the fact, so `AutoMerge` never comes
 //! from here); not found → `Gone` (the caller reads twice, a moment apart, before it says
 //! [`Seen::NotFound`]). A thread that couldn't be read is left alone.
-use t3code_nvim_lifecycle::{Action, ActionJournal, Issued, LifecycleEvent, LifecyclePolicy, Resource, SettleCause, ThreadView, Verb, BY_US_WINDOW};
+use t3code_nvim_lifecycle::{
+    Action, ActionJournal, Issued, LifecycleEvent, LifecyclePolicy, Resource, SettleCause, ThreadView, Verb,
+    BY_US_WINDOW,
+};
 use t3code_nvim_model::{Get, Obj, ThreadKey};
 
 /// What reading a session's thread found.
@@ -41,7 +44,12 @@ pub fn event_for(key: &ThreadKey, seen: &Seen, journal: &ActionJournal) -> Optio
 
 /// What the policy says about the session of a thread in this state: `Keep` unless an event
 /// leads to `Close` or `Kill` (both mean: kill the session).
-pub fn decide(policy: &dyn LifecyclePolicy, key: &ThreadKey, seen: &Seen, journal: &ActionJournal) -> (Option<LifecycleEvent>, Verb) {
+pub fn decide(
+    policy: &dyn LifecyclePolicy,
+    key: &ThreadKey,
+    seen: &Seen,
+    journal: &ActionJournal,
+) -> (Option<LifecycleEvent>, Verb) {
     let Some(ev) = event_for(key, seen, journal) else { return (None, Verb::Keep) };
     let view = ThreadView { key: key.clone(), resources: vec![Resource::TermSession] };
     let verb = policy
@@ -78,7 +86,11 @@ mod tests {
         assert!(matches!(ev, Some(LifecycleEvent::Settled { cause: SettleCause::ByUs, .. })));
         assert_eq!(v, Verb::Kill, "settled by t3code-nvim: killed");
         assert_eq!(decide(&p, &key(), &Seen::NotFound, &j).1, Verb::Kill, "gone");
-        assert_eq!(decide(&p, &key(), &Seen::Row(obj(json!({"archivedAt": "2026-11-29T12:00:00Z"}))), &j).1, Verb::Kill, "archived");
+        assert_eq!(
+            decide(&p, &key(), &Seen::Row(obj(json!({"archivedAt": "2026-11-29T12:00:00Z"}))), &j).1,
+            Verb::Kill,
+            "archived"
+        );
         assert_eq!(decide(&p, &key(), &Seen::Row(obj(json!({"status": "running"}))), &j), (None, Verb::Keep), "active");
         assert_eq!(decide(&p, &key(), &Seen::Unknown("relay down".into()), &j), (None, Verb::Keep), "unreadable");
     }

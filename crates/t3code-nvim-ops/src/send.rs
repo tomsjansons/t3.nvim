@@ -70,13 +70,15 @@ pub fn stage_files(ctx: &SendCtx, text: &str, files: &[FileSpec]) -> R<Staged> {
         match ctx.remote.copy_to(&host, &f.path, &remote) {
             Ok(()) => {}
             Err(e @ T3Error::Local(_)) => return Err(e), // couldn't open the file here
-            Err(e) => return Err(T3Error::Transport(format!(
-                "copying {} to {host} over SSH failed: {} (set the SSH host for {} in {})",
-                f.name,
-                take(e.msg(), 200),
-                ctx.env.label,
-                ctx.hosts_file.display()
-            ))),
+            Err(e) => {
+                return Err(T3Error::Transport(format!(
+                    "copying {} to {host} over SSH failed: {} (set the SSH host for {} in {})",
+                    f.name,
+                    take(e.msg(), 200),
+                    ctx.env.label,
+                    ctx.hosts_file.display()
+                )))
+            }
         }
         notes.push(format!("[Attached {} \"{}\" is saved at: {remote}]", f.kind.as_str(), f.name));
         if f.kind == Kind::Image {
@@ -88,7 +90,12 @@ pub fn stage_files(ctx: &SendCtx, text: &str, files: &[FileSpec]) -> R<Staged> {
         if text.trim().is_empty() { String::new() } else { format!("{}\n\n", text.trim_end()) },
         notes.join("\n")
     );
-    Ok(Staged { message, attachments: vec![], local_images: vec![], note: format!("{} file(s) copied to {host}:/tmp/t3code-nvim", notes.len()) })
+    Ok(Staged {
+        message,
+        attachments: vec![],
+        local_images: vec![],
+        note: format!("{} file(s) copied to {host}:/tmp/t3code-nvim", notes.len()),
+    })
 }
 
 /// Send `text` with `files` to `ctx.thread_id` ([`stage_files`], then the message). Returns

@@ -77,7 +77,8 @@ impl<Tz: TimeZone> Hub<Tz> {
     /// Answer parked requests past their limit.
     pub(crate) fn expire_parked(&mut self) {
         let now = self.now;
-        let (due, keep): (Vec<Parked>, Vec<Parked>) = std::mem::take(&mut self.parked).into_iter().partition(|p| p.due <= now);
+        let (due, keep): (Vec<Parked>, Vec<Parked>) =
+            std::mem::take(&mut self.parked).into_iter().partition(|p| p.due <= now);
         self.parked = keep;
         for p in due {
             self.reply_err(&p.reply, not_yet());

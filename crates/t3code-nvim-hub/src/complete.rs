@@ -47,7 +47,8 @@ impl<Tz: TimeZone> Hub<Tz> {
 
     pub(crate) fn completed(&mut self, reply: Reply, result: Result<String, ErrorInfo>) {
         match result.and_then(|out| {
-            serde_json::from_str::<Completions>(&out).map_err(|e| ErrorInfo::new(ErrorKind::T3, format!("complete: {e}")))
+            serde_json::from_str::<Completions>(&out)
+                .map_err(|e| ErrorInfo::new(ErrorKind::T3, format!("complete: {e}")))
         }) {
             Ok(c) => self.reply_with(&reply, &c),
             Err(e) => self.reply_err(&reply, e.to_proto()),

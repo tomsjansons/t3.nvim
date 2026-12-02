@@ -15,13 +15,22 @@ S.retries = 10
 --- T3's settle refusals (it sends no code, only this wording): what to tell the user, and
 --- whether a stop clears it.
 S.BLOCKERS = {
-  { text = "settling would end them", stop = true,
-    why = "it still has background agents or commands running (a monitor, a scheduled wakeup, a subagent), and settling would end them" },
+  {
+    text = "settling would end them",
+    stop = true,
+    why = "it still has background agents or commands running (a monitor, a scheduled wakeup, a subagent), and settling would end them",
+  },
   { text = "is still running. Stop it", stop = true, why = "it is still running" },
-  { text = "is waiting on an approval or question", stop = false,
-    why = "it is waiting on an approval or a question: answer it first (A / :T3Answer)" },
-  { text = "has a queued message", stop = false,
-    why = "it has a queued message: send it or take it off the queue first" },
+  {
+    text = "is waiting on an approval or question",
+    stop = false,
+    why = "it is waiting on an approval or a question: answer it first (A / :T3Answer)",
+  },
+  {
+    text = "has a queued message",
+    stop = false,
+    why = "it has a queued message: send it or take it off the queue first",
+  },
 }
 
 --- The blocker an error from `settle` names, or nil.
@@ -33,9 +42,7 @@ function S.blocker(err)
   return nil
 end
 
-local function fail(what, err)
-  vim.notify("t3: " .. what .. ": " .. proto.message_for(err), vim.log.levels.ERROR)
-end
+local function fail(what, err) vim.notify("t3: " .. what .. ": " .. proto.message_for(err), vim.log.levels.ERROR) end
 
 local function name_of(title) return (title and title ~= "") and ("“" .. title .. "”") or "this thread" end
 
@@ -61,9 +68,7 @@ function S.settle(c, key, title)
     local b = S.blocker(err)
     if not b then return fail("settle", err) end
     local name = name_of(title)
-    if not b.stop then
-      return vim.notify("t3: can't settle " .. name .. ": " .. b.why, vim.log.levels.WARN)
-    end
+    if not b.stop then return vim.notify("t3: can't settle " .. name .. ": " .. b.why, vim.log.levels.WARN) end
     vim.ui.select({ S.STOP_AND_SETTLE, S.LEAVE }, {
       prompt = "Can't settle " .. name .. ": " .. b.why .. ". Stop it and settle?",
     }, function(choice)

@@ -10,8 +10,10 @@ T.test("items as markdown (render_md's cases)", function()
   T.eq(md({ type = "command_execution", text = "$ ls `x`\nmore" }), "- $ `ls 'x'`")
   T.eq(md({ type = "mcp_tool_call", text = '{"toolName": "mcp__t3-code__t3_thread_read"}' }), "- ⚙ `t3_thread_read`")
   T.eq(md({ type = "reasoning", text = "x" }), nil)
-  T.eq(md({ type = "user_input_request", status = "pending", title = "Pick" }),
-    "> [!IMPORTANT]\n> **◆ the agent is asking you (`:T3Answer`)**\n> Pick\n")
+  T.eq(
+    md({ type = "user_input_request", status = "pending", title = "Pick" }),
+    "> [!IMPORTANT]\n> **◆ the agent is asking you (`:T3Answer`)**\n> Pick\n"
+  )
   -- newer servers report an open question's item as "waiting"
   T.match(md({ type = "user_input_request", status = "waiting", title = "Pick" }), ":T3Answer")
   local secret = md({ type = "secret_request", status = "waiting", title = "Deploy key" })
@@ -21,28 +23,52 @@ end)
 
 -- render_md's insta snapshots, exactly (with the trailing newline insta leaves out)
 local SNAPSHOTS = {
-  { "user_message", { type = "user_message", text = "Fix the build\n\nIt fails on CI.\n" },
-    "## › you\n\nFix the build\n\nIt fails on CI.\n" },
-  { "user_message_cut", { type = "user_message", text = "long…", truncated = true },
-    "## › you\n\nlong…\n\n*(cut here; `:T3Open` for the rest)*\n" },
-  { "assistant_message", { type = "assistant_message", text = "Done. **Tests** pass:\n\n```sh\ncargo test\n```\n" },
-    "Done. **Tests** pass:\n\n```sh\ncargo test\n```\n" },
-  { "command_ok", { type = "command_execution", status = "completed", text = "$ cargo build --release\n   Compiling t3code-nvim" },
-    "- $ `cargo build --release`" },
+  {
+    "user_message",
+    { type = "user_message", text = "Fix the build\n\nIt fails on CI.\n" },
+    "## › you\n\nFix the build\n\nIt fails on CI.\n",
+  },
+  {
+    "user_message_cut",
+    { type = "user_message", text = "long…", truncated = true },
+    "## › you\n\nlong…\n\n*(cut here; `:T3Open` for the rest)*\n",
+  },
+  {
+    "assistant_message",
+    { type = "assistant_message", text = "Done. **Tests** pass:\n\n```sh\ncargo test\n```\n" },
+    "Done. **Tests** pass:\n\n```sh\ncargo test\n```\n",
+  },
+  {
+    "command_ok",
+    { type = "command_execution", status = "completed", text = "$ cargo build --release\n   Compiling t3code-nvim" },
+    "- $ `cargo build --release`",
+  },
   { "command_failed", { type = "command_execution", status = "failed", text = "$ false" }, "- ✗ `false`" },
-  { "file_change", { type = "file_change", title = "crates/t3code-nvim/src/main.rs", text = "@@ -1 +1 @@" },
-    "- ✎ `crates/t3code-nvim/src/main.rs`" },
+  {
+    "file_change",
+    { type = "file_change", title = "crates/t3code-nvim/src/main.rs", text = "@@ -1 +1 @@" },
+    "- ✎ `crates/t3code-nvim/src/main.rs`",
+  },
   { "web_search", { type = "web_search", text = "chrono FixedOffset docs" }, "- ⌕ chrono FixedOffset docs" },
   { "mcp_tool_titled", { type = "mcp_tool_call", title = "mcp__t3-code__t3_thread_list" }, "- ⚙ `t3_thread_list`" },
   { "dynamic_tool_json", { type = "dynamic_tool", text = '{"toolName": "Monitor", "input": {}}' }, "- ⚙ `Monitor`" },
   { "dynamic_tool_bare", { type = "dynamic_tool" }, "- ⚙ `dynamic_tool`" },
   { "subagent", { type = "subagent", title = "Explore the repo" }, "- ⇢ Explore the repo" },
-  { "ask_open", { type = "user_input_request", status = "running", title = "Which branch?\nmore" },
-    "> [!IMPORTANT]\n> **◆ the agent is asking you (`:T3Answer`)**\n> Which branch?\n" },
-  { "ask_answered", { type = "link_request", status = "completed", text = "Sign in" },
-    "> [!IMPORTANT]\n> **◆ the agent is asking you (answered)**\n> Sign in\n" },
-  { "error", { type = "error", title = "Usage limit", text = "You hit the limit.\nRetry later." },
-    "> [!CAUTION]\n> **Usage limit**: You hit the limit.\n" },
+  {
+    "ask_open",
+    { type = "user_input_request", status = "running", title = "Which branch?\nmore" },
+    "> [!IMPORTANT]\n> **◆ the agent is asking you (`:T3Answer`)**\n> Which branch?\n",
+  },
+  {
+    "ask_answered",
+    { type = "link_request", status = "completed", text = "Sign in" },
+    "> [!IMPORTANT]\n> **◆ the agent is asking you (answered)**\n> Sign in\n",
+  },
+  {
+    "error",
+    { type = "error", title = "Usage limit", text = "You hit the limit.\nRetry later." },
+    "> [!CAUTION]\n> **Usage limit**: You hit the limit.\n",
+  },
   { "error_untitled", { type = "error", text = "boom" }, "> [!CAUTION]\n> **error**: boom\n" },
   { "system_notice", { type = "system_notice", text = "Model switched" }, "> [!NOTE]\n> Model switched\n" },
   { "compaction", { type = "compaction" }, "*⋯ context compacted*" },
@@ -90,11 +116,16 @@ T.test("user attachments and images become local image lines", function()
   local it = {
     type = "user_message",
     text = 'look\n[Attached image "shot.png" is saved at: /tmp/t3code-nvim/a.png]\n![](/r/b.png)\n![x](/missing.png)',
-    images = { { path = "/tmp/t3code-nvim/a.png", ["local"] = "/cache/a.png" }, { path = "/r/b.png", ["local"] = "/cache/b.png" } },
+    images = {
+      { path = "/tmp/t3code-nvim/a.png", ["local"] = "/cache/a.png" },
+      { path = "/r/b.png", ["local"] = "/cache/b.png" },
+    },
     sent = { "/cache/a.png", "/cache/c.png" },
   }
-  T.eq(table.concat(lines(it), "\n"),
-    "## › you\n\nlook\n![shot.png](/cache/a.png)\n\n![b.png](/cache/b.png)\n\n![x](/missing.png)\n\n![image](/cache/c.png)\n\n")
+  T.eq(
+    table.concat(lines(it), "\n"),
+    "## › you\n\nlook\n![shot.png](/cache/a.png)\n\n![b.png](/cache/b.png)\n\n![x](/missing.png)\n\n![image](/cache/c.png)\n\n"
+  )
 end)
 
 T.test("assistant messages keep attachment notes; sent images are only for user messages", function()
@@ -108,7 +139,8 @@ T.test("assistant messages keep attachment notes; sent images are only for user 
 end)
 
 T.test("other items' image lines are untouched", function()
-  local it = { type = "command_execution", text = "![x](/a.png)", images = { { path = "/a.png", ["local"] = "/l.png" } } }
+  local it =
+    { type = "command_execution", text = "![x](/a.png)", images = { { path = "/a.png", ["local"] = "/l.png" } } }
   T.eq(R.images({ "same" }, it), { "same" })
 end)
 
@@ -129,9 +161,12 @@ local function user(text, truncated)
   return R.item({ type = "user_message", text = text, truncated = truncated, phase = "final" })
 end
 
-T.test("a quote alone is a blockquote", function()
-  T.eq(user(cite("Use the cache") .. "\nwhy?"), { "## › you", "", "> ❝ Use the cache", "", "why?", "", "" })
-end)
+T.test(
+  "a quote alone is a blockquote",
+  function()
+    T.eq(user(cite("Use the cache") .. "\nwhy?"), { "## › you", "", "> ❝ Use the cache", "", "why?", "", "" })
+  end
+)
 
 T.test("a quote with a comment", function()
   T.eq(R.quotes(cite("the plan", "too slow?")), "> ❝ the plan\n> — *too slow?*")
@@ -140,7 +175,10 @@ end)
 
 T.test("several quotes, each its own block, inline ones broken out", function()
   local text = "see " .. cite("one") .. " and " .. cite("two") .. "\n" .. cite("three") .. "\nend"
-  T.eq(R.quotes(text), table.concat({ "see", "", "> ❝ one", "", "and", "", "> ❝ two", "", "> ❝ three", "", "end" }, "\n"))
+  T.eq(
+    R.quotes(text),
+    table.concat({ "see", "", "> ❝ one", "", "and", "", "> ❝ two", "", "> ❝ three", "", "end" }, "\n")
+  )
 end)
 
 T.test("form decoding: + is a space, %2B a plus; unicode", function()
@@ -154,7 +192,9 @@ end)
 T.test("multi-line quotes keep their lines, past 8 cut", function()
   T.eq(R.quotes(cite("first\n\n  indented\nlast\n")), "> ❝ first\n>\n>   indented\n> last")
   local many = {}
-  for i = 1, 12 do table.insert(many, "line " .. i) end
+  for i = 1, 12 do
+    table.insert(many, "line " .. i)
+  end
   local out = vim.split(R.quotes(cite(table.concat(many, "\n"))), "\n")
   T.eq(#out, 9)
   T.eq(out[1], "> ❝ line 1")
@@ -164,31 +204,34 @@ end)
 
 T.test("malformed citations stay as they are", function()
   local bad = {
-    cite("x"):gsub("&start=3", "&start=three"),           -- start isn't a number
-    cite("x"):gsub("&suffix=[^)]*", ""),                   -- a field missing
-    cite("x", nil, "&text=again"),                         -- a field twice
-    cite("x", nil, "&other=1"),                            -- an unknown field
-    cite("x"):gsub("env%%201/", ""),                       -- two path segments
-    cite("x"):gsub("thr:1", "thr%%zz"),                    -- a bad escape in the path
-    cite("x"):gsub("%?", "#?"),                            -- a fragment
+    cite("x"):gsub("&start=3", "&start=three"), -- start isn't a number
+    cite("x"):gsub("&suffix=[^)]*", ""), -- a field missing
+    cite("x", nil, "&text=again"), -- a field twice
+    cite("x", nil, "&other=1"), -- an unknown field
+    cite("x"):gsub("env%%201/", ""), -- two path segments
+    cite("x"):gsub("thr:1", "thr%%zz"), -- a bad escape in the path
+    cite("x"):gsub("%?", "#?"), -- a fragment
     "[Assistant quote](t3-citation://v2/e/t/m?text=x&start=1&end=2&prefix=&suffix=)",
     "[Assistant quote](t3-citation://v1/e/t/m?text=" .. string.rep("a", 256200) .. "&start=1&end=2&prefix=&suffix=)",
     "[Assistant quote](t3-citation://v1/e/t/m?text=x&start=12345678901234567&end=2&prefix=&suffix=)",
   }
-  for _, b in ipairs(bad) do T.eq(R.quotes(b), b, b:sub(1, 120)) end
+  for _, b in ipairs(bad) do
+    T.eq(R.quotes(b), b, b:sub(1, 120))
+  end
 end)
 
 T.test("ordinary links are untouched", function()
   local text = "see [the docs](https://example.com/a?b=c+d) and [Assistant quote](https://x.y)"
   T.eq(R.quotes(text), text)
-  T.eq(user("[x](t3-citation://v1/e/t/m?text=a&start=1&end=2&prefix=&suffix=)")[3],
-    "[x](t3-citation://v1/e/t/m?text=a&start=1&end=2&prefix=&suffix=)")
+  T.eq(
+    user("[x](t3-citation://v1/e/t/m?text=a&start=1&end=2&prefix=&suffix=)")[3],
+    "[x](t3-citation://v1/e/t/m?text=a&start=1&end=2&prefix=&suffix=)"
+  )
 end)
 
 T.test("a link the cut left half is a note", function()
   local half = cite("long text"):sub(1, 60)
-  T.eq(user("look at " .. half, true),
-    { "## › you", "", "look at", "", R.QUOTE_CUT, "", R.CUT, "", "" })
+  T.eq(user("look at " .. half, true), { "## › you", "", "look at", "", R.QUOTE_CUT, "", R.CUT, "", "" })
   T.eq(R.quotes("x [Assistant quote](t3-cit", true), "x\n\n" .. R.QUOTE_CUT)
   -- not cut: left as it is
   T.eq(R.quotes("look at " .. half, false), "look at " .. half)

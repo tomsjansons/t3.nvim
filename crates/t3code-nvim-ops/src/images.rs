@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use t3code_nvim_model::Get;
 
-
 /// The image map file.
 #[derive(Clone, Debug)]
 pub struct ImageMap {

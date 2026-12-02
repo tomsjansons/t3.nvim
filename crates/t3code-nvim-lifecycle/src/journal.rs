@@ -48,7 +48,13 @@ impl ActionJournal {
 
     /// Whether t3code-nvim sent `action` for `key` within `window` of `around` (either side: the
     /// server's clock may differ from ours).
-    pub fn issued_near(&self, key: &ThreadKey, action: Issued, around: DateTime<Utc>, window: chrono::Duration) -> bool {
+    pub fn issued_near(
+        &self,
+        key: &ThreadKey,
+        action: Issued,
+        around: DateTime<Utc>,
+        window: chrono::Duration,
+    ) -> bool {
         self.entries.iter().any(|e| &e.key == key && e.action == action && (e.at - around).abs() <= window)
     }
 

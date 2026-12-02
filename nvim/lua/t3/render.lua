@@ -10,21 +10,29 @@ R.QUOTE_LINES = 8 -- quoted text lines shown before `> …`
 
 -- Unicode whitespace beyond ASCII (Rust's char::is_whitespace), as UTF-8.
 local USPACE = {
-  "\194\133", "\194\160", "\225\154\128", "\226\128\168", "\226\128\169", "\226\128\175",
-  "\226\129\159", "\227\128\128",
+  "\194\133",
+  "\194\160",
+  "\225\154\128",
+  "\226\128\168",
+  "\226\128\169",
+  "\226\128\175",
+  "\226\129\159",
+  "\227\128\128",
 }
-for c = 0x80, 0x8A do table.insert(USPACE, "\226\128" .. string.char(c)) end -- U+2000..U+200A
+for c = 0x80, 0x8A do
+  table.insert(USPACE, "\226\128" .. string.char(c))
+end -- U+2000..U+200A
 
 local function uspace_to_ascii(s)
   if not s:find("[\194\225\226\227]") then return s end
-  for _, u in ipairs(USPACE) do s = s:gsub(u, " ") end
+  for _, u in ipairs(USPACE) do
+    s = s:gsub(u, " ")
+  end
   return s
 end
 
 --- Whitespace runs (newlines too) collapsed to single spaces, trimmed.
-function R.squash(s)
-  return (uspace_to_ascii(s):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", ""))
-end
+function R.squash(s) return (uspace_to_ascii(s):gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")) end
 
 --- The first `n` characters (UTF-8).
 function R.take(s, n)
@@ -50,16 +58,16 @@ function R.trim_end(s)
 end
 
 --- The first line, squashed, at most 200 characters.
-local function first(s)
-  return R.take(R.squash(s:match("^[^\n]*")), 200)
-end
+local function first(s) return R.take(R.squash(s:match("^[^\n]*")), 200) end
 
 local function str(v) return (type(v) == "string" and v) or "" end
 local function opt(v) return (type(v) == "string" and v ~= "") and v or nil end
 
 local function split(s)
   local out = {}
-  for l in (s .. "\n"):gmatch("(.-)\n") do table.insert(out, l) end
+  for l in (s .. "\n"):gmatch("(.-)\n") do
+    table.insert(out, l)
+  end
   return out
 end
 
@@ -88,8 +96,11 @@ local function utf8_ok(s)
   local i, n = 1, #s
   while i <= n do
     local c = s:byte(i)
-    local len = c < 0x80 and 1 or (c >= 0xC2 and c <= 0xDF) and 2 or (c >= 0xE0 and c <= 0xEF) and 3
-      or (c >= 0xF0 and c <= 0xF4) and 4 or nil
+    local len = c < 0x80 and 1
+      or (c >= 0xC2 and c <= 0xDF) and 2
+      or (c >= 0xE0 and c <= 0xEF) and 3
+      or (c >= 0xF0 and c <= 0xF4) and 4
+      or nil
     if not len then return false end
     for k = i + 1, i + len - 1 do
       local b = s:byte(k)
@@ -101,9 +112,7 @@ local function utf8_ok(s)
 end
 
 --- application/x-www-form-urlencoded: `+` is a space, then %XX (a stray `%` stays).
-local function form_decode(s)
-  return (s:gsub("%+", " "):gsub("%%(%x%x)", hex))
-end
+local function form_decode(s) return (s:gsub("%+", " "):gsub("%%(%x%x)", hex)) end
 
 --- A citation URL's fields ({text, comment?}), or nil where T3's parser would refuse it.
 function R.parse_citation(url)
@@ -206,7 +215,9 @@ function R.quotes(text, truncated)
   local function add_text(s)
     if pending then
       if s:match("^[ \t]*\n") then
-        while s:match("^[ \t]*\n") do s = s:gsub("^[ \t]*\n", "", 1) end
+        while s:match("^[ \t]*\n") do
+          s = s:gsub("^[ \t]*\n", "", 1)
+        end
       else
         s = s:gsub("^[ \t]+", "")
       end
@@ -215,7 +226,9 @@ function R.quotes(text, truncated)
     end
     local parts = split(s)
     lines[#lines] = lines[#lines] .. parts[1]
-    for i = 2, #parts do table.insert(lines, parts[i]) end
+    for i = 2, #parts do
+      table.insert(lines, parts[i])
+    end
   end
   local function add_block(block)
     local open = R.trim_end(table.remove(lines))
@@ -258,7 +271,7 @@ end
 
 local function attached(line)
   for _, kind in ipairs({ "image", "file" }) do
-    local name, path = line:match('^%[Attached ' .. kind .. ' "(.-)" is saved at: (%S+)%]%s*$')
+    local name, path = line:match("^%[Attached " .. kind .. ' "(.-)" is saved at: (%S+)%]%s*$')
     if name then return name, path end
   end
 end
@@ -272,7 +285,9 @@ function R.images(lines, item)
   local typ = item.type
   if typ ~= "user_message" and typ ~= "assistant_message" then return lines end
   local by = {}
-  for _, im in ipairs(item.images or {}) do by[im.path] = im["local"] end
+  for _, im in ipairs(item.images or {}) do
+    by[im.path] = im["local"]
+  end
   local out, shown = {}, {}
   for _, line in ipairs(lines) do
     local name, path = attached(vim.trim(line))
@@ -366,8 +381,6 @@ function R.item(item, opts)
 end
 
 --- A state change divider's lines.
-function R.transition(label)
-  return { "  ── " .. tostring(label or ""), "" }
-end
+function R.transition(label) return { "  ── " .. tostring(label or ""), "" } end
 
 return R

@@ -69,7 +69,10 @@ pub fn layout_kdl(exe: &str, rtp: &str) -> String {
 
 /// Where the layout goes.
 fn layout_path() -> PathBuf {
-    std::env::var_os("T3CODE_NVIM_LAYOUT").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| config_home().join("zellij/layouts/t3.kdl"))
+    std::env::var_os("T3CODE_NVIM_LAYOUT")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| config_home().join("zellij/layouts/t3.kdl"))
 }
 
 /// Write the layout for this executable; where it went.
@@ -78,12 +81,16 @@ pub fn write_layout() -> R<PathBuf> {
     if let Some(dir) = layout.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    std::fs::write(&layout, layout_kdl(&self_exe(), &nvim_rtp())).map_err(|e| T3Error::Local(format!("{}: {e}", layout.display())))?;
+    std::fs::write(&layout, layout_kdl(&self_exe(), &nvim_rtp()))
+        .map_err(|e| T3Error::Local(format!("{}: {e}", layout.display())))?;
     Ok(layout)
 }
 
 pub fn check_zellij() -> R<()> {
-    let out = Command::new("zellij").arg("--version").output().map_err(|e| T3Error::Local(format!("zellij: {e} (is Zellij installed?)")))?;
+    let out = Command::new("zellij")
+        .arg("--version")
+        .output()
+        .map_err(|e| T3Error::Local(format!("zellij: {e} (is Zellij installed?)")))?;
     let text = String::from_utf8_lossy(&out.stdout);
     match parse_version(&text) {
         Some(v) if v >= MIN_VERSION => Ok(()),
@@ -120,7 +127,8 @@ pub fn cmd_up(a: UpArgs) -> R<()> {
         return err(format!("`t3code-nvim up --fresh` would kill the session it runs in: run it from outside Zellij (or another session than {sess})"));
     }
     let layout = layout.to_string_lossy().into_owned();
-    let mut sessions: Vec<String> = zj(&["list-sessions", "--short", "--no-formatting"]).split_whitespace().map(String::from).collect();
+    let mut sessions: Vec<String> =
+        zj(&["list-sessions", "--short", "--no-formatting"]).split_whitespace().map(String::from).collect();
     if a.fresh && sessions.contains(&sess) {
         zj(&["kill-session", &sess]);
         zj(&["delete-session", &sess, "--force"]);
@@ -145,7 +153,9 @@ pub fn cmd_up(a: UpArgs) -> R<()> {
     }
     let e = if a.app {
         if !have {
-            let _ = Command::new("zellij").args(["attach", "--create-background", &sess, "options", "--default-layout", &layout]).status();
+            let _ = Command::new("zellij")
+                .args(["attach", "--create-background", &sess, "options", "--default-layout", &layout])
+                .status();
         }
         Command::new("zellij").args(["terminal", &sess]).exec()
     } else if have {
@@ -166,7 +176,10 @@ mod tests {
         assert!(k.contains(r#"tab name="T3" focus=true"#), "{k}");
         assert!(k.contains(r#"args "--cmd" "set rtp^=/opt/t3code-nvim/share/t3code-nvim/nvim" "--cmd" "let $T3CODE_NVIM_BIN='/opt/t3code-nvim/bin/t3code-nvim'" "-c" "lua require('t3').app({main=true})""#), "{k}");
         assert!(k.contains(r#"tab name="T3 inbox""#) && k.contains("pane stacked=true"), "{k}");
-        assert!(k.contains(r#"pane name="T3 inbox" command="/opt/t3code-nvim/bin/t3code-nvim" { args "inbox-pane"; }"#), "{k}");
+        assert!(
+            k.contains(r#"pane name="T3 inbox" command="/opt/t3code-nvim/bin/t3code-nvim" { args "inbox-pane"; }"#),
+            "{k}"
+        );
     }
 
     #[test]

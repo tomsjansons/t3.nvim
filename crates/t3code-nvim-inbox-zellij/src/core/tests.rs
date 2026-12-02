@@ -26,7 +26,10 @@ fn ctx(panes: &[(&str, &[u32])]) -> InboxContext {
 
 fn initial() -> ZEvent {
     ZEvent::Initial {
-        panes: vec![PaneInfo { id: MAIN, tab: 0, title: "nvim".into(), ..Default::default() }, PaneInfo { id: HOME, tab: INBOX_TAB, title: "T3 inbox".into(), ..Default::default() }],
+        panes: vec![
+            PaneInfo { id: MAIN, tab: 0, title: "nvim".into(), ..Default::default() },
+            PaneInfo { id: HOME, tab: INBOX_TAB, title: "T3 inbox".into(), ..Default::default() },
+        ],
         clients: vec![(1, Some(0), Some(MAIN))],
     }
 }
@@ -48,10 +51,22 @@ fn ready() -> Core {
 fn listed(extra: &[(u32, &str)]) -> Vec<PaneInfo> {
     let mut v = vec![
         PaneInfo { id: MAIN, tab: 0, title: "nvim".into(), status: "Idle".into(), ignore_output: Some(false) },
-        PaneInfo { id: HOME, tab: INBOX_TAB, title: "T3 inbox".into(), status: "NewOutput".into(), ignore_output: Some(false) },
+        PaneInfo {
+            id: HOME,
+            tab: INBOX_TAB,
+            title: "T3 inbox".into(),
+            status: "NewOutput".into(),
+            ignore_output: Some(false),
+        },
     ];
     for (id, st) in extra {
-        v.push(PaneInfo { id: *id, tab: INBOX_TAB, title: format!("x [0000000{id}]"), status: st.to_string(), ignore_output: Some(false) });
+        v.push(PaneInfo {
+            id: *id,
+            tab: INBOX_TAB,
+            title: format!("x [0000000{id}]"),
+            status: st.to_string(),
+            ignore_output: Some(false),
+        });
     }
     v
 }
@@ -72,7 +87,10 @@ fn focus(pane: u32, tab: u32) -> Input {
 fn a_tracked_thread_gets_a_named_pane() {
     let mut c = ready();
     let out = c.handle(5, Input::Track(key("t1"), entry("t1", State::Running)));
-    assert_eq!(out, [Action::Spawn { key: key("t1"), tab: INBOX_TAB, name: format!("● title t1 [{}]", key("t1").tag()) }]);
+    assert_eq!(
+        out,
+        [Action::Spawn { key: key("t1"), tab: INBOX_TAB, name: format!("● title t1 [{}]", key("t1").tag()) }]
+    );
     assert_eq!(c.handle(6, Input::Spawned(key("t1"), Some(7))), [Action::IgnoreOutput(7)], "already named so");
     assert_eq!(c.key_of(7), Some(&key("t1")));
     // its state changes: the pane is renamed, once
@@ -96,7 +114,10 @@ fn a_jump_is_debounced_then_bounces() {
     tracked(&mut c, 0, "t1", 7);
     tracked(&mut c, 0, "t2", 8);
     // go-to-next-attention: the tab switch, the tab's previously focused pane, then the target
-    assert!(c.handle(1000, Input::Event(ZEvent::TabFocused { client: 1, tab: INBOX_TAB })).iter().all(|a| matches!(a, Action::Emit(InboxEvent::Visibility { .. }))));
+    assert!(c
+        .handle(1000, Input::Event(ZEvent::TabFocused { client: 1, tab: INBOX_TAB }))
+        .iter()
+        .all(|a| matches!(a, Action::Emit(InboxEvent::Visibility { .. }))));
     assert!(c.handle(1001, focus(7, INBOX_TAB)).is_empty());
     assert!(c.handle(1030, focus(8, INBOX_TAB)).is_empty());
     assert_eq!(c.next_wake(), Some(1121), "120 ms after the first");
@@ -154,7 +175,10 @@ fn seen_and_clear_mark_the_pane_seen() {
     tracked(&mut c, 0, "t1", 7);
     assert_eq!(c.handle(1, Input::Seen(key("t1"))), [Action::MarkSeen(7)]);
     assert_eq!(c.handle(2, Input::Signal(key("t1"), Attention::Clear)), [Action::MarkSeen(7)]);
-    assert!(c.handle(3, Input::Signal(key("t1"), Attention::TurnEnd { ok: true })).is_empty(), "escapes go through the pane client");
+    assert!(
+        c.handle(3, Input::Signal(key("t1"), Attention::TurnEnd { ok: true })).is_empty(),
+        "escapes go through the pane client"
+    );
     assert!(c.handle(3, Input::Seen(key("nope"))).is_empty());
 }
 
@@ -163,7 +187,10 @@ fn retire_closes_and_the_close_event_is_ours() {
     let mut c = ready();
     tracked(&mut c, 0, "t1", 7);
     assert_eq!(c.handle(1, Input::Retire(key("t1"))), [Action::Close(7)]);
-    assert!(c.handle(2, Input::Event(ZEvent::PaneClosed { pane: Some(7) })).is_empty(), "no PaneGone for our own close");
+    assert!(
+        c.handle(2, Input::Event(ZEvent::PaneClosed { pane: Some(7) })).is_empty(),
+        "no PaneGone for our own close"
+    );
     assert!(c.slots().is_empty());
 }
 
@@ -202,7 +229,10 @@ fn hellos_adopt_panes_and_close_duplicates() {
     // it still shows a failure, and doesn't ignore output yet
     assert_eq!(c.handle(0, Input::Panes(Some(listed(&[(5, "Failed")])))), [Action::IgnoreOutput(5)]);
     assert!(c.slots()[&key("t1")].alert, "its attention, as Zellij shows it");
-    assert_eq!(c.handle(1, Input::Update(key("t1"), entry("t1", State::Done))), [Action::Rename { pane: 5, name: format!("✓ title t1 [{}]", key("t1").tag()) }]);
+    assert_eq!(
+        c.handle(1, Input::Update(key("t1"), entry("t1", State::Done))),
+        [Action::Rename { pane: 5, name: format!("✓ title t1 [{}]", key("t1").tag()) }]
+    );
     // a second pane for it: closed
     assert_eq!(c.handle(2, Input::Context(ctx(&[("t1", &[5, 6])]))), [Action::Close(6)]);
     // a pane made while the old one reconnected: the old one wins

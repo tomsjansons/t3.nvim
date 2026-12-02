@@ -92,7 +92,8 @@ fn run(cli: Cli) -> R<()> {
 /// reads it.
 fn login_secrets() -> R<()> {
     let cfg = t3code_nvim_daemon::DaemonConfig::from_env(None);
-    let tok = t3code_nvim_t3rpc::issue_token(&cfg.t3_cli).map_err(|e| T3Error::Local(format!("creating a T3 session: {e}")))?;
+    let tok = t3code_nvim_t3rpc::issue_token(&cfg.t3_cli)
+        .map_err(|e| T3Error::Local(format!("creating a T3 session: {e}")))?;
     t3code_nvim_daemon::store::write_atomic(&cfg.rpc_token_file, format!("{tok}\n").as_bytes())
         .map_err(|e| T3Error::Local(format!("saving the session to {}: {e}", cfg.rpc_token_file.display())))?;
     println!(

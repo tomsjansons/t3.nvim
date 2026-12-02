@@ -85,7 +85,11 @@ fn prepare_one(f: &FileSpec) -> R<Prepared> {
     let fname = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mime = mime_guess::from_path(&path).first().map(|m| m.essence_str().to_string());
     let mime = mime.unwrap_or_else(|| "application/octet-stream".into());
-    let kind = if ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(&mime.as_str()) { Kind::Image } else { Kind::File };
+    let kind = if ["image/png", "image/jpeg", "image/gif", "image/webp"].contains(&mime.as_str()) {
+        Kind::Image
+    } else {
+        Kind::File
+    };
     Ok(Prepared { path, name: f.name.clone().unwrap_or(fname), mime, kind })
 }
 

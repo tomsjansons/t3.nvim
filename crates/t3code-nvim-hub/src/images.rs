@@ -56,7 +56,10 @@ impl Images {
     /// An item as the chat gets it: T3's fields, with its images resolved.
     pub fn resolve_item(&mut self, env: &Env, key: &ThreadKey, item: &Value, phase: Phase) -> Item {
         let mut r = Resolve { images: self, env, key };
-        let images = image_paths(item).into_iter().filter_map(|path| Some(ItemImage { local: r.resolve(&path)?, path })).collect();
+        let images = image_paths(item)
+            .into_iter()
+            .filter_map(|path| Some(ItemImage { local: r.resolve(&path)?, path }))
+            .collect();
         let sent = if item.st("type") == "user_message" { r.sent_with(item.st("text")) } else { vec![] };
         Item {
             id: item.st("itemId").to_string(),
@@ -150,7 +153,10 @@ impl<Tz: TimeZone> Hub<Tz> {
 
 /// The string entries of one section of an image map.
 fn section(map: &Value, name: &str) -> HashMap<String, Value> {
-    map.get(name).and_then(|s| s.as_object()).map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default()
+    map.get(name)
+        .and_then(|s| s.as_object())
+        .map(|o| o.iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+        .unwrap_or_default()
 }
 
 /// Keys whose value differs between two maps (added, changed or removed).

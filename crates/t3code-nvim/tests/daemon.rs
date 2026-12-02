@@ -28,7 +28,8 @@ fn bin_version() -> String {
 fn opts(fx: &Fixture, extra: &[(&str, &str)]) -> ConnectOpts {
     let mut o = ConnectOpts::new(fx.socket(), Role::Cli);
     o.version = bin_version();
-    let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> = fx.env().into_iter().map(|(k, v)| (k.into(), v.into())).collect();
+    let mut env: Vec<(std::ffi::OsString, std::ffi::OsString)> =
+        fx.env().into_iter().map(|(k, v)| (k.into(), v.into())).collect();
     env.extend(extra.iter().map(|(k, v)| (k.into(), v.into())));
     o.spawn = Some(SpawnCmd {
         program: bin().into(),
@@ -124,7 +125,8 @@ fn kill_and_restart_restores_the_baseline() {
     fx.world(|w| w.set_status("t1", "completed", "r1"));
     wait_for(10.0, "t1's turn end", || read(&log1).contains("inbox signal L:t1 TurnEnd"));
     wait_for(10.0, "the baseline", || {
-        let b: t3code_nvim_signals::Baseline = serde_json::from_str(&read(&fx.cache().join("signals.json"))).unwrap_or_default();
+        let b: t3code_nvim_signals::Baseline =
+            serde_json::from_str(&read(&fx.cache().join("signals.json"))).unwrap_or_default();
         b.threads.iter().any(|(k, e)| k.thread() == "t1" && e.snapshot.state != t3code_nvim_model::State::Running)
     });
     d.kill().unwrap(); // SIGKILL: nothing more is persisted, the socket file stays
@@ -193,10 +195,7 @@ fn ctl_spawns_calls_and_follows() {
     let mut lines = out.lines();
     assert_eq!(lines.next(), Some("{}"), "the reply first: {out}");
     let events: Vec<Value> = lines.filter_map(|l| serde_json::from_str(l).ok()).collect();
-    assert!(
-        events.iter().any(|e| e.st("method") == "threads" && e["params"].to_string().contains("\"t1\"")),
-        "{out}"
-    );
+    assert!(events.iter().any(|e| e.st("method") == "threads" && e["params"].to_string().contains("\"t1\"")), "{out}");
     let (ok, _) = ctl(&["no.such.method"]);
     assert!(!ok, "errors exit non-zero");
     let (ok, out) = ctl(&["shutdown", r#"{"graceful": true}"#]);
@@ -226,7 +225,8 @@ fn an_older_client_does_not_replace_a_newer_daemon() {
 #[test]
 fn test_overrides_need_t3code_nvim_test() {
     let fx = Fixture::new(vec![]);
-    let mut d = foreground(&fx, &[("T3CODE_NVIM_SERVE_VERSION", "0.0.0-old"), ("T3CODE_NVIM_TEST", "0")], &fx.path("d.log"));
+    let mut d =
+        foreground(&fx, &[("T3CODE_NVIM_SERVE_VERSION", "0.0.0-old"), ("T3CODE_NVIM_TEST", "0")], &fx.path("d.log"));
     let mut o = opts(&fx, &[]);
     o.spawn = None;
     let c = connect_or_spawn(&o).expect("the override was ignored: versions match");

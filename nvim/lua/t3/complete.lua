@@ -24,7 +24,9 @@ M.LOCAL = {
   { name = "more", info = "Load older history" },
 }
 M.is_local = {}
-for _, c in ipairs(M.LOCAL) do M.is_local[c.name] = true end
+for _, c in ipairs(M.LOCAL) do
+  M.is_local[c.name] = true
+end
 
 --- How long a listing is reused (ms).
 M.TTL = { files = 20000, commands = 60000 }
@@ -66,7 +68,9 @@ function M.fetch(chat, what, cb)
       e.cwd = res and res.cwd
       e.truncated = res and res.truncated
     end
-    for _, fn in ipairs(waiting or {}) do pcall(fn, e.items) end
+    for _, fn in ipairs(waiting or {}) do
+      pcall(fn, e.items)
+    end
   end, { timeout_ms = 30000 })
   return stale
 end
@@ -91,9 +95,7 @@ function M.context(line, col)
   end
 end
 
-local function kind_letter(k)
-  return ({ file = "f", dir = "d", skill = "s", command = "c" })[k] or ""
-end
+local function kind_letter(k) return ({ file = "f", dir = "d", skill = "s", command = "c" })[k] or "" end
 
 local function to_item(word, abbr, kind, menu, info)
   return { word = word, abbr = abbr, kind = kind, menu = menu, info = info or "", icase = 1, dup = 0, empty = 0 }
@@ -135,7 +137,9 @@ function M.items(trigger, typed, listing)
   else
     local key = trigger == "@" and "word" or "name"
     if key == "name" then
-      for _, it in ipairs(cands) do it.name = it.word:sub(2) end
+      for _, it in ipairs(cands) do
+        it.name = it.word:sub(2)
+      end
     end
     local ok, res = pcall(vim.fn.matchfuzzy, cands, typed, { key = key, limit = M.MAX })
     picked = ok and res or {}
@@ -164,7 +168,9 @@ local function refresh(chat, buf)
   if trigger == "/" and row > 1 then
     -- a command is the message's first word
     local above = vim.api.nvim_buf_get_lines(buf, 0, row - 1, false)
-    for _, l in ipairs(above) do if l:find("%S") then return end end
+    for _, l in ipairs(above) do
+      if l:find("%S") then return end
+    end
   end
   local listing = listing_for(chat, trigger, function()
     vim.schedule(function() refresh(chat, buf) end)
@@ -220,7 +226,8 @@ function M.attach(buf, chat)
   end
   vim.api.nvim_create_autocmd({ "TextChangedI", "TextChangedP" }, { group = group, buffer = buf, callback = changed })
   vim.api.nvim_create_autocmd("InsertEnter", {
-    group = group, buffer = buf,
+    group = group,
+    buffer = buf,
     callback = function()
       -- warm the caches, so the first menu is quick
       if vim.g.t3_complete ~= false and chat.key then
@@ -229,12 +236,20 @@ function M.attach(buf, chat)
       end
     end,
   })
-  vim.api.nvim_create_autocmd("BufWipeout", { group = group, buffer = buf, callback = function() M.chats[buf] = nil end })
+  vim.api.nvim_create_autocmd(
+    "BufWipeout",
+    { group = group, buffer = buf, callback = function() M.chats[buf] = nil end }
+  )
   local function pum(key, fallback)
     return function() return vim.fn.pumvisible() == 1 and vim.keycode(key) or vim.keycode(fallback) end
   end
   vim.keymap.set("i", "<Tab>", pum("<C-n>", "<Tab>"), { buffer = buf, expr = true, desc = "T3: next completion" })
-  vim.keymap.set("i", "<S-Tab>", pum("<C-p>", "<S-Tab>"), { buffer = buf, expr = true, desc = "T3: previous completion" })
+  vim.keymap.set(
+    "i",
+    "<S-Tab>",
+    pum("<C-p>", "<S-Tab>"),
+    { buffer = buf, expr = true, desc = "T3: previous completion" }
+  )
 end
 
 return M

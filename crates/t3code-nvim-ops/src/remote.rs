@@ -42,10 +42,16 @@ pub fn sh_command(script: &str, args: &[&str]) -> String {
 /// Run `cmd` to completion within `timeout`: its stdout, or its stderr as a transport error.
 pub fn output_of(mut cmd: Command, timeout: Duration, what: &str) -> R<Vec<u8>> {
     let child = spawn(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))?;
-    let Some(out) = wait_with_timeout(child, timeout) else { return Err(T3Error::Transport(format!("{what}: timed out"))) };
+    let Some(out) = wait_with_timeout(child, timeout) else {
+        return Err(T3Error::Transport(format!("{what}: timed out")));
+    };
     if !out.status.success() {
         let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        return Err(T3Error::Transport(if why.is_empty() { format!("{what} failed ({})", out.status) } else { format!("{what}: {why}") }));
+        return Err(T3Error::Transport(if why.is_empty() {
+            format!("{what} failed ({})", out.status)
+        } else {
+            format!("{what}: {why}")
+        }));
     }
     Ok(out.stdout)
 }
@@ -142,7 +148,9 @@ impl RemoteFiles for SshRemoteFiles {
         let cmd = format!("test -f {q} && test $(stat -c %s {q}) -le {max_bytes} && cat {q}");
         let child = spawn(self.command(host, &cmd).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()))?;
         let out = wait_with_timeout(child, self.timeout);
-        let Some(out) = out else { return Err(T3Error::Transport(format!("fetching {remote} from {host}: timed out"))) };
+        let Some(out) = out else {
+            return Err(T3Error::Transport(format!("fetching {remote} from {host}: timed out")));
+        };
         if !out.status.success() || out.stdout.is_empty() {
             let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
             return Err(T3Error::Transport(format!("fetching {remote} from {host} failed: {why}")));

@@ -42,7 +42,9 @@ local function mark(key, has)
   local keys = saved_keys()
   if (keys[key] or false) == has then return end
   keys[key] = has or nil
-  vim.schedule(function() pcall(function() require("t3.list").redraw() end) end)
+  vim.schedule(function()
+    pcall(function() require("t3.list").redraw() end)
+  end)
 end
 
 --- The thread keys with an unsent reply (key -> true).
@@ -102,12 +104,15 @@ end
 function U.attach(chat)
   live[chat] = true
   chat.unsent_tick = vim.b[chat.ibuf].changedtick
-  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, { buffer = chat.ibuf, callback = function()
-    local tick = vim.b[chat.ibuf].changedtick
-    if tick == chat.unsent_tick then return end
-    chat.unsent_tick = tick
-    save_soon(chat)
-  end })
+  vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
+    buffer = chat.ibuf,
+    callback = function()
+      local tick = vim.b[chat.ibuf].changedtick
+      if tick == chat.unsent_tick then return end
+      chat.unsent_tick = tick
+      save_soon(chat)
+    end,
+  })
   vim.api.nvim_create_autocmd("BufWipeout", { buffer = chat.ibuf, callback = function() U.detach(chat) end })
 end
 
@@ -123,7 +128,9 @@ end
 
 --- Save every reply now (on exit).
 function U.save_all()
-  for chat in pairs(live) do pcall(U.save, chat) end
+  for chat in pairs(live) do
+    pcall(U.save, chat)
+  end
 end
 
 vim.api.nvim_create_autocmd("VimLeavePre", {

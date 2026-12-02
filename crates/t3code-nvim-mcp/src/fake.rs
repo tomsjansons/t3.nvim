@@ -202,7 +202,11 @@ impl HttpResp {
     }
 
     fn json(v: &Value) -> HttpResp {
-        HttpResp { status: 200, headers: vec![("Content-Type".into(), "application/json".into())], body: v.to_string().into_bytes() }
+        HttpResp {
+            status: 200,
+            headers: vec![("Content-Type".into(), "application/json".into())],
+            body: v.to_string().into_bytes(),
+        }
     }
 }
 
@@ -371,6 +375,10 @@ fn mcp(req: &HttpReq, st: &Mutex<FakeState>) -> HttpResp {
             };
             answer(s, body, vec![])
         }
-        _ => answer(s, json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "no such method"}}), vec![]),
+        _ => answer(
+            s,
+            json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "no such method"}}),
+            vec![],
+        ),
     }
 }

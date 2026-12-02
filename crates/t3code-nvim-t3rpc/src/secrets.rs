@@ -15,7 +15,11 @@ pub fn card(rpc: &Rpc, thread_id: &str, item_id: &str, timeout: Duration) -> R<S
     let v = rpc.call(GET_TURN_ITEM, json!({"threadId": thread_id, "itemId": item_id}), timeout)?;
     match v.get("item") {
         Some(item) if !item.is_null() => card_of(item, thread_id, item_id),
-        _ => Err(RpcError::Failed { tag: "NotFound".into(), reason: Some("not_found".into()), message: reason_message("not_found").unwrap_or_default().into() }),
+        _ => Err(RpcError::Failed {
+            tag: "NotFound".into(),
+            reason: Some("not_found".into()),
+            message: reason_message("not_found").unwrap_or_default().into(),
+        }),
     }
 }
 
@@ -23,7 +27,11 @@ pub fn card(rpc: &Rpc, thread_id: &str, item_id: &str, timeout: Duration) -> R<S
 pub fn card_of(item: &Value, thread_id: &str, item_id: &str) -> R<SecretCard> {
     let s = |k: &str| item.get(k).and_then(Value::as_str).map(String::from);
     if s("type").as_deref() != Some("secret_request") {
-        return Err(RpcError::Failed { tag: "NotASecret".into(), reason: None, message: "that item is not a secret request".into() });
+        return Err(RpcError::Failed {
+            tag: "NotASecret".into(),
+            reason: None,
+            message: "that item is not a secret request".into(),
+        });
     }
     let fields = item
         .get("fields")
@@ -63,7 +71,8 @@ pub fn answer_payload(answer: &SecretAnswer) -> Value {
         SecretAnswer::Decline => json!({"type": "decline"}),
         SecretAnswer::Save { secret: Some(s), .. } => json!({"type": "save", "secret": s.expose().trim()}),
         SecretAnswer::Save { values, .. } => {
-            let m: Map<String, Value> = values.iter().flatten().map(|(k, v)| (k.clone(), Value::from(v.expose().trim()))).collect();
+            let m: Map<String, Value> =
+                values.iter().flatten().map(|(k, v)| (k.clone(), Value::from(v.expose().trim()))).collect();
             json!({"type": "save", "values": m})
         }
     }

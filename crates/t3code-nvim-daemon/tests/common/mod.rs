@@ -123,7 +123,9 @@ pub fn install(fake: &FakeMcp, world: Arc<Mutex<World>>) {
     }
     fake.on("t3_attachment_prepare_upload", |args| {
         let name = args.get("upload").map(|u| u.st("name").to_string()).unwrap_or_default();
-        ToolReply::Ok(json!({"attachmentId": format!("att-{name}"), "relativeUrl": format!("/attachments/upload/{name}")}))
+        ToolReply::Ok(
+            json!({"attachmentId": format!("att-{name}"), "relativeUrl": format!("/attachments/upload/{name}")}),
+        )
     });
 }
 

@@ -31,7 +31,9 @@ pub mod route;
 pub mod script;
 mod target;
 
-pub use backend::{pick, Backends, CommandSpec, LocalBackend, Open, SshBackend, TermError, TermSession, TerminalBackend};
+pub use backend::{
+    pick, Backends, CommandSpec, LocalBackend, Open, SshBackend, TermError, TermSession, TerminalBackend,
+};
 pub use config::{TermConfig, DEFAULT_PREFIX};
 pub use host::{OpenMode, Opened, RealZellij, SessionInfo, SessionMeta, TermHost, ZellijCli, ZellijSessionHost};
 pub use name::{sanitize, session_name, MAX_SESSION_NAME};

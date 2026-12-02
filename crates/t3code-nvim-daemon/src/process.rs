@@ -65,7 +65,8 @@ pub fn ignore_sighup() {
 /// to be started from (Zellij is addressed explicitly, by session name). Call it before any
 /// thread exists.
 pub fn scrub_zellij_env() {
-    let names: Vec<_> = std::env::vars_os().map(|(k, _)| k).filter(|k| k.to_string_lossy().starts_with("ZELLIJ")).collect();
+    let names: Vec<_> =
+        std::env::vars_os().map(|(k, _)| k).filter(|k| k.to_string_lossy().starts_with("ZELLIJ")).collect();
     for k in names {
         std::env::remove_var(k);
     }

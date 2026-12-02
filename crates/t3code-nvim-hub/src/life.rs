@@ -19,7 +19,9 @@ use crate::Hub;
 use chrono::TimeZone;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
-use t3code_nvim_lifecycle::{diff, merge_actions, ActionJournal, Action, LifecycleEvent, Resource, SettleCtx, ThreadView, Verb};
+use t3code_nvim_lifecycle::{
+    diff, merge_actions, Action, ActionJournal, LifecycleEvent, Resource, SettleCtx, ThreadView, Verb,
+};
 use t3code_nvim_model::{norm, obj, Get, Obj, ThreadKey};
 use t3code_nvim_proto::ErrorKind;
 
@@ -189,7 +191,8 @@ impl<Tz: TimeZone> Hub<Tz> {
         self.signals.last_at.remove(key);
         self.life.not_found.remove(key);
         let ks = key.to_string();
-        let known = self.follows.contains_key(key) || self.clients.values().any(|c| c.last_seq.contains_key(&ks) || c.threads.contains_key(key));
+        let known = self.follows.contains_key(key)
+            || self.clients.values().any(|c| c.last_seq.contains_key(&ks) || c.threads.contains_key(key));
         if !known {
             self.seqs.remove(key);
         }
@@ -207,7 +210,10 @@ impl<Tz: TimeZone> Hub<Tz> {
     /// Take back a settle that failed.
     pub(crate) fn unjournal_settle(&mut self, key: &ThreadKey, at: chrono::DateTime<chrono::Utc>) {
         let before = self.life.journal.entries.len();
-        self.life.journal.entries.retain(|e| !(&e.key == key && e.at == at && e.action == t3code_nvim_lifecycle::Issued::Settle));
+        self.life
+            .journal
+            .entries
+            .retain(|e| !(&e.key == key && e.at == at && e.action == t3code_nvim_lifecycle::Issued::Settle));
         if self.life.journal.entries.len() != before {
             self.out.push(Effect::Persist(Persist::Journal(self.life.journal.clone())));
         }

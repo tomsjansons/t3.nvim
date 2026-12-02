@@ -187,8 +187,19 @@ fn ssh_copy_args_and_stdin() {
     assert_eq!(
         args,
         [
-            "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "ControlMaster=auto", "-o", &ctl, "-o",
-            "ControlPersist=120", "--", "dev.tail", "mkdir -p /tmp/t3code-nvim && cat > '/tmp/t3code-nvim/x y.txt'",
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=8",
+            "-o",
+            "ControlMaster=auto",
+            "-o",
+            &ctl,
+            "-o",
+            "ControlPersist=120",
+            "--",
+            "dev.tail",
+            "mkdir -p /tmp/t3code-nvim && cat > '/tmp/t3code-nvim/x y.txt'",
         ]
     );
     // a host that would be an option is refused before ssh runs
@@ -220,7 +231,9 @@ fn ssh_fetch() {
     let (args, _) = ssh.call(0);
     assert_eq!(
         args.last().unwrap(),
-        &format!("test -f /home/u/shot.png && test $(stat -c %s /home/u/shot.png) -le {MAX_FETCH} && cat /home/u/shot.png")
+        &format!(
+            "test -f /home/u/shot.png && test $(stat -c %s /home/u/shot.png) -le {MAX_FETCH} && cat /home/u/shot.png"
+        )
     );
     // too big / missing remotely: the remote test fails, nothing is written
     ssh.set("exit", b"1");
@@ -278,7 +291,8 @@ impl Setup {
     }
     fn send(&self, env: &Env, text: &str, files: &[FileSpec]) -> R<String> {
         let (remote, images, hosts) = (self.ssh.remote(), self.images(), self.dir.path().join("hosts.json"));
-        let ctx = SendCtx { env, thread_id: "th1", uploads: &self.up, remote: &remote, images: &images, hosts_file: &hosts };
+        let ctx =
+            SendCtx { env, thread_id: "th1", uploads: &self.up, remote: &remote, images: &images, hosts_file: &hosts };
         send_with_files(&ctx, text, files)
     }
     fn file(&self, name: &str, data: &[u8]) -> FileSpec {
@@ -294,7 +308,10 @@ fn local_send_uploads_attachments() {
     doc.name = Some("renamed.txt".into());
     let info = s.send(&env(true), "look", &[img.clone(), doc]).unwrap();
     assert_eq!(info, "sent with 2 attachment(s)");
-    assert_eq!(*s.up.log.lock().unwrap(), ["prepare image shot.png image/png 7", "prepare file renamed.txt text/plain 5"]);
+    assert_eq!(
+        *s.up.log.lock().unwrap(),
+        ["prepare image shot.png image/png 7", "prepare file renamed.txt text/plain 5"]
+    );
     let posted = s.up.posted.lock().unwrap();
     assert_eq!(posted[0], ("http://t3/up/1".into(), "image/png".into(), b"PNGDATA".to_vec()));
     let (tid, msg, atts) = s.up.attachments.lock().unwrap()[0].clone();
@@ -344,7 +361,11 @@ fn remote_send_copies_over_ssh_and_tells_the_agent() {
     assert_eq!(a0[a0.len() - 2], "dev.tail");
     assert_eq!(in0.unwrap(), b"IMG");
     let remote0 = a0.last().unwrap().strip_prefix("mkdir -p /tmp/t3code-nvim && cat > ").unwrap().to_string();
-    assert!(remote0.starts_with("/tmp/t3code-nvim/") && remote0.ends_with(".png") && remote0.len() == "/tmp/t3code-nvim/".len() + 12 + 4);
+    assert!(
+        remote0.starts_with("/tmp/t3code-nvim/")
+            && remote0.ends_with(".png")
+            && remote0.len() == "/tmp/t3code-nvim/".len() + 12 + 4
+    );
     let (a1, _) = s.ssh.call(1);
     let remote1 = a1.last().unwrap().strip_prefix("mkdir -p /tmp/t3code-nvim && cat > ").unwrap().to_string();
     let (env_id, tid, msg) = s.up.texts.lock().unwrap()[0].clone();
@@ -393,13 +414,24 @@ fn local_launch_carries_the_attachments() {
     let (remote, images, hosts) = (s.ssh.remote(), s.images(), s.dir.path().join("hosts.json"));
     let e = env(true);
     let ctx = SendCtx { env: &e, thread_id: "", uploads: &s.up, remote: &remote, images: &images, hosts_file: &hosts };
-    let (tid, note) = launch_with_files(&ctx, json!({"projectId": "p1", "message": "look", "title": "look"}), std::slice::from_ref(&img)).unwrap();
+    let (tid, note) = launch_with_files(
+        &ctx,
+        json!({"projectId": "p1", "message": "look", "title": "look"}),
+        std::slice::from_ref(&img),
+    )
+    .unwrap();
     assert_eq!((tid.as_str(), note.as_str()), ("new-1", "started with 1 attachment(s)"));
     let args = s.up.launches.lock().unwrap()[0].clone();
     assert_eq!(args["message"], "look");
     assert_eq!(args["projectId"], "p1");
-    assert_eq!(args["attachments"], json!([{"type": "image", "id": "att-1", "name": "shot.png", "mimeType": "image/png", "sizeBytes": 3}]));
-    assert!(s.up.attachments.lock().unwrap().is_empty() && s.up.texts.lock().unwrap().is_empty(), "one launch, no extra message");
+    assert_eq!(
+        args["attachments"],
+        json!([{"type": "image", "id": "att-1", "name": "shot.png", "mimeType": "image/png", "sizeBytes": 3}])
+    );
+    assert!(
+        s.up.attachments.lock().unwrap().is_empty() && s.up.texts.lock().unwrap().is_empty(),
+        "one launch, no extra message"
+    );
     assert_eq!(s.images().load()["by_text"][text_key("new-1", "look")], json!([img.path]));
 }
 
@@ -410,7 +442,8 @@ fn remote_launch_copies_first_and_tells_the_agent() {
     let (remote, images, hosts) = (s.ssh.remote(), s.images(), s.dir.path().join("hosts.json"));
     let e = env(false);
     let ctx = SendCtx { env: &e, thread_id: "", uploads: &s.up, remote: &remote, images: &images, hosts_file: &hosts };
-    let (tid, note) = launch_with_files(&ctx, json!({"environmentId": "e-remote", "message": "read it"}), &[f]).unwrap();
+    let (tid, note) =
+        launch_with_files(&ctx, json!({"environmentId": "e-remote", "message": "read it"}), &[f]).unwrap();
     assert_eq!((tid.as_str(), note.as_str()), ("new-1", "started; 1 file(s) copied to devbox:/tmp/t3code-nvim"));
     assert_eq!(s.ssh.calls(), 1);
     let args = s.up.launches.lock().unwrap()[0].clone();
@@ -432,7 +465,10 @@ fn launch_with_a_missing_file_launches_nothing() {
 
 #[test]
 fn file_specs() {
-    assert_eq!(FileSpec::from_value(&json!({"path": "~/a", "name": "b"})), FileSpec { path: "~/a".into(), name: Some("b".into()) });
+    assert_eq!(
+        FileSpec::from_value(&json!({"path": "~/a", "name": "b"})),
+        FileSpec { path: "~/a".into(), name: Some("b".into()) }
+    );
     assert_eq!(FileSpec::from_value(&json!({"path": "/a", "name": ""})).name, None);
     let r = t3code_nvim_proto::FileRef::Path { path: "/x".into(), name: None };
     assert_eq!(FileSpec::from_ref(&r).unwrap().path, "/x");
@@ -453,25 +489,44 @@ fn t3_uploads_over_fake_mcp() {
     let s = Setup::new();
     let img = s.file("p.png", b"BYTES");
     let (remote, images, hosts) = (s.ssh.remote(), s.images(), s.dir.path().join("hosts.json"));
-    let ctx = SendCtx { env: &env(true), thread_id: "th9", uploads: &up, remote: &remote, images: &images, hosts_file: &hosts };
+    let ctx = SendCtx {
+        env: &env(true),
+        thread_id: "th9",
+        uploads: &up,
+        remote: &remote,
+        images: &images,
+        hosts_file: &hosts,
+    };
     assert_eq!(send_with_files(&ctx, "hi", &[img]).unwrap(), "sent with 1 attachment(s)");
     let ups = srv.with(|s| s.uploads.clone());
     assert_eq!(ups.len(), 1);
-    assert_eq!((ups[0].path.as_str(), ups[0].content_type.as_str(), ups[0].auth.as_str()), ("/attachments/A1", "image/png", "Bearer tok"));
+    assert_eq!(
+        (ups[0].path.as_str(), ups[0].content_type.as_str(), ups[0].auth.as_str()),
+        ("/attachments/A1", "image/png", "Bearer tok")
+    );
     assert_eq!(ups[0].body, b"BYTES");
     let prep = &srv.calls_of("t3_attachment_prepare_upload")[0].args;
-    assert_eq!(Value::Object(prep.clone()), json!({"upload": {"type": "image", "name": "p.png", "mimeType": "image/png", "sizeBytes": 5}}));
+    assert_eq!(
+        Value::Object(prep.clone()),
+        json!({"upload": {"type": "image", "name": "p.png", "mimeType": "image/png", "sizeBytes": 5}})
+    );
     let sent = &srv.calls_of("t3_thread_send_attachments")[0].args;
     assert_eq!(sent["threadId"], "th9");
     assert_eq!(sent["attachments"][0]["id"], "A1");
     // an absolute uploadUrl is used as is
-    srv.reply("t3_attachment_prepare_upload", json!({"attachmentId": "A2", "uploadUrl": format!("{}/abs/A2", srv.origin())}));
+    srv.reply(
+        "t3_attachment_prepare_upload",
+        json!({"attachmentId": "A2", "uploadUrl": format!("{}/abs/A2", srv.origin())}),
+    );
     assert_eq!(up.prepare_upload("file", "n", "text/plain", 1).unwrap().url, format!("{}/abs/A2", srv.origin()));
     // send_text's arguments
     srv.reply("t3_thread_send", json!({}));
     up.send_text(Some("e1"), "th9", "yo").unwrap();
     let a = &srv.calls_of("t3_thread_send")[0].args;
-    assert_eq!(Value::Object(a.clone()), json!({"environmentId": "e1", "threadId": "th9", "message": "yo", "mode": "auto"}));
+    assert_eq!(
+        Value::Object(a.clone()),
+        json!({"environmentId": "e1", "threadId": "th9", "message": "yo", "mode": "auto"})
+    );
     up.send_text(None, "th9", "local").unwrap();
     let a = &srv.calls_of("t3_thread_send")[1].args;
     assert_eq!(Value::Object(a.clone()), json!({"threadId": "th9", "message": "local", "mode": "auto"}));

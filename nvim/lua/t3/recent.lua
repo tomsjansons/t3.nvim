@@ -22,8 +22,13 @@ end
 --- Put env + project first (once), keeping R.MAX.
 function R.add(env, project)
   local root = project.workspaceRoot
-  local entry = { env = env.id, env_label = env.label, project = project.id,
-                  title = project.title or project.id, root = type(root) == "string" and root or nil }
+  local entry = {
+    env = env.id,
+    env_label = env.label,
+    project = project.id,
+    title = project.title or project.id,
+    root = type(root) == "string" and root or nil,
+  }
   local list = { entry }
   for _, r in ipairs(R.load()) do
     if #list >= R.MAX then break end

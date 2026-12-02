@@ -56,4 +56,3 @@ pub fn nvim_rtp() -> String {
     }
     concat!(env!("CARGO_MANIFEST_DIR"), "/../../nvim").into()
 }
-

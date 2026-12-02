@@ -14,7 +14,7 @@ local reply = require("t3.reply")
 
 local M = {}
 
-local chats = {}  -- buffer number (transcript or input) -> chat
+local chats = {} -- buffer number (transcript or input) -> chat
 local by_key = {} -- key -> chat
 
 --- The t3code-nvim binary: $T3CODE_NVIM_BIN, the repo's release build, its debug build, or `t3code-nvim` on PATH.
@@ -27,7 +27,9 @@ local function conn()
   if listening ~= c then
     listening = c
     c:on_status(function()
-      for _, chat in pairs(by_key) do chat_mod.redraw_bars(chat) end
+      for _, chat in pairs(by_key) do
+        chat_mod.redraw_bars(chat)
+      end
     end)
     -- messages about no thread shown here (login, machines, other threads)
     c:on("info", function(p)
@@ -38,9 +40,12 @@ local function conn()
         pcall(vim.ui.open, url)
       end
     end)
-    c:on("error", function(p)
-      vim.notify("t3: " .. proto.message_for({ kind = p.code, message = p.msg, tool = p.tool }), vim.log.levels.ERROR)
-    end)
+    c:on(
+      "error",
+      function(p)
+        vim.notify("t3: " .. proto.message_for({ kind = p.code, message = p.msg, tool = p.tool }), vim.log.levels.ERROR)
+      end
+    )
   end
   return c
 end
@@ -68,7 +73,8 @@ local function local_env(c, cb)
     local function finish(v, e)
       if done then return end
       done = true
-      off_envs(); off_err()
+      off_envs()
+      off_err()
       c:request("list.unsub", nil, function() end)
       cb(v, e)
     end
@@ -79,10 +85,15 @@ local function local_env(c, cb)
     off_err = c:on("error", function(p)
       if p.code == "need_login" or p.code == "transport" then finish(nil, { kind = p.code, message = p.msg }) end
     end)
-    c:request("list.sub", { all = false }, function(e) if e then finish(nil, e) end end)
-    vim.defer_fn(function()
-      finish(nil, { kind = "transport", message = "the daemon doesn't know this machine yet (is T3 running?)" })
-    end, 10000)
+    c:request("list.sub", { all = false }, function(e)
+      if e then finish(nil, e) end
+    end)
+    vim.defer_fn(
+      function()
+        finish(nil, { kind = "transport", message = "the daemon doesn't know this machine yet (is T3 running?)" })
+      end,
+      10000
+    )
   end)
 end
 
@@ -90,9 +101,7 @@ local function subscribe(chat)
   by_key[chat.key] = chat
   pcall(vim.api.nvim_buf_set_name, chat.ibuf, "t3-reply://" .. chat.key)
   require("t3.unsent").restore(chat)
-  chat.client:open(chat.key, { history = 60 }, function(method, ev)
-    chat_mod.on_event(chat, method, ev)
-  end)
+  chat.client:open(chat.key, { history = 60 }, function(method, ev) chat_mod.on_event(chat, method, ev) end)
 end
 
 --- Show a chat in `win` (default: the current one), its reply below.
@@ -118,7 +127,9 @@ local function discard(chat, other)
   for _, w in ipairs(vim.fn.win_findbuf(chat.ibuf)) do
     if #vim.api.nvim_list_wins() > 1 then pcall(vim.api.nvim_win_close, w, true) end
   end
-  for _, w in ipairs(vim.fn.win_findbuf(chat.tbuf)) do pcall(vim.api.nvim_win_set_buf, w, other.tbuf) end
+  for _, w in ipairs(vim.fn.win_findbuf(chat.tbuf)) do
+    pcall(vim.api.nvim_win_set_buf, w, other.tbuf)
+  end
   for _, b in ipairs({ chat.ibuf, chat.tbuf }) do
     if vim.api.nvim_buf_is_valid(b) then pcall(vim.api.nvim_buf_delete, b, { force = true }) end
   end
@@ -205,10 +216,10 @@ function M.open(opts)
   if type(opts) == "string" then opts = { thread = opts } end
   local env, thread = opts.env, opts.thread
   if env == "" then env = nil end
-  if opts.key then env, thread = proto.split_key(opts.key) end
-  if not thread or thread == "" then
-    return vim.notify("t3: which thread?", vim.log.levels.ERROR)
+  if opts.key then
+    env, thread = proto.split_key(opts.key)
   end
+  if not thread or thread == "" then return vim.notify("t3: which thread?", vim.log.levels.ERROR) end
   local key = env and proto.key(env, thread) or nil
   local existing = key and by_key[key]
   if alive(existing) then
@@ -230,9 +241,7 @@ function M.open(opts)
     subscribe(chat)
   else
     local_env(c, function(id, err)
-      if not id then
-        return vim.notify("t3: " .. proto.message_for(err), vim.log.levels.ERROR)
-      end
+      if not id then return vim.notify("t3: " .. proto.message_for(err), vim.log.levels.ERROR) end
       if chat.closed then return end
       local k = proto.key(id, thread)
       local other = by_key[k]
@@ -269,9 +278,7 @@ function M.attach(path)
   local chat = current_or_draft()
   if not chat then return end
   path = vim.fn.fnamemodify(vim.fn.expand(path), ":p")
-  if vim.fn.filereadable(path) == 0 then
-    return vim.notify("t3: no such file: " .. path, vim.log.levels.ERROR)
-  end
+  if vim.fn.filereadable(path) == 0 then return vim.notify("t3: no such file: " .. path, vim.log.levels.ERROR) end
   reply.add_attachment(chat, path)
 end
 
@@ -296,7 +303,11 @@ function M.command(name, chat)
   if not chat then return end
   if name == "open" then
     local link = chat.meta and chat.meta.link
-    if link and link:match("^https?://") then vim.ui.open(link) else vim.notify("t3: no web link", vim.log.levels.WARN) end
+    if link and link:match("^https?://") then
+      vim.ui.open(link)
+    else
+      vim.notify("t3: no web link", vim.log.levels.WARN)
+    end
     return
   end
   if not chat.key then return vim.notify("t3: not connected to the thread yet", vim.log.levels.WARN) end
@@ -397,9 +408,7 @@ end
 --- The T3 app (t3.app): the thread list, a chat and its reply in one tab. opts: { main? }
 --- (`main`, or $T3CODE_NVIM_ROLE=main: this Neovim is the daemon's `main` client, the T3 tab's, and
 --- the app takes the whole tab).
-function M.app(opts)
-  return require("t3.app").start(opts)
-end
+function M.app(opts) return require("t3.app").start(opts) end
 
 M._chats = function() return by_key end
 

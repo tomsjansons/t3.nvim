@@ -9,22 +9,32 @@ local I = {}
 
 local IMG_LINE = "^%s*!%[(.-)%]%((.-)%)%s*$"
 local ns = vim.api.nvim_create_namespace("t3_images")
-local cache = {}   -- path -> { id, w, h }  (transmitted images)
-local placed = {}  -- image id -> true      (current placements)
+local cache = {} -- path -> { id, w, h }  (transmitted images)
+local placed = {} -- image id -> true      (current placements)
 local next_id = 7300
 local pending = false
 
 -- cell size in pixels, to keep aspect ratio; override with vim.g.t3_cell = { w, h }
-local function cell() local c = vim.g.t3_cell or { 9, 19 }; return c[1], c[2] end
+local function cell()
+  local c = vim.g.t3_cell or { 9, 19 }
+  return c[1], c[2]
+end
 local MAX_ROWS, MAX_COLS = 18, 100
 
 local function send(s)
-  if vim.api.nvim_ui_send then pcall(vim.api.nvim_ui_send, s) else pcall(vim.api.nvim_chan_send, 2, s) end
+  if vim.api.nvim_ui_send then
+    pcall(vim.api.nvim_ui_send, s)
+  else
+    pcall(vim.api.nvim_chan_send, 2, s)
+  end
 end
 
 local function png_size(data)
   if data:sub(1, 8) ~= "\137PNG\r\n\26\n" then return nil end
-  local function u32(i) local a, b, c, d = data:byte(i, i + 3); return ((a * 256 + b) * 256 + c) * 256 + d end
+  local function u32(i)
+    local a, b, c, d = data:byte(i, i + 3)
+    return ((a * 256 + b) * 256 + c) * 256 + d
+  end
   return u32(17), u32(21)
 end
 
@@ -99,7 +109,9 @@ local function reserve(buf)
       if img then
         local _, rows = cells(img, width)
         local blank = {}
-        for _ = 1, rows do table.insert(blank, { { " ", "Normal" } }) end
+        for _ = 1, rows do
+          table.insert(blank, { { " ", "Normal" } })
+        end
         vim.api.nvim_buf_set_extmark(buf, ns, lnum - 1, 0, { virt_lines = blank, id = lnum })
       end
     end
@@ -107,13 +119,15 @@ local function reserve(buf)
 end
 
 local attached = {} -- buf -> true (transcripts with images on)
-local dirty = {}    -- buf -> true (space to reserve again once it has a window)
+local dirty = {} -- buf -> true (space to reserve again once it has a window)
 
 --- Delete all placements and place the images that are fully visible, in every attached
 --- transcript at once: placing one buffer alone would delete the others' images.
 local function place()
   local out = { "\0277" } -- save cursor
-  for id in pairs(placed) do out[#out + 1] = string.format("\27_Ga=d,d=i,i=%d,q=2\27\\", id) end
+  for id in pairs(placed) do
+    out[#out + 1] = string.format("\27_Ga=d,d=i,i=%d,q=2\27\\", id)
+  end
   placed = {}
   for buf in pairs(attached) do
     for _, win in ipairs(vim.fn.win_findbuf(buf)) do
@@ -130,8 +144,15 @@ local function place()
           local cols, rows = cells(img, width)
           local pos = vim.fn.screenpos(win, lnum, 1)
           if pos.row > 0 and pos.row + rows <= bottom then
-            out[#out + 1] = string.format("\27[%d;%dH\27_Ga=p,i=%d,p=%d,c=%d,r=%d,C=1,q=2\27\\",
-              pos.row + 1, pos.col, img.id, win, cols, rows)
+            out[#out + 1] = string.format(
+              "\27[%d;%dH\27_Ga=p,i=%d,p=%d,c=%d,r=%d,C=1,q=2\27\\",
+              pos.row + 1,
+              pos.col,
+              img.id,
+              win,
+              cols,
+              rows
+            )
             placed[img.id] = true
           end
         end
@@ -166,12 +187,17 @@ end
 function I.attach(buf)
   attached[buf], dirty[buf] = true, true
   local group = vim.api.nvim_create_augroup("t3_images_" .. buf, { clear = true })
-  vim.api.nvim_create_autocmd({ "WinScrolled", "WinEnter", "BufWinEnter", "FocusGained" },
-    { group = group, callback = function() I.refresh(buf) end })
-  vim.api.nvim_create_autocmd({ "VimResized", "WinResized" },
-    { group = group, callback = function() I.refresh(buf, true) end })
+  vim.api.nvim_create_autocmd(
+    { "WinScrolled", "WinEnter", "BufWinEnter", "FocusGained" },
+    { group = group, callback = function() I.refresh(buf) end }
+  )
+  vim.api.nvim_create_autocmd(
+    { "VimResized", "WinResized" },
+    { group = group, callback = function() I.refresh(buf, true) end }
+  )
   vim.api.nvim_create_autocmd("BufWipeout", {
-    group = group, buffer = buf,
+    group = group,
+    buffer = buf,
     callback = function()
       attached[buf], dirty[buf] = nil, nil
       vim.schedule(function() I.refresh(buf) end) -- its placements go with the next place()

@@ -7,13 +7,13 @@ use crate::Hub;
 use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{json, Value};
 use t3code_nvim_model::list::is_snoozed;
+use t3code_nvim_model::requests::{request_ids, request_questions};
 use t3code_nvim_model::snooze::{parse_span, resolve_all};
 use t3code_nvim_model::text::one_line;
-use t3code_nvim_model::requests::{request_ids, request_questions};
 use t3code_nvim_model::{obj, Get, Obj, ThreadKey};
 use t3code_nvim_proto::event::PendingRequest;
-use t3code_nvim_proto::request::{Launch, Role, Send, Snooze, SnoozeWhen, Viewing};
 use t3code_nvim_proto::request::MAX_FILES;
+use t3code_nvim_proto::request::{Launch, Role, Send, Snooze, SnoozeWhen, Viewing};
 use t3code_nvim_proto::response::{Launched, Projects, SnoozeChoice, SnoozeChoices, Status, Welcome, CUSTOM, UNSNOOZE};
 use t3code_nvim_proto::{ErrorKind, FileRef, ProtoError, Request, PROTOCOL_VERSION};
 
@@ -34,7 +34,8 @@ fn iso(t: DateTime<Utc>) -> String {
 }
 
 /// What a mode refusal means for the user.
-const MODE_HINT: &str = " (t3code-nvim's sign-in allows less than this thread's mode: run `t3code-nvim login`, pick Full access)";
+const MODE_HINT: &str =
+    " (t3code-nvim's sign-in allows less than this thread's mode: run `t3code-nvim login`, pick Full access)";
 
 impl<Tz: TimeZone> Hub<Tz> {
     pub(crate) fn request(&mut self, reply: Reply, req: Request) {
@@ -46,7 +47,12 @@ impl<Tz: TimeZone> Hub<Tz> {
         }
         match req {
             Request::Hello(h) => {
-                let w = Welcome { version: self.cfg.version.clone(), protocol: PROTOCOL_VERSION, pid: self.cfg.pid, exe: self.cfg.exe.clone() };
+                let w = Welcome {
+                    version: self.cfg.version.clone(),
+                    protocol: PROTOCOL_VERSION,
+                    pid: self.cfg.pid,
+                    exe: self.cfg.exe.clone(),
+                };
                 self.reply_with(&reply, &w);
                 let pane_key = h.key.clone().filter(|_| h.role == Role::Pane);
                 if let Some(k) = &pane_key {
@@ -76,9 +82,15 @@ impl<Tz: TimeZone> Hub<Tz> {
                 self.request_call(reply, p.key.env(), "t3_thread_interrupt", args, TIMEOUT, then);
             }
             Request::Retitle(p) => {
-                let args = json!({"action": "regenerate_title", "environmentId": p.key.env(), "threadId": p.key.thread()});
+                let args =
+                    json!({"action": "regenerate_title", "environmentId": p.key.env(), "threadId": p.key.thread()});
                 let env = p.key.env().to_string();
-                let then = Then::Ack { key: Some(p.key.clone()), info: Some("regenerating the title".into()), refetch: Some(env), bump: false };
+                let then = Then::Ack {
+                    key: Some(p.key.clone()),
+                    info: Some("regenerating the title".into()),
+                    refetch: Some(env),
+                    bump: false,
+                };
                 self.request_call(reply, p.key.env(), "t3_thread_update", args, TIMEOUT, then);
             }
             Request::Settle(p) => {
@@ -213,7 +225,11 @@ impl<Tz: TimeZone> Hub<Tz> {
             choices.push(SnoozeChoice { id: UNSNOOZE.into(), label: "Unsnooze".into(), until: None });
         }
         for r in resolve_all(&self.presets, &local) {
-            choices.push(SnoozeChoice { id: r.id, label: format!("{}  {}", r.label, r.when_label), until: Some(r.until) });
+            choices.push(SnoozeChoice {
+                id: r.id,
+                label: format!("{}  {}", r.label, r.when_label),
+                until: Some(r.until),
+            });
         }
         choices.push(SnoozeChoice { id: CUSTOM.into(), label: "Custom: hours…".into(), until: None });
         self.reply_with(&reply, &SnoozeChoices { choices });
@@ -259,7 +275,11 @@ impl<Tz: TimeZone> Hub<Tz> {
         }
         let env = self.env_of(&p.env);
         let msg = p.message;
-        let title = if msg.trim().is_empty() { "New thread".to_string() } else { one_line(msg.trim().lines().next().unwrap_or(""), 60) };
+        let title = if msg.trim().is_empty() {
+            "New thread".to_string()
+        } else {
+            one_line(msg.trim().lines().next().unwrap_or(""), 60)
+        };
         let mut args = json!({"environmentId": list_env_arg(&env), "projectId": p.project, "message": msg.clone(),
                               "title": title, "generateTitle": true});
         if let Some(id) = p.client_request_id.filter(|id| !id.is_empty()) {
@@ -272,7 +292,8 @@ impl<Tz: TimeZone> Hub<Tz> {
             let mut recent: Vec<&Obj> = poll.map(|e| e.rows.iter().collect()).unwrap_or_default();
             recent.sort_by(|a, b| b.st("updatedAt").cmp(a.st("updatedAt")));
             if let Some(last) = recent.iter().find(|t| t.s("model").is_some()) {
-                args["modelSelection"] = json!({"instanceId": last.get("providerInstanceId"), "model": last.st("model")});
+                args["modelSelection"] =
+                    json!({"instanceId": last.get("providerInstanceId"), "model": last.st("model")});
             }
         }
         if !p.files.is_empty() {
@@ -287,7 +308,13 @@ impl<Tz: TimeZone> Hub<Tz> {
 
     /// A launch answered with the new thread's id: answer the client, fetch the list again.
     /// With files: remember the images sent with the first message, and say where they went.
-    pub(crate) fn launched(&mut self, reply: Reply, env: String, tid: String, sent: Option<(String, Vec<String>, String)>) {
+    pub(crate) fn launched(
+        &mut self,
+        reply: Reply,
+        env: String,
+        tid: String,
+        sent: Option<(String, Vec<String>, String)>,
+    ) {
         match ThreadKey::new(env.clone(), tid) {
             Ok(key) => {
                 if let Some((message, files, note)) = sent {
@@ -377,7 +404,14 @@ impl<Tz: TimeZone> Hub<Tz> {
                 } else {
                     let e = self.env_of(&env);
                     let args = json!({"environmentId": list_env_arg(&e), "cursor": cursor, "limit": 100});
-                    self.request_call(reply, &env.clone(), "t3_project_list", args, TIMEOUT, Then::Projects { env, acc });
+                    self.request_call(
+                        reply,
+                        &env.clone(),
+                        "t3_project_list",
+                        args,
+                        TIMEOUT,
+                        Then::Projects { env, acc },
+                    );
                 }
             }
             Then::Launch { env } => {
@@ -393,7 +427,8 @@ impl<Tz: TimeZone> Hub<Tz> {
     fn next_question(&mut self, reply: Reply, key: ThreadKey, mut rest: Vec<String>, done: Vec<PendingRequest>) {
         match rest.pop() {
             Some(rid) => {
-                let args = json!({"action": "read", "environmentId": key.env(), "threadId": key.thread(), "requestId": rid});
+                let args =
+                    json!({"action": "read", "environmentId": key.env(), "threadId": key.thread(), "requestId": rid});
                 let then = Then::QuestionsRead { key: key.clone(), current: rid, rest, done };
                 self.request_call(reply, key.env(), "t3_pending_request", args, TIMEOUT, then);
             }

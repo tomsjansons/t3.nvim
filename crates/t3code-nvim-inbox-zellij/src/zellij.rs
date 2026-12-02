@@ -94,7 +94,8 @@ impl Inbox for ZellijInbox {
         let Some(rx) = self.rx.take() else { return };
         let _ = self.tx.send(Msg::Start(events));
         let (opts, tx, watcher) = (self.opts.clone(), self.tx.clone(), self.watcher.clone());
-        let spawned = std::thread::Builder::new().name("t3code-nvim-inbox".into()).spawn(move || worker(opts, rx, tx, watcher));
+        let spawned =
+            std::thread::Builder::new().name("t3code-nvim-inbox".into()).spawn(move || worker(opts, rx, tx, watcher));
         if let Err(e) = spawned {
             (self.opts.log)(&format!("inbox: could not start: {e}"));
         }
@@ -130,7 +131,8 @@ fn worker(opts: ZellijOpts, rx: Receiver<Msg>, tx: Sender<Msg>, watcher: Arc<Wat
     let (run_tx, run_rx) = channel::<(String, Action)>();
     {
         let (opts, tx) = (opts.clone(), tx.clone());
-        let _ = std::thread::Builder::new().name("t3code-nvim-inbox-run".into()).spawn(move || runner(opts, run_rx, tx));
+        let _ =
+            std::thread::Builder::new().name("t3code-nvim-inbox-run".into()).spawn(move || runner(opts, run_rx, tx));
     }
     let mut session: Option<String> = None;
     loop {
@@ -230,13 +232,26 @@ fn runner(opts: ZellijOpts, rx: Receiver<(String, Action)>, tx: Sender<Msg>) {
         let mut c = zellij_cmd(&opts, &session);
         match &a {
             Action::Spawn { key, tab, name } => {
-                c.args(["run", "--stacked", "--no-focus", "--close-on-exit", "--tab-id", &tab.to_string(), "--name", name, "--"])
-                    .args(&opts.notify_cmd)
-                    .arg(key.to_string());
+                c.args([
+                    "run",
+                    "--stacked",
+                    "--no-focus",
+                    "--close-on-exit",
+                    "--tab-id",
+                    &tab.to_string(),
+                    "--name",
+                    name,
+                    "--",
+                ])
+                .args(&opts.notify_cmd)
+                .arg(key.to_string());
                 let res = run(c, opts.timeout);
                 let pane = res.as_ref().ok().and_then(|o| parse_created(o));
                 if pane.is_none() {
-                    (opts.log)(&format!("inbox: zellij run for {key}: {}", res.err().unwrap_or_else(|| "no pane id".into())));
+                    (opts.log)(&format!(
+                        "inbox: zellij run for {key}: {}",
+                        res.err().unwrap_or_else(|| "no pane id".into())
+                    ));
                 }
                 let _ = tx.send(Msg::In(Input::Spawned(key.clone(), pane)));
                 continue;
@@ -281,7 +296,9 @@ impl Watcher {
         };
         let Some(session) = session else { return };
         let (me, opts) = (self.clone(), opts.clone());
-        let _ = std::thread::Builder::new().name("t3code-nvim-inbox-events".into()).spawn(move || me.run(opts, session, gen, tx));
+        let _ = std::thread::Builder::new()
+            .name("t3code-nvim-inbox-events".into())
+            .spawn(move || me.run(opts, session, gen, tx));
     }
 
     fn current(&self, gen: u64) -> bool {
@@ -416,7 +433,12 @@ esac
         assert!(got.contains(&InboxEvent::Visibility { pane_id: 0, active: false }), "{got:?}");
         inbox.seen(&key);
         let calls_file = dir.join("calls");
-        let want = ["ignore-pane-output -p terminal_7", "focus-pane-id terminal_1", "focus-pane-id terminal_0", "mark-pane-seen -p terminal_7"];
+        let want = [
+            "ignore-pane-output -p terminal_7",
+            "focus-pane-id terminal_1",
+            "focus-pane-id terminal_0",
+            "mark-pane-seen -p terminal_7",
+        ];
         let until = Instant::now() + Duration::from_secs(5);
         let mut calls = String::new();
         while Instant::now() < until {

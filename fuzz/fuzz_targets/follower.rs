@@ -41,7 +41,8 @@ fuzz_target!(|data: &[u8]| {
                 let n = b.next().unwrap_or(0) % 8;
                 let mut items = vec![];
                 for _ in 0..n {
-                    let (id, pos, kind) = (b.next().unwrap_or(0) % 16, b.next().unwrap_or(0) % 64, b.next().unwrap_or(0));
+                    let (id, pos, kind) =
+                        (b.next().unwrap_or(0) % 16, b.next().unwrap_or(0) % 64, b.next().unwrap_or(0));
                     let status = if kind & 1 == 0 { "completed" } else { "streaming" };
                     items.push(json!({"itemId": format!("i{id}"), "position": pos, "type": TYPES[(kind >> 1) as usize % 4], "status": status}));
                 }

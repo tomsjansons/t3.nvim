@@ -10,9 +10,14 @@ local C = {}
 C.IMG_LINE = "^%s*!%[(.-)%]%((.-)%)%s*$" -- ![name](path): attachments in the reply, images in the transcript
 
 local STATE_HL = {
-  needs_you = "DiagnosticWarn", limited = "DiagnosticWarn", failed = "DiagnosticError",
-  done = "DiagnosticOk", running = "DiagnosticInfo", waiting = "DiagnosticInfo",
-  idle = "Comment", settled = "Comment",
+  needs_you = "DiagnosticWarn",
+  limited = "DiagnosticWarn",
+  failed = "DiagnosticError",
+  done = "DiagnosticOk",
+  running = "DiagnosticInfo",
+  waiting = "DiagnosticInfo",
+  idle = "Comment",
+  settled = "Comment",
 }
 
 C.STATE_HL = STATE_HL
@@ -32,9 +37,16 @@ function C.winbar(chat)
   local detail = (st.detail and st.detail ~= "") and ("  %#Comment#" .. esc(st.detail)) or ""
   local conn = chat.client and chat.client:status_text() or ""
   conn = conn ~= "" and ("%#DiagnosticWarn# " .. esc(conn) .. " %*") or ""
-  return string.format("%s%%#%s# %s %s %%* %%#Title#%s%%*%%#Comment#%s%%*%s", conn,
-    STATE_HL[st.state or "idle"] or "Comment", st.glyph or "○", esc(st.label or "…"),
-    esc(meta.title or "T3"), esc(where), detail)
+  return string.format(
+    "%s%%#%s# %s %s %%* %%#Title#%s%%*%%#Comment#%s%%*%s",
+    conn,
+    STATE_HL[st.state or "idle"] or "Comment",
+    st.glyph or "○",
+    esc(st.label or "…"),
+    esc(meta.title or "T3"),
+    esc(where),
+    detail
+  )
 end
 
 C.REPLY_BAR = "%#Comment# reply · :w send · :T3Answer · :T3Stop · :T3Settle · :T3Open%*"
@@ -53,7 +65,9 @@ function C.redraw_bars(chat)
 end
 
 local function has_image(lines)
-  for _, l in ipairs(lines) do if l:match(C.IMG_LINE) then return true end end
+  for _, l in ipairs(lines) do
+    if l:match(C.IMG_LINE) then return true end
+  end
   return false
 end
 
@@ -75,7 +89,9 @@ function C.append(chat, lines)
   vim.api.nvim_buf_set_lines(buf, empty and 0 or -1, -1, false, lines)
   vim.bo[buf].modifiable = false
   local last = vim.api.nvim_buf_line_count(buf)
-  for _, win in ipairs(follow) do vim.api.nvim_win_set_cursor(win, { last, 0 }) end
+  for _, win in ipairs(follow) do
+    vim.api.nvim_win_set_cursor(win, { last, 0 })
+  end
   -- new image lines need space reserved; any append can move the visible ones
   refresh_images(chat, has_image(lines))
 end
@@ -86,12 +102,16 @@ function C.prepend(chat, lines)
   if #lines == 0 or not vim.api.nvim_buf_is_valid(buf) then return end
   local empty = vim.api.nvim_buf_line_count(buf) == 1 and vim.api.nvim_buf_get_lines(buf, 0, 1, false)[1] == ""
   local views = {}
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do views[win] = vim.api.nvim_win_get_cursor(win) end
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    views[win] = vim.api.nvim_win_get_cursor(win)
+  end
   vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, empty and -1 or 0, false, lines)
   vim.bo[buf].modifiable = false
   if not empty then
-    for win, cur in pairs(views) do pcall(vim.api.nvim_win_set_cursor, win, { cur[1] + #lines, cur[2] }) end
+    for win, cur in pairs(views) do
+      pcall(vim.api.nvim_win_set_cursor, win, { cur[1] + #lines, cur[2] })
+    end
   end
   refresh_images(chat, has_image(lines))
 end
@@ -160,7 +180,9 @@ function C.set_verbose(chat, on)
   if not vim.api.nvim_buf_is_valid(buf) then return end
   local count = vim.api.nvim_buf_line_count(buf)
   local cursors = {}
-  for _, win in ipairs(vim.fn.win_findbuf(buf)) do cursors[win] = vim.api.nvim_win_get_cursor(win) end
+  for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+    cursors[win] = vim.api.nvim_win_get_cursor(win)
+  end
   vim.bo[buf].modifiable = true
   vim.api.nvim_buf_set_lines(buf, 0, -1, false, #lines > 0 and lines or { "" })
   vim.bo[buf].modifiable = false
@@ -238,8 +260,14 @@ end
 
 --- The transcript window's options.
 function C.setup_win(win)
-  for opt, v in pairs({ wrap = true, linebreak = true, number = false, relativenumber = false,
-                         signcolumn = "no", foldenable = false }) do
+  for opt, v in pairs({
+    wrap = true,
+    linebreak = true,
+    number = false,
+    relativenumber = false,
+    signcolumn = "no",
+    foldenable = false,
+  }) do
     vim.wo[win][opt] = v
   end
 end

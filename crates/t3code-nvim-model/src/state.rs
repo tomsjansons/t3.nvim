@@ -285,7 +285,10 @@ mod tests {
     #[test]
     fn waiting_is_not_needs_you() {
         // 0.1.13: turn ended, a background task is pending
-        assert_eq!(t(json!({"status": "waiting", "pendingBackgroundTasks": [{}], "blockedOnThreadWait": false})), State::Waiting);
+        assert_eq!(
+            t(json!({"status": "waiting", "pendingBackgroundTasks": [{}], "blockedOnThreadWait": false})),
+            State::Waiting
+        );
         assert_eq!(t(json!({"status": "waiting"})), State::Waiting);
         assert_eq!(t(json!({"status": "waiting", "pendingRequestCount": 1})), State::NeedsYou);
         assert_eq!(t(json!({"status": "running", "pendingRequestCount": 2})), State::NeedsYou);
@@ -336,7 +339,8 @@ mod tests {
 
     #[test]
     fn tails() {
-        let wait = json!({"type": "mcp_tool_call", "text": "{\"toolName\":\"t3_background_wait\",\"matched\":[\"x\"]}"});
+        let wait =
+            json!({"type": "mcp_tool_call", "text": "{\"toolName\":\"t3_background_wait\",\"matched\":[\"x\"]}"});
         let wait_done = json!({"type": "mcp_tool_call", "text": "t3_background_wait {\"waiting\": false}"});
         let thread_wait = json!({"type": "dynamic_tool", "title": "t3_thread_wait"});
         let stop = json!({"type": "notification", "text": "task stopped"});
@@ -356,7 +360,9 @@ mod tests {
         assert!(row(json!({"status": "completed", "updatedAt": "2026-01-09T00:00:00Z"})));
         assert!(!row(json!({"status": "completed", "updatedAt": "2026-01-01T00:00:00Z"})));
         assert!(!row(json!({"status": "running", "updatedAt": "2026-01-09T00:00:00Z"})));
-        assert!(!row(json!({"status": "completed", "updatedAt": "2026-01-09T00:00:00Z", "pendingBackgroundTasks": []})));
+        assert!(!row(
+            json!({"status": "completed", "updatedAt": "2026-01-09T00:00:00Z", "pendingBackgroundTasks": []})
+        ));
         assert!(!row(json!({"status": "completed"})));
     }
 
@@ -380,8 +386,14 @@ mod tests {
             any::<i64>().prop_map(|n| Value::from(n.to_string())), // stringified numbers
             Just(Value::from("1")),
             prop_oneof![
-                Just("waiting"), Just("running"), Just("queued"), Just("failed"), Just("completed"),
-                Just("limited"), Just("idle"), Just("cancelled")
+                Just("waiting"),
+                Just("running"),
+                Just("queued"),
+                Just("failed"),
+                Just("completed"),
+                Just("limited"),
+                Just("idle"),
+                Just("cancelled")
             ]
             .prop_map(Value::from),
         ];
@@ -396,10 +408,18 @@ mod tests {
 
     fn arb_row() -> impl Strategy<Value = Obj> {
         let keys = prop_oneof![
-            Just("status"), Just("pendingRequestCount"), Just("settled"), Just("archived"),
-            Just("pendingBackgroundTasks"), Just("blockedOnThreadWait"), Just("_tail"), Just("updatedAt"), Just("other")
+            Just("status"),
+            Just("pendingRequestCount"),
+            Just("settled"),
+            Just("archived"),
+            Just("pendingBackgroundTasks"),
+            Just("blockedOnThreadWait"),
+            Just("_tail"),
+            Just("updatedAt"),
+            Just("other")
         ];
-        prop::collection::vec((keys, arb_json()), 0..8).prop_map(|kv| kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+        prop::collection::vec((keys, arb_json()), 0..8)
+            .prop_map(|kv| kv.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     }
 
     proptest! {

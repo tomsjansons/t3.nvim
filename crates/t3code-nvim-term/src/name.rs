@@ -40,7 +40,11 @@ pub fn session_name(prefix: &str, machine: &str, tag: &str) -> String {
     let prefix = normalize_prefix(prefix);
     let tag = {
         let t = sanitize(tag);
-        if t.is_empty() { "x".to_string() } else { t }
+        if t.is_empty() {
+            "x".to_string()
+        } else {
+            t
+        }
     };
     // room left for the machine: prefix + machine + "-" + tag
     let room = MAX_SESSION_NAME.saturating_sub(prefix.len() + 1 + tag.len());

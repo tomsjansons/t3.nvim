@@ -52,7 +52,11 @@ fn serve(mut s: TcpStream, reqs: &Mutex<Vec<(String, Value)>>, others: &Mutex<Ve
         }
         let head = String::from_utf8_lossy(&head).to_lowercase();
         let ok = head.contains(&format!("authorization: bearer {}", GOOD.to_lowercase()));
-        let (status, body) = if ok { ("200 OK", json!({"ticket": "tkt", "expiresAt": "x"}).to_string()) } else { ("401 Unauthorized", "{}".to_string()) };
+        let (status, body) = if ok {
+            ("200 OK", json!({"ticket": "tkt", "expiresAt": "x"}).to_string())
+        } else {
+            ("401 Unauthorized", "{}".to_string())
+        };
         let _ = write!(s, "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
         return;
     }

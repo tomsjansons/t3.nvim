@@ -24,7 +24,9 @@ T.after_each = function()
     end
   end
   client.set(nil)
-  for _, p in ipairs(procs) do pcall(p.kill, p, 15) end
+  for _, p in ipairs(procs) do
+    pcall(p.kill, p, 15)
+  end
   procs = {}
 end
 
@@ -37,9 +39,18 @@ end
 local function write_world(path, items, status)
   local world = {
     env = "L",
-    threads = { { threadId = "t1", title = "e2e thread", status = status or "completed",
-                  latestRunId = status == "running" and "r2" or "r1",
-                  updatedAt = iso_now(), pendingBackgroundTasks = false, projectId = "p1", itemCount = #items } },
+    threads = {
+      {
+        threadId = "t1",
+        title = "e2e thread",
+        status = status or "completed",
+        latestRunId = status == "running" and "r2" or "r1",
+        updatedAt = iso_now(),
+        pendingBackgroundTasks = false,
+        projectId = "p1",
+        itemCount = #items,
+      },
+    },
     items = { t1 = items },
   }
   vim.fn.writefile({ vim.json.encode(world) }, path)
@@ -58,7 +69,9 @@ local function start(items, status)
   local origin
   local fake = vim.system({ FAKE, "--token", "tok-e2e", "--world", env.world, "--log", env.calls }, {
     stdin = true,
-    stdout = function(_, data) if data and not origin then origin = data:match("(http://%S+)") end end,
+    stdout = function(_, data)
+      if data and not origin then origin = data:match("(http://%S+)") end
+    end,
   })
   table.insert(procs, fake)
   T.wait(function() return origin end, "the fake's origin")
@@ -67,11 +80,19 @@ local function start(items, status)
     os.remove(env.sock .. ".probe")
     local d = vim.system({ BIN, "serve", "--foreground", "--socket", env.sock }, {
       env = {
-        T3CODE_NVIM_TEST = "1", T3CODE_NVIM_SERVER_URL = origin, T3CODE_NVIM_TOKEN_FILE = dir .. "/token", T3CODE_NVIM_CACHE_DIR = dir .. "/cache",
-        T3CODE_NVIM_T3_SETTINGS = dir .. "/settings.json", T3CODE_NVIM_HOSTS_FILE = dir .. "/hosts.json",
-        T3CODE_NVIM_SPOOL_DIR = dir .. "/spool", T3CODE_NVIM_SOCKET = env.sock, T3CODE_NVIM_CONFIG = dir .. "/t3code-nvim.toml",
+        T3CODE_NVIM_TEST = "1",
+        T3CODE_NVIM_SERVER_URL = origin,
+        T3CODE_NVIM_TOKEN_FILE = dir .. "/token",
+        T3CODE_NVIM_CACHE_DIR = dir .. "/cache",
+        T3CODE_NVIM_T3_SETTINGS = dir .. "/settings.json",
+        T3CODE_NVIM_HOSTS_FILE = dir .. "/hosts.json",
+        T3CODE_NVIM_SPOOL_DIR = dir .. "/spool",
+        T3CODE_NVIM_SOCKET = env.sock,
+        T3CODE_NVIM_CONFIG = dir .. "/t3code-nvim.toml",
       },
-      stderr = function(_, data) if data then env.log = (env.log or "") .. data end end,
+      stderr = function(_, data)
+        if data then env.log = (env.log or "") .. data end
+      end,
     })
     table.insert(procs, d)
     return d
@@ -85,7 +106,9 @@ end
 
 local function count(chat, text)
   local n = 0
-  for _, l in ipairs(T.lines(chat.tbuf)) do if l:find(text, 1, true) then n = n + 1 end end
+  for _, l in ipairs(T.lines(chat.tbuf)) do
+    if l:find(text, 1, true) then n = n + 1 end
+  end
   return n
 end
 
@@ -119,7 +142,9 @@ T.test("the thread's notifier pane gets the turn's escapes from the real daemon"
   T.wait(function() return count(chat, "hi there") > 0 end, "the transcript", 15000)
   local out = ""
   local pane = vim.system({ BIN, "notify-pane", "L:t1", "--socket", env.sock }, {
-    stdout = function(_, data) if data then out = out .. data end end,
+    stdout = function(_, data)
+      if data then out = out .. data end
+    end,
   })
   table.insert(procs, pane)
   T.wait(function() return out:find("connected", 1, true) end, "the pane to connect", 10000)
@@ -145,7 +170,18 @@ T.test("the daemon dies and comes back: the chat reconnects and replays once", f
   write_world(env.world, items)
   env.d = env.daemon()
   local ok = vim.wait(20000, function() return count(chat, "said while it was down") > 0 end, 50)
-  if not ok then error("no replay: " .. chat.client.state .. " " .. tostring(chat.client.msg) .. "\n" .. (env.log or "") .. vim.inspect(notes) .. vim.inspect(T.lines(chat.tbuf))) end
+  if not ok then
+    error(
+      "no replay: "
+        .. chat.client.state
+        .. " "
+        .. tostring(chat.client.msg)
+        .. "\n"
+        .. (env.log or "")
+        .. vim.inspect(notes)
+        .. vim.inspect(T.lines(chat.tbuf))
+    )
+  end
   T.eq(chat.client.state, "up")
   T.eq(count(chat, "hi there"), 1, "replayed, not doubled: " .. vim.inspect(T.lines(chat.tbuf)))
   T.eq(count(chat, "hello from e2e"), 1)

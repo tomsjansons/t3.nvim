@@ -80,9 +80,12 @@ mod diff;
 mod journal;
 mod policy;
 
-pub use classify::{pr_evidence, DefaultClassifier, SettleClassifier, PrEvidence, PrState, SettleCtx, SettleFact, AUTO_MERGE_WINDOW, BY_US_WINDOW};
+pub use classify::{
+    pr_evidence, DefaultClassifier, PrEvidence, PrState, SettleClassifier, SettleCtx, SettleFact, AUTO_MERGE_WINDOW,
+    BY_US_WINDOW,
+};
 pub use diff::{diff, idle_for};
-pub use journal::{ActionJournal, JournalEntry, Issued};
+pub use journal::{ActionJournal, Issued, JournalEntry};
 pub use policy::{merge_actions, Action, DefaultPolicy, LifecyclePolicy, Resource, ThreadView, Verb};
 
 use chrono::{DateTime, Utc};

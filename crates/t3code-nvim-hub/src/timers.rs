@@ -101,9 +101,9 @@ impl<Tz: TimeZone> Hub<Tz> {
                 self.parked_deadline(),
                 self.readopt_deadline(),
             ]
-                .into_iter()
-                .flatten()
-                .min()
+            .into_iter()
+            .flatten()
+            .min()
         };
         let Some(at) = next else { return };
         if self.timers.scheduled != Some(at) {

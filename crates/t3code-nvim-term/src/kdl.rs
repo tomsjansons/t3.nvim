@@ -141,7 +141,8 @@ fn scan(text: &str, node: &str, strip: bool) -> (String, usize) {
             if c.get(i + 1 + hashes) == Some(&'"') {
                 let close: Vec<char> = std::iter::once('"').chain(std::iter::repeat_n('#', hashes)).collect();
                 let body = i + 2 + hashes;
-                let end = (body..c.len()).find(|&j| c[j..].starts_with(&close)).map(|j| j + close.len()).unwrap_or(c.len());
+                let end =
+                    (body..c.len()).find(|&j| c[j..].starts_with(&close)).map(|j| j + close.len()).unwrap_or(c.len());
                 emit(&mut out, skipping, &c[i..end]);
                 i = end;
                 continue;
@@ -192,7 +193,10 @@ mod tests {
         let user = "default_shell \"zsh\"\nkeybinds {\n    normal {\n        bind \"Alt 1\" { GoToTab 1; }\n    }\n}\ntheme \"x\"\n";
         let c = session_config(Some(user), "/c/t3@box-1.sh", "t3@box-1", "L:t1");
         assert!(!c.contains("default_shell \"zsh\""), "{c}");
-        assert!(c.contains("keybinds {\n    normal {\n        bind \"Alt 1\" { GoToTab 1; }\n    }\n}\ntheme \"x\"\n"), "{c}");
+        assert!(
+            c.contains("keybinds {\n    normal {\n        bind \"Alt 1\" { GoToTab 1; }\n    }\n}\ntheme \"x\"\n"),
+            "{c}"
+        );
         assert!(c.ends_with("default_shell \"/c/t3@box-1.sh\"\n"), "{c}");
         assert_eq!(count_top_level(&c, DS), 1);
     }
@@ -201,7 +205,10 @@ mod tests {
     fn nested_and_commented_ones_stay() {
         let user = "layout {\n    default_shell \"fish\"\n}\n// default_shell \"bash\"\n/* {\n*/\n/-default_shell \"x\"\ndefault_shell \"zsh\"\n";
         let s = strip_top_level(user, DS);
-        assert_eq!(s, "layout {\n    default_shell \"fish\"\n}\n// default_shell \"bash\"\n/* {\n*/\n/-default_shell \"x\"\n");
+        assert_eq!(
+            s,
+            "layout {\n    default_shell \"fish\"\n}\n// default_shell \"bash\"\n/* {\n*/\n/-default_shell \"x\"\n"
+        );
         assert_eq!(count_top_level(user, DS), 1, "slashdashed and nested ones don't count");
     }
 
@@ -238,7 +245,10 @@ mod tests {
     fn no_user_config_and_odd_names() {
         let c = session_config(None, "/s \"q\".sh", "t3@x-1", "L:t\nx");
         assert!(c.ends_with("default_shell \"/s \\\"q\\\".sh\"\n"), "{c}");
-        assert!(c.starts_with("// t3code-nvim terminal session t3@x-1 for L:t x:"), "the key stays in its comment: {c}");
+        assert!(
+            c.starts_with("// t3code-nvim terminal session t3@x-1 for L:t x:"),
+            "the key stays in its comment: {c}"
+        );
     }
 
     #[test]

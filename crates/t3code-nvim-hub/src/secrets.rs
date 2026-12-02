@@ -54,12 +54,23 @@ impl<Tz: TimeZone> Hub<Tz> {
         self.op(op, Call::Secret { reply, key: p.key, item_id: p.item_id, answer: Some(done) });
     }
 
-    pub(crate) fn secret_done(&mut self, reply: Reply, key: ThreadKey, item_id: String, answer: Option<&'static str>, result: Result<String, ErrorInfo>) {
+    pub(crate) fn secret_done(
+        &mut self,
+        reply: Reply,
+        key: ThreadKey,
+        item_id: String,
+        answer: Option<&'static str>,
+        result: Result<String, ErrorInfo>,
+    ) {
         let result = match result {
             Ok(r) => r,
             Err(e) => {
                 // answered elsewhere meanwhile, or its run ended: it isn't open any more
-                if e.kind == ErrorKind::T3 && (e.message.contains("already answered") || e.message.contains("no longer exists") || e.message.contains("has stopped")) {
+                if e.kind == ErrorKind::T3
+                    && (e.message.contains("already answered")
+                        || e.message.contains("no longer exists")
+                        || e.message.contains("has stopped"))
+                {
                     self.forget_secret(&key, &item_id);
                 }
                 return self.reply_err(&reply, e.to_proto());
@@ -73,7 +84,9 @@ impl<Tz: TimeZone> Hub<Tz> {
                     }
                     self.reply_with(&reply, &card)
                 }
-                Err(e) => self.reply_err(&reply, ProtoError::t3("orchestration.getTurnItem", format!("secret card: {e}"))),
+                Err(e) => {
+                    self.reply_err(&reply, ProtoError::t3("orchestration.getTurnItem", format!("secret card: {e}")))
+                }
             },
             Some(done) => {
                 self.forget_secret(&key, &item_id);
