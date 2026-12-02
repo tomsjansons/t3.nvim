@@ -45,17 +45,21 @@ fn two_clients_share_one_follower_and_replay() {
     h.connect(2, Role::Aux);
     let e1 = events_to(&open(&mut h, 1, None), 1);
     assert!(matches!(&e1[0], Event::Reset(r) if r.key == Some(key("L", "t1"))));
-    assert!(e1.iter().any(|e| matches!(e, Event::Meta(m) if m.title.as_deref() == Some("title t1") && m.machine == "here")));
+    assert!(e1
+        .iter()
+        .any(|e| matches!(e, Event::Meta(m) if m.title.as_deref() == Some("title t1") && m.machine == "here")));
     let lines = appended(&e1, &key("L", "t1"));
     assert!(lines.iter().any(|l| l.contains("hello")) && lines.iter().any(|l| l.contains("hi there")), "{lines:?}");
     assert!(e1.iter().any(|e| matches!(e, Event::State(s) if s.state == State::Done)));
-    let reads_before = h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_read")).count();
+    let reads_before =
+        h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_read")).count();
 
     let eff2 = open(&mut h, 2, None);
     let e2 = events_to(&eff2, 2);
     // the second client gets the same chat from the backlog, with the same seqs, no new reads
     assert_eq!(e2[1..], e1[1..]);
-    let reads_after = h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_read")).count();
+    let reads_after =
+        h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_read")).count();
     assert_eq!(reads_before, reads_after);
     assert_eq!(h.hub.followed(), vec![key("L", "t1")]);
 }
@@ -119,7 +123,9 @@ fn stale_read_after_close_and_reopen_is_dropped() {
     assert!(h.hub.followed().is_empty());
     h.req_json(1, "thread.open", json!({"key": "L:t1"}));
     // the old read comes back now, with something new in it: dropped
-    let res = obj(json!({"thread": row("t1", "running", "r9", t0()), "items": [item("z", 5, "assistant_message", "STALE")], "hasMore": false}));
+    let res = obj(
+        json!({"thread": row("t1", "running", "r9", t0()), "items": [item("z", 5, "assistant_message", "STALE")], "hasMore": false}),
+    );
     let eff = h.reply(old.corr, Ok(res));
     assert!(frames_to(&eff, 1).is_empty(), "{eff:?}");
     let e = events_to(&h.serve(), 1);
@@ -133,7 +139,10 @@ fn queue_overflow_drops_streams_and_resets() {
         c.queue.frames = 6;
     });
     h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
-    h.t3.items.insert(key("L", "t1"), (0..20).map(|i| item(&format!("i{i}"), i, "assistant_message", &format!("msg {i}"))).collect());
+    h.t3.items.insert(
+        key("L", "t1"),
+        (0..20).map(|i| item(&format!("i{i}"), i, "assistant_message", &format!("msg {i}"))).collect(),
+    );
     h.envs(vec![local()]);
     h.serve();
     h.connect(1, Role::Main);
@@ -243,7 +252,10 @@ fn escapes_wait_for_the_new_pane() {
         _ => None,
     });
     let entry = entry.unwrap();
-    assert_eq!((entry.state, entry.machine.as_deref(), entry.tag.as_str()), (State::Running, None, key("L", "t1").tag().as_str()));
+    assert_eq!(
+        (entry.state, entry.machine.as_deref(), entry.tag.as_str()),
+        (State::Running, None, key("L", "t1").tag().as_str())
+    );
     assert_eq!(h.hub.osc_pending(&key("L", "t1")), 1);
     // the pane made for it says hello: what waited goes out to it
     let eff = h.connect_with(2, Role::Pane, Some(key("L", "t1")), Some(5));
@@ -349,16 +361,24 @@ fn send_with_files_goes_through_ops() {
             _ => None,
         })
         .unwrap();
-    assert!(matches!(&op, Op::SendWithFiles { env, thread_id, text, files } if env.local && thread_id == "t1" && text == "look" && files.len() == 1));
+    assert!(
+        matches!(&op, Op::SendWithFiles { env, thread_id, text, files } if env.local && thread_id == "t1" && text == "look" && files.len() == 1)
+    );
     assert!(replies_to(&eff, 1).is_empty(), "answered when done");
     let eff = h.input(InputKind::OpsResult { corr, result: Ok("sent with 1 attachment(s)".into()), files: vec![] });
     let evs = events_to(&eff, 1);
-    assert!(evs.iter().any(|e| matches!(e, Event::Info(m) if m.msg == "sent with 1 attachment(s)" && m.key == Some(key("L", "t1")))));
+    assert!(evs
+        .iter()
+        .any(|e| matches!(e, Event::Info(m) if m.msg == "sent with 1 attachment(s)" && m.key == Some(key("L", "t1")))));
     assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
     // failures answer with the kind
     let eff = h.req_json(1, "send", json!({"key": "L:t1", "text": "x", "files": [{"path": "/nope"}]}));
     let corr = eff.iter().find_map(|e| if let Effect::Ops { corr, .. } = e { Some(*corr) } else { None }).unwrap();
-    let eff = h.input(InputKind::OpsResult { corr, result: Err(t3code_nvim_hub::ErrorInfo::new(ErrorKind::NotFound, "/nope: no such file")), files: vec![] });
+    let eff = h.input(InputKind::OpsResult {
+        corr,
+        result: Err(t3code_nvim_hub::ErrorInfo::new(ErrorKind::NotFound, "/nope: no such file")),
+        files: vec![],
+    });
     let r = replies_to(&eff, 1);
     assert_eq!(r[0].as_ref().unwrap_err().data.as_ref().unwrap()["kind"], "not_found");
 }
@@ -389,7 +409,16 @@ fn settle_is_journaled_and_kills_the_term_session() {
     let mut eff = h.reply(call.corr, Ok(obj(json!({}))));
     assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
     eff.extend(h.serve());
-    let life: Vec<_> = eff.iter().filter_map(|e| if let Effect::Lifecycle { key, actions } = e { Some((key.clone(), actions.clone())) } else { None }).collect();
+    let life: Vec<_> = eff
+        .iter()
+        .filter_map(|e| {
+            if let Effect::Lifecycle { key, actions } = e {
+                Some((key.clone(), actions.clone()))
+            } else {
+                None
+            }
+        })
+        .collect();
     assert_eq!(life, vec![(key("L", "t1"), vec![Action { resource: Resource::TermSession, verb: Verb::Kill }])]);
     assert!(inbox(&eff).contains(&"retire L:t1".to_string()), "{:?}", inbox(&eff));
 }
@@ -408,7 +437,10 @@ fn a_settle_elsewhere_keeps_the_term_session() {
     }
     h.advance(3);
     let eff = h.serve();
-    let life: Vec<_> = eff.iter().filter_map(|e| if let Effect::Lifecycle { actions, .. } = e { Some(actions.clone()) } else { None }).collect();
+    let life: Vec<_> = eff
+        .iter()
+        .filter_map(|e| if let Effect::Lifecycle { actions, .. } = e { Some(actions.clone()) } else { None })
+        .collect();
     assert_eq!(life, vec![vec![Action { resource: Resource::TermSession, verb: Verb::Keep }]]);
 }
 
@@ -435,7 +467,8 @@ fn partial_listings_never_report_gone() {
     h.connect(1, Role::Main);
     h.req_json(1, "list.sub", json!({}));
     let eff = h.serve();
-    let envs: Vec<_> = events_to(&eff, 1).into_iter().filter_map(|e| if let Event::Envs(e) = e { Some(e) } else { None }).collect();
+    let envs: Vec<_> =
+        events_to(&eff, 1).into_iter().filter_map(|e| if let Event::Envs(e) = e { Some(e) } else { None }).collect();
     let r = envs.last().unwrap().envs.iter().find(|e| e.id == "R").unwrap().clone();
     assert!(r.legacy && r.skipped == 1, "{r:?}");
     // t1 goes missing from a listing that skipped a thread: proves nothing, so no Gone
@@ -460,7 +493,10 @@ fn a_deleted_thread_is_gone_after_asking() {
     assert!(!eff.iter().any(|e| matches!(e, Effect::Lifecycle { .. })));
     h.advance(3);
     let eff = h.serve();
-    let life: Vec<_> = eff.iter().filter_map(|e| if let Effect::Lifecycle { actions, .. } = e { Some(actions.clone()) } else { None }).collect();
+    let life: Vec<_> = eff
+        .iter()
+        .filter_map(|e| if let Effect::Lifecycle { actions, .. } = e { Some(actions.clone()) } else { None })
+        .collect();
     assert_eq!(life, vec![vec![Action { resource: Resource::TermSession, verb: Verb::Kill }]]);
     assert!(inbox(&eff).contains(&"retire L:t1".to_string()));
 }
@@ -476,7 +512,12 @@ fn a_failing_confirm_is_not_gone() {
         h.advance(3);
         let mut eff = h.serve_except("t3_thread_read");
         let c = h.take("t3_thread_read");
-        let e = t3code_nvim_hub::ErrorInfo { kind: ErrorKind::T3, tool: Some("t3_thread_read".into()), message: "boom".into(), mismatch: false };
+        let e = t3code_nvim_hub::ErrorInfo {
+            kind: ErrorKind::T3,
+            tool: Some("t3_thread_read".into()),
+            message: "boom".into(),
+            mismatch: false,
+        };
         eff.extend(h.reply(c.corr, Err(e)));
         assert!(!eff.iter().any(|e| matches!(e, Effect::Lifecycle { .. })));
     }
@@ -525,7 +566,8 @@ fn a_running_threads_question_lists_as_needs_you() {
             .collect()
     };
     assert_eq!(state(&events_to(&h.req_json(1, "list.sub", json!({})), 1)), ["running"]);
-    let reads = |h: &H| h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_read")).count();
+    let reads =
+        |h: &H| h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_read")).count();
     // unchanged: the cached count, no new read
     let before = reads(&h);
     h.advance(3);
@@ -567,7 +609,13 @@ fn idle_shutdown_after_ten_minutes_without_clients() {
     h.connect(1, Role::Inbox);
     assert!(!h.advance(3600).iter().any(|e| matches!(e, Effect::Shutdown { .. })), "the inbox keeps it alive");
     h.gone(1);
-    let sched: Vec<_> = h.log.iter().rev().find_map(|e| if let Effect::ScheduleTick { at } = e { Some(*at) } else { None }).into_iter().collect();
+    let sched: Vec<_> = h
+        .log
+        .iter()
+        .rev()
+        .find_map(|e| if let Effect::ScheduleTick { at } = e { Some(*at) } else { None })
+        .into_iter()
+        .collect();
     assert_eq!(sched, vec![h.now + chrono::Duration::seconds(600)]);
     assert!(!h.advance(599).iter().any(|e| matches!(e, Effect::Shutdown { .. })));
     assert!(h.advance(1).contains(&Effect::Shutdown { graceful: true }));
@@ -586,7 +634,11 @@ fn stop_input_persists_and_shuts_down_once() {
 #[test]
 fn interactive_calls_use_the_interactive_lane() {
     let mut h = setup();
-    assert!(h.log.iter().filter_map(|e| if let Effect::CallT3 { tool, lane, .. } = e { Some((tool.clone(), *lane)) } else { None }).all(|(_, l)| l == Lane::Poll));
+    assert!(h
+        .log
+        .iter()
+        .filter_map(|e| if let Effect::CallT3 { tool, lane, .. } = e { Some((tool.clone(), *lane)) } else { None })
+        .all(|(_, l)| l == Lane::Poll));
     h.connect(1, Role::Main);
     for (m, p) in [
         ("send", json!({"key": "L:t1", "text": "hi"})),
@@ -599,7 +651,8 @@ fn interactive_calls_use_the_interactive_lane() {
         ("launch", json!({"env": "L", "project": "p1", "message": "go"})),
     ] {
         let eff = h.req_json(1, m, p);
-        let lanes: Vec<Lane> = eff.iter().filter_map(|e| if let Effect::CallT3 { lane, .. } = e { Some(*lane) } else { None }).collect();
+        let lanes: Vec<Lane> =
+            eff.iter().filter_map(|e| if let Effect::CallT3 { lane, .. } = e { Some(*lane) } else { None }).collect();
         assert_eq!(lanes, vec![Lane::Interactive], "{m}");
     }
     let send = h.log.iter().find_map(|e| match e {
@@ -642,7 +695,10 @@ fn list_sub_sends_full_then_deltas() {
     h.t3.threads.get_mut("L").unwrap().retain(|r| r["threadId"] != "t2");
     h.advance(3);
     let evs = events_to(&h.serve(), 1);
-    assert!(matches!(&evs[..], [Event::Threads(Threads::Delta(d))] if d.remove == vec![key("L", "t2")] && d.upsert.is_empty()), "{evs:?}");
+    assert!(
+        matches!(&evs[..], [Event::Threads(Threads::Delta(d))] if d.remove == vec![key("L", "t2")] && d.upsert.is_empty()),
+        "{evs:?}"
+    );
     // a machine error shows in envs
     h.t3.list_fails.insert("L".into(), t3code_nvim_hub::ErrorInfo::new(ErrorKind::Transport, "down"));
     h.advance(3);
@@ -653,7 +709,8 @@ fn list_sub_sends_full_then_deltas() {
 #[test]
 fn projects_are_cached_for_two_minutes() {
     let mut h = setup();
-    let count = |h: &H| h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_project_list")).count();
+    let count =
+        |h: &H| h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_project_list")).count();
     assert_eq!(count(&h), 1);
     for _ in 0..30 {
         h.advance(3);
@@ -672,7 +729,12 @@ fn remote_machines_poll_slower() {
     let mut h = H::new();
     h.envs(vec![local(), remote()]);
     h.serve();
-    let lists = |h: &H, env: &str| h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, env: en, .. } if tool == "t3_thread_list" && en == env)).count();
+    let lists = |h: &H, env: &str| {
+        h.log
+            .iter()
+            .filter(|e| matches!(e, Effect::CallT3 { tool, env: en, .. } if tool == "t3_thread_list" && en == env))
+            .count()
+    };
     for _ in 0..5 {
         h.advance(2);
         h.serve();
@@ -712,7 +774,12 @@ fn errors_carry_kind_and_tool() {
     h.connect(1, Role::Main);
     h.req_json(1, "send", json!({"key": "L:t1", "text": "hi"}));
     let c = h.take("t3_thread_send");
-    let e = t3code_nvim_hub::ErrorInfo { kind: ErrorKind::ModeDenied, tool: Some("t3_thread_send".into()), message: "This caller is limited to x".into(), mismatch: false };
+    let e = t3code_nvim_hub::ErrorInfo {
+        kind: ErrorKind::ModeDenied,
+        tool: Some("t3_thread_send".into()),
+        message: "This caller is limited to x".into(),
+        mismatch: false,
+    };
     let eff = h.reply(c.corr, Err(e));
     let r = replies_to(&eff, 1).remove(0).unwrap_err();
     assert_eq!(r.data.as_ref().unwrap()["kind"], "mode_denied");
@@ -729,15 +796,19 @@ fn hello_first_and_unknown_methods() {
     h.input(InputKind::ClientConnected { client: 1 });
     let eff = h.req_json(1, "status", json!({}));
     assert_eq!(replies_to(&eff, 1).remove(0).unwrap_err().data.unwrap()["kind"], "bad_request");
-    h.req(1, t3code_nvim_proto::Request::Hello(t3code_nvim_proto::Hello {
-        role: Role::Cli,
-        version: VERSION.into(),
-        protocol: t3code_nvim_proto::PROTOCOL_VERSION,
-        pid: 1,
-        zellij: None,
-        key: None,
-    }));
-    let frame = t3code_nvim_proto::Frame::Request { id: t3code_nvim_proto::Id::Num(99), method: "nope".into(), params: None };
+    h.req(
+        1,
+        t3code_nvim_proto::Request::Hello(t3code_nvim_proto::Hello {
+            role: Role::Cli,
+            version: VERSION.into(),
+            protocol: t3code_nvim_proto::PROTOCOL_VERSION,
+            pid: 1,
+            zellij: None,
+            key: None,
+        }),
+    );
+    let frame =
+        t3code_nvim_proto::Frame::Request { id: t3code_nvim_proto::Id::Num(99), method: "nope".into(), params: None };
     let eff = h.input(InputKind::ClientFrame { client: 1, frame });
     assert_eq!(replies_to(&eff, 1).remove(0).unwrap_err().code, t3code_nvim_proto::error::METHOD_NOT_FOUND);
     let eff = h.req_json(1, "status", json!({}));
@@ -798,9 +869,19 @@ fn launch_reuses_the_newest_model_and_titles_from_the_first_line() {
 fn launch_with_files_goes_through_ops_and_answers_with_the_key() {
     let mut h = setup();
     h.connect(1, Role::Main);
-    let eff = h.req_json(1, "launch", json!({"env": "L", "project": "p1", "message": "look at this", "files": [{"path": "/tmp/a.png"}]}));
-    assert!(!eff.iter().any(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_launch")), "the op launches");
-    let (corr, op) = eff.iter().find_map(|e| if let Effect::Ops { corr, op } = e { Some((*corr, op.clone())) } else { None }).unwrap();
+    let eff = h.req_json(
+        1,
+        "launch",
+        json!({"env": "L", "project": "p1", "message": "look at this", "files": [{"path": "/tmp/a.png"}]}),
+    );
+    assert!(
+        !eff.iter().any(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_launch")),
+        "the op launches"
+    );
+    let (corr, op) = eff
+        .iter()
+        .find_map(|e| if let Effect::Ops { corr, op } = e { Some((*corr, op.clone())) } else { None })
+        .unwrap();
     match &op {
         Op::LaunchWithFiles { env, args, files } => {
             assert!(env.local);
@@ -815,11 +896,19 @@ fn launch_with_files_goes_through_ops_and_answers_with_the_key() {
     let eff = h.input(InputKind::OpsResult { corr, result: Ok("t9".into()), files: vec!["/tmp/a.png".into()] });
     assert_eq!(replies_to(&eff, 1), vec![Ok(json!({"key": "L:t9"}))]);
     assert!(events_to(&eff, 1).iter().any(|e| matches!(e, Event::Info(m) if m.msg == "started with 1 file(s)")));
-    assert!(eff.iter().any(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_list")), "the list is fetched again");
+    assert!(
+        eff.iter().any(|e| matches!(e, Effect::CallT3 { tool, .. } if tool == "t3_thread_list")),
+        "the list is fetched again"
+    );
     // a failure answers with its kind, and nothing was launched
-    let eff = h.req_json(1, "launch", json!({"env": "L", "project": "p1", "message": "m", "files": [{"path": "/nope"}]}));
+    let eff =
+        h.req_json(1, "launch", json!({"env": "L", "project": "p1", "message": "m", "files": [{"path": "/nope"}]}));
     let corr = eff.iter().find_map(|e| if let Effect::Ops { corr, .. } = e { Some(*corr) } else { None }).unwrap();
-    let eff = h.input(InputKind::OpsResult { corr, result: Err(t3code_nvim_hub::ErrorInfo::new(ErrorKind::NotFound, "no such file: /nope")), files: vec![] });
+    let eff = h.input(InputKind::OpsResult {
+        corr,
+        result: Err(t3code_nvim_hub::ErrorInfo::new(ErrorKind::NotFound, "no such file: /nope")),
+        files: vec![],
+    });
     assert!(replies_to(&eff, 1).remove(0).is_err());
 }
 
@@ -831,7 +920,17 @@ fn list_sub_again_refetches_every_machine() {
     let eff = h.envs(vec![local(), remote()]);
     // before the first listing comes back, a machine is loading
     let st = |eff: &[Effect]| -> Vec<(String, bool)> {
-        events_to(eff, 1).iter().filter_map(|e| if let Event::Envs(e) = e { Some(e.envs.iter().map(|s| (s.id.clone(), s.loading)).collect::<Vec<_>>()) } else { None }).next_back().unwrap_or_default()
+        events_to(eff, 1)
+            .iter()
+            .filter_map(|e| {
+                if let Event::Envs(e) = e {
+                    Some(e.envs.iter().map(|s| (s.id.clone(), s.loading)).collect::<Vec<_>>())
+                } else {
+                    None
+                }
+            })
+            .next_back()
+            .unwrap_or_default()
     };
     drop(eff);
     h.connect(1, Role::Main);
@@ -843,8 +942,12 @@ fn list_sub_again_refetches_every_machine() {
     // the first list.sub doesn't refetch; another one from the same client does, every machine
     let eff = h.req_json(1, "list.sub", json!({}));
     assert!(matches!(events_to(&eff, 1).first(), Some(Event::Threads(Threads::Full { .. }))));
-    let envs: std::collections::BTreeSet<String> =
-        h.pending.iter().filter(|c| c.tool == "t3_thread_list" || c.tool == "t3_project_list").map(|c| c.env.clone()).collect();
+    let envs: std::collections::BTreeSet<String> = h
+        .pending
+        .iter()
+        .filter(|c| c.tool == "t3_thread_list" || c.tool == "t3_project_list")
+        .map(|c| c.env.clone())
+        .collect();
     assert_eq!(envs.into_iter().collect::<Vec<_>>(), ["L", "R"]);
 }
 
@@ -858,13 +961,18 @@ fn launch_passes_the_clients_request_id_and_refuses_too_many_files() {
     assert!(h.take("t3_thread_launch").args.get("clientRequestId").is_none());
     // with files the op gets it in its launch arguments
     let eff = h.req_json(1, "launch", json!({"env": "L", "project": "p1", "message": "go", "client_request_id": "nv-2", "files": [{"path": "/a.png"}]}));
-    let (corr, op) = eff.iter().find_map(|e| if let Effect::Ops { corr, op } = e { Some((*corr, op.clone())) } else { None }).unwrap();
+    let (corr, op) = eff
+        .iter()
+        .find_map(|e| if let Effect::Ops { corr, op } = e { Some((*corr, op.clone())) } else { None })
+        .unwrap();
     assert!(matches!(&op, Op::LaunchWithFiles { args, .. } if args["clientRequestId"] == "nv-2"));
     // the op's note says where the files went
     let out = json!({"threadId": "t7", "note": "started; 1 file(s) copied to box:/tmp/t3code-nvim"}).to_string();
     let eff = h.input(InputKind::OpsResult { corr, result: Ok(out), files: vec!["/a.png".into()] });
     assert_eq!(replies_to(&eff, 1), vec![Ok(json!({"key": "L:t7"}))]);
-    assert!(events_to(&eff, 1).iter().any(|e| matches!(e, Event::Info(m) if m.msg == "started; 1 file(s) copied to box:/tmp/t3code-nvim")));
+    assert!(events_to(&eff, 1)
+        .iter()
+        .any(|e| matches!(e, Event::Info(m) if m.msg == "started; 1 file(s) copied to box:/tmp/t3code-nvim")));
     // more than T3 takes: refused before anything is uploaded
     let nine: Vec<serde_json::Value> = (0..9).map(|i| json!({"path": format!("/f{i}")})).collect();
     for (m, p) in [
@@ -954,7 +1062,10 @@ fn closed_pane_is_untracked_until_the_next_turn() {
 fn thread_more_reads_before_the_start() {
     let mut h = H::new();
     h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
-    h.t3.items.insert(key("L", "t1"), (0..10).map(|i| item(&format!("i{i}"), i, "assistant_message", &format!("msg {i}"))).collect());
+    h.t3.items.insert(
+        key("L", "t1"),
+        (0..10).map(|i| item(&format!("i{i}"), i, "assistant_message", &format!("msg {i}"))).collect(),
+    );
     h.envs(vec![local()]);
     h.serve();
     h.connect(1, Role::Main);
@@ -997,7 +1108,6 @@ fn login_reports_the_url() {
     assert_eq!(replies_to(&eff, 1), vec![Ok(json!({}))]);
 }
 
-
 #[test]
 fn an_older_listing_does_not_undo_a_followers_newer_state() {
     let mut h = H::new();
@@ -1038,7 +1148,10 @@ fn follower_and_list_recover_after_a_dropped_result() {
     h.serve();
     let before = reads_of(&h, "t1");
     h.advance(80); // past timeout + grace
-    assert!(h.log.iter().any(|e| matches!(e, Effect::Send { client: 1, frame } if frame.method() == Some("error"))), "the chat hears about it");
+    assert!(
+        h.log.iter().any(|e| matches!(e, Effect::Send { client: 1, frame } if frame.method() == Some("error"))),
+        "the chat hears about it"
+    );
     // late answers are ignored
     let late = h.reply(read.corr, h.t3.answer(&read).unwrap());
     assert!(frames_to(&late, 1).is_empty());
@@ -1072,7 +1185,8 @@ fn ops_time_out_too() {
 fn sent_images_show_with_the_message_and_map_changes_rerender() {
     let mut h = setup();
     h.connect(1, Role::Main);
-    let eff = h.req_json(1, "send", json!({"key": "L:t1", "text": "look", "files": [{"data_b64": "AA==", "name": "p.png"}]}));
+    let eff =
+        h.req_json(1, "send", json!({"key": "L:t1", "text": "look", "files": [{"data_b64": "AA==", "name": "p.png"}]}));
     let corr = eff.iter().find_map(|e| if let Effect::Ops { corr, .. } = e { Some(*corr) } else { None }).unwrap();
     h.input(InputKind::OpsResult { corr, result: Ok("sent".into()), files: vec!["/spool/p.png".into()] });
     // the message comes back in the transcript: its image shows right away
@@ -1086,7 +1200,11 @@ fn sent_images_show_with_the_message_and_map_changes_rerender() {
     h.input(InputKind::ImageMap { map: json!({"by_text": {k: ["/pics/h.png"]}, "by_remote": {}}) });
     h.connect(2, Role::Aux);
     let e2 = events_to(&open(&mut h, 2, None), 2);
-    assert!(appended(&e2, &key("L", "t1")).contains(&"sent /pics/h.png".to_string()), "{:?}", appended(&e2, &key("L", "t1")));
+    assert!(
+        appended(&e2, &key("L", "t1")).contains(&"sent /pics/h.png".to_string()),
+        "{:?}",
+        appended(&e2, &key("L", "t1"))
+    );
 }
 
 #[test]
@@ -1175,7 +1293,10 @@ fn an_organize_shows_in_the_list_at_once() {
     let eff = h.reply(c.corr, Ok(obj(json!({}))));
     let evs = events_to(&eff, 1);
     // snoozed and done: hidden from the list right away (the refetch confirms it later)
-    assert!(evs.iter().any(|e| matches!(e, Event::Threads(Threads::Delta(d)) if d.remove == vec![key("L", "t1")])), "{evs:?}");
+    assert!(
+        evs.iter().any(|e| matches!(e, Event::Threads(Threads::Delta(d)) if d.remove == vec![key("L", "t1")])),
+        "{evs:?}"
+    );
 }
 
 #[test]
@@ -1207,14 +1328,17 @@ fn only_greeted_clients_keep_the_daemon_alive() {
 fn a_version_mismatch_can_still_shut_down() {
     let mut h = H::new();
     h.input(InputKind::ClientConnected { client: 1 });
-    let eff = h.req(1, t3code_nvim_proto::Request::Hello(t3code_nvim_proto::Hello {
-        role: Role::Cli,
-        version: "9.9.9".into(),
-        protocol: t3code_nvim_proto::PROTOCOL_VERSION,
-        pid: 1,
-        zellij: None,
-        key: None,
-    }));
+    let eff = h.req(
+        1,
+        t3code_nvim_proto::Request::Hello(t3code_nvim_proto::Hello {
+            role: Role::Cli,
+            version: "9.9.9".into(),
+            protocol: t3code_nvim_proto::PROTOCOL_VERSION,
+            pid: 1,
+            zellij: None,
+            key: None,
+        }),
+    );
     assert_eq!(replies_to(&eff, 1).remove(0).unwrap_err().data.unwrap()["kind"], "version");
     let eff = h.req_json(1, "list.sub", json!({}));
     assert_eq!(replies_to(&eff, 1).remove(0).unwrap_err().data.unwrap()["kind"], "version");
@@ -1237,7 +1361,14 @@ fn legacy_tails_are_read_once_per_update() {
     h.connect(1, Role::Main);
     h.req_json(1, "list.sub", json!({}));
     let eff = h.serve();
-    let tails = |h: &H| h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, args, .. } if tool == "t3_thread_read" && args["limit"] == 25)).count();
+    let tails = |h: &H| {
+        h.log
+            .iter()
+            .filter(
+                |e| matches!(e, Effect::CallT3 { tool, args, .. } if tool == "t3_thread_read" && args["limit"] == 25),
+            )
+            .count()
+    };
     assert_eq!(tails(&h), 1);
     let c = h.log.iter().find_map(|e| match e {
         Effect::CallT3 { args, .. } if args["limit"] == 25 => Some(args.clone()),
@@ -1304,7 +1435,12 @@ fn legacy_pages_split_around_a_bad_thread() {
 fn reasoning_is_always_sent() {
     let mut h = H::new();
     h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
-    h.t3.items.insert(key("L", "t1"), vec![json!({"itemId": "r", "position": 0, "type": "reasoning", "status": "completed", "text": "deep thoughts"})]);
+    h.t3.items.insert(
+        key("L", "t1"),
+        vec![
+            json!({"itemId": "r", "position": 0, "type": "reasoning", "status": "completed", "text": "deep thoughts"}),
+        ],
+    );
     h.envs(vec![local()]);
     h.serve();
     h.connect(1, Role::Main);
@@ -1320,7 +1456,10 @@ fn thread_more_stays_under_a_frame() {
     let mut h = H::new();
     h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
     let big = "x".repeat(20_000);
-    h.t3.items.insert(key("L", "t1"), (0..60).map(|i| item(&format!("i{i}"), i, "command_execution", &format!("{i} {big}"))).collect());
+    h.t3.items.insert(
+        key("L", "t1"),
+        (0..60).map(|i| item(&format!("i{i}"), i, "command_execution", &format!("{i} {big}"))).collect(),
+    );
     h.envs(vec![local()]);
     h.serve();
     h.connect(1, Role::Main);
@@ -1344,7 +1483,12 @@ fn settled_once_then_unsettle_clears_it() {
     let mut h = setup();
     h.connect(1, Role::Main);
     open(&mut h, 1, None);
-    let settled = |h: &H| h.log.iter().filter(|e| matches!(e, Effect::Send { client: 1, frame } if frame.method() == Some("settled"))).count();
+    let settled = |h: &H| {
+        h.log
+            .iter()
+            .filter(|e| matches!(e, Effect::Send { client: 1, frame } if frame.method() == Some("settled")))
+            .count()
+    };
     {
         let r = &mut h.t3.threads.get_mut("L").unwrap()[0];
         r.insert("settled".into(), true.into());
@@ -1400,7 +1544,11 @@ fn poll_errors_are_reported_first_and_every_twentieth() {
         let eff = h.serve();
         errors += events_to(&eff, 1).iter().filter(|e| matches!(e, Event::Error(m) if m.msg == "relay down")).count();
     }
-    let polls = h.log.iter().filter(|e| matches!(e, Effect::CallT3 { args, .. } if args["threadId"] == "t1" && args["limit"] == 100)).count();
+    let polls = h
+        .log
+        .iter()
+        .filter(|e| matches!(e, Effect::CallT3 { args, .. } if args["threadId"] == "t1" && args["limit"] == 100))
+        .count();
     assert!(polls >= 40, "{polls}");
     assert_eq!(errors, 3, "1st, 20th, 40th");
 }
@@ -1418,7 +1566,10 @@ fn a_deleted_thread_tells_its_chat_once_and_stops_reading() {
         gone.extend(events_to(&eff, 1).into_iter().filter(|e| matches!(e, Event::Error(_))));
     }
     assert_eq!(gone.len(), 1, "{gone:?}");
-    assert!(matches!(&gone[0], Event::Error(m) if m.code == Some(ErrorKind::NotFound) && m.key == Some(key("L", "t1"))), "{gone:?}");
+    assert!(
+        matches!(&gone[0], Event::Error(m) if m.code == Some(ErrorKind::NotFound) && m.key == Some(key("L", "t1"))),
+        "{gone:?}"
+    );
     let base = reads_of(&h, "t1");
     for _ in 0..10 {
         h.advance(3);
@@ -1456,7 +1607,10 @@ fn thread_more_on_an_older_server_goes_on_from_zero() {
     let mut h = H::new();
     h.t3.reject_minus_one = true;
     h.t3.threads.insert("L".into(), vec![row("t1", "completed", "r1", t0())]);
-    h.t3.items.insert(key("L", "t1"), (0..6).map(|i| item(&format!("i{i}"), i, "assistant_message", &format!("msg {i}"))).collect());
+    h.t3.items.insert(
+        key("L", "t1"),
+        (0..6).map(|i| item(&format!("i{i}"), i, "assistant_message", &format!("msg {i}"))).collect(),
+    );
     h.envs(vec![local()]);
     h.serve();
     h.connect(1, Role::Main);
@@ -1468,7 +1622,8 @@ fn thread_more_on_an_older_server_goes_on_from_zero() {
     let texts = more_texts(&r);
     assert!(texts.iter().any(|t| t == "msg 1") && texts.iter().any(|t| t == "msg 3"), "{texts:?}");
     assert_eq!(r["first"], 0, "nothing older left to read");
-    let minus: Vec<_> = h.log.iter().filter(|e| matches!(e, Effect::CallT3 { args, .. } if args["afterPosition"] == -1)).collect();
+    let minus: Vec<_> =
+        h.log.iter().filter(|e| matches!(e, Effect::CallT3 { args, .. } if args["afterPosition"] == -1)).collect();
     assert!(minus.len() <= 1, "tried -1 at most once: {minus:?}");
 }
 
@@ -1485,7 +1640,13 @@ fn requests_needing_the_environments_wait_for_them() {
     // requests that don't need it still answer at once
     assert_eq!(replies_to(&h.req_json(1, "status", json!({})), 1).len(), 1);
     let eff = h.envs(vec![local()]);
-    let op = eff.iter().find_map(|e| if let Effect::Ops { op: Op::SendWithFiles { env, .. }, .. } = e { Some(env.clone()) } else { None });
+    let op = eff.iter().find_map(|e| {
+        if let Effect::Ops { op: Op::SendWithFiles { env, .. }, .. } = e {
+            Some(env.clone())
+        } else {
+            None
+        }
+    });
     assert_eq!(op.map(|e| e.local), Some(true), "run once the list is in, as this machine");
 }
 
@@ -1634,14 +1795,16 @@ fn the_recipient_is_the_pane_in_the_inbox_session() {
     h.serve();
     // a leftover pane from another session first, then this session's
     h.input(InputKind::ClientConnected { client: 1 });
-    let hello = |pane: u32, sess: &str, key: Option<t3code_nvim_model::ThreadKey>, role: Role| t3code_nvim_proto::Request::Hello(t3code_nvim_proto::Hello {
-        role,
-        version: harness::VERSION.into(),
-        protocol: t3code_nvim_proto::PROTOCOL_VERSION,
-        pid: 1,
-        zellij: Some(t3code_nvim_proto::request::Zellij { session: sess.into(), pane_id: pane }),
-        key,
-    });
+    let hello = |pane: u32, sess: &str, key: Option<t3code_nvim_model::ThreadKey>, role: Role| {
+        t3code_nvim_proto::Request::Hello(t3code_nvim_proto::Hello {
+            role,
+            version: harness::VERSION.into(),
+            protocol: t3code_nvim_proto::PROTOCOL_VERSION,
+            pid: 1,
+            zellij: Some(t3code_nvim_proto::request::Zellij { session: sess.into(), pane_id: pane }),
+            key,
+        })
+    };
     h.req(1, hello(4, "old", Some(k.clone()), Role::Pane));
     h.input(InputKind::ClientConnected { client: 2 });
     h.req(2, hello(5, "s", Some(k.clone()), Role::Pane));
@@ -1676,7 +1839,9 @@ fn term_open_runs_the_host_and_names_the_session() {
     h.envs(vec![local()]);
     h.serve();
     // T3's list has no worktreePath: after the listing, each thread is read for it in the background
-    let reads = |h: &H, tid: &str| h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, args, lane: Lane::Poll, .. } if tool == "t3_thread_read" && args["threadId"] == tid)).count();
+    let reads = |h: &H, tid: &str| {
+        h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, args, lane: Lane::Poll, .. } if tool == "t3_thread_read" && args["threadId"] == tid)).count()
+    };
     assert_eq!((reads(&h, "t1"), reads(&h, "t2")), (1, 1));
     h.advance(3);
     h.serve();
@@ -1686,9 +1851,25 @@ fn term_open_runs_the_host_and_names_the_session() {
     h.req_json(1, "term.open", json!({"key": "L:t1", "ssh_auth_sock": "/run/agent"}));
     assert!(!h.pending.iter().any(|c| c.tool == "t3_thread_read"));
     let (corr, op) = h.ops.pop().expect("an op");
-    assert_eq!(op, Op::TermOpen { key: key("L", "t1"), env: local(), cwd: Some("/w/t1".into()), title: "title t1".into(), ssh_auth_sock: Some("/run/agent".into()) });
-    let eff = h.input(InputKind::OpsResult { corr, result: Ok(json!({"session": "t3@here-abc", "created": true}).to_string()), files: vec![] });
-    assert_eq!(replies_to(&eff, 1), vec![Ok(json!({"session": "t3@here-abc", "created": true, "attach": "zellij attach t3@here-abc"}))]);
+    assert_eq!(
+        op,
+        Op::TermOpen {
+            key: key("L", "t1"),
+            env: local(),
+            cwd: Some("/w/t1".into()),
+            title: "title t1".into(),
+            ssh_auth_sock: Some("/run/agent".into())
+        }
+    );
+    let eff = h.input(InputKind::OpsResult {
+        corr,
+        result: Ok(json!({"session": "t3@here-abc", "created": true}).to_string()),
+        files: vec![],
+    });
+    assert_eq!(
+        replies_to(&eff, 1),
+        vec![Ok(json!({"session": "t3@here-abc", "created": true, "attach": "zellij attach t3@here-abc"}))]
+    );
     // no worktree: the project root
     h.req_json(1, "term.open", json!({"key": "L:t2"}));
     let (_, op) = h.ops.pop().unwrap();
@@ -1718,38 +1899,54 @@ fn term_open_runs_the_host_and_names_the_session() {
     assert!(matches!(op, Op::TermOpen { cwd: Some(ref c), .. } if c == "/w/t3"), "{op:?}");
     // unknown threads and machines are errors
     let eff = h.req_json(1, "term.open", json!({"key": "X:t1"}));
-    assert!(matches!(&replies_to(&eff, 1)[..], [Err(e)] if e.message.contains("no machine")), "{:?}", replies_to(&eff, 1));
+    assert!(
+        matches!(&replies_to(&eff, 1)[..], [Err(e)] if e.message.contains("no machine")),
+        "{:?}",
+        replies_to(&eff, 1)
+    );
     h.req_json(1, "term.open", json!({"key": "L:nope"}));
     let eff = h.serve();
     assert!(matches!(&replies_to(&eff, 1)[..], [Err(_)]), "{:?}", replies_to(&eff, 1));
     // a failed open is the client's error
     h.req_json(1, "term.open", json!({"key": "L:t1"}));
     let (corr, _) = h.ops.pop().unwrap();
-    let eff = h.input(InputKind::OpsResult { corr, result: Err(ErrorInfo::new(ErrorKind::Transport, "zellij is not installed")), files: vec![] });
+    let eff = h.input(InputKind::OpsResult {
+        corr,
+        result: Err(ErrorInfo::new(ErrorKind::Transport, "zellij is not installed")),
+        files: vec![],
+    });
     assert!(matches!(&replies_to(&eff, 1)[..], [Err(e)] if e.message.contains("zellij")));
 }
 
 #[test]
 fn worktrees_are_read_in_the_background_a_few_at_a_time() {
     let mut h = H::new();
-    let rows: Vec<_> = (0..6).map(|i| row(&format!("t{i}"), "completed", "r1", t0() - chrono::Duration::seconds(i))).collect();
+    let rows: Vec<_> =
+        (0..6).map(|i| row(&format!("t{i}"), "completed", "r1", t0() - chrono::Duration::seconds(i))).collect();
     h.t3.threads.insert("L".into(), rows);
     h.envs(vec![local()]);
     h.serve_except("t3_thread_read");
     let out: Vec<_> = h.pending.iter().filter(|c| c.tool == "t3_thread_read").cloned().collect();
     assert_eq!(out.len(), 4, "{out:?}");
     assert!(out.iter().all(|c| c.lane == Lane::Poll));
-    assert_eq!(out.iter().map(|c| c.args["threadId"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>(), ["t0", "t1", "t2", "t3"], "newest first");
+    assert_eq!(
+        out.iter().map(|c| c.args["threadId"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>(),
+        ["t0", "t1", "t2", "t3"],
+        "newest first"
+    );
     // a failed read isn't tried again until the thread changes
     let c = h.take("t3_thread_read");
     h.reply(c.corr, Err(ErrorInfo::new(ErrorKind::Transport, "timeout")));
     h.serve();
-    let reads = |h: &H, tid: &str| h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, args, .. } if tool == "t3_thread_read" && args["threadId"] == tid)).count();
+    let reads = |h: &H, tid: &str| {
+        h.log.iter().filter(|e| matches!(e, Effect::CallT3 { tool, args, .. } if tool == "t3_thread_read" && args["threadId"] == tid)).count()
+    };
     assert_eq!((0..6).map(|i| reads(&h, &format!("t{i}"))).collect::<Vec<_>>(), [1; 6]);
     h.advance(3);
     h.serve();
     assert_eq!(reads(&h, "t0"), 1);
-    h.t3.threads.get_mut("L").unwrap()[0].insert("updatedAt".into(), (t0() + chrono::Duration::seconds(5)).to_rfc3339().into());
+    h.t3.threads.get_mut("L").unwrap()[0]
+        .insert("updatedAt".into(), (t0() + chrono::Duration::seconds(5)).to_rfc3339().into());
     h.advance(3);
     h.serve();
     assert_eq!(reads(&h, "t0"), 2);
@@ -1775,7 +1972,10 @@ fn an_opened_session_is_killed_by_our_settle() {
     }
     let mut eff = h.reply(call.corr, Ok(obj(json!({}))));
     eff.extend(h.serve());
-    let life: Vec<_> = eff.iter().filter_map(|e| if let Effect::Lifecycle { actions, .. } = e { Some(actions.clone()) } else { None }).collect();
+    let life: Vec<_> = eff
+        .iter()
+        .filter_map(|e| if let Effect::Lifecycle { actions, .. } = e { Some(actions.clone()) } else { None })
+        .collect();
     assert_eq!(life, vec![vec![Action { resource: Resource::TermSession, verb: Verb::Kill }]]);
 }
 
@@ -1823,7 +2023,11 @@ fn complete_lists_on_the_threads_machine_in_its_worktree() {
     h.req_json(1, "complete", json!({"key": "L:t1", "what": "commands"}));
     h.serve();
     let (corr, _) = h.ops.pop().unwrap();
-    let eff = h.input(InputKind::OpsResult { corr, result: Err(ErrorInfo::new(ErrorKind::Transport, "ssh: no route")), files: vec![] });
+    let eff = h.input(InputKind::OpsResult {
+        corr,
+        result: Err(ErrorInfo::new(ErrorKind::Transport, "ssh: no route")),
+        files: vec![],
+    });
     assert!(matches!(&replies_to(&eff, 1)[..], [Err(e)] if e.message.contains("no route")));
     let eff = h.req_json(1, "complete", json!({"key": "X:t1", "what": "files"}));
     assert!(matches!(&replies_to(&eff, 1)[..], [Err(e)] if e.message.contains("no machine")));
@@ -1833,8 +2037,10 @@ fn complete_lists_on_the_threads_machine_in_its_worktree() {
 fn follow_reads(h: &H, k: &str) -> usize {
     h.log
         .iter()
-        .filter(|e| matches!(e, Effect::CallT3 { tool, args, .. }
-            if tool == "t3_thread_read" && args["maxCharsPerItem"] == 20000 && args["threadId"] == k))
+        .filter(|e| {
+            matches!(e, Effect::CallT3 { tool, args, .. }
+            if tool == "t3_thread_read" && args["maxCharsPerItem"] == 20000 && args["threadId"] == k)
+        })
         .count()
 }
 
@@ -1853,7 +2059,10 @@ fn active_threads_are_followed_in_the_background() {
     let first = follow_reads(&h, "t1");
     assert!(first > 0);
     assert_eq!(follow_reads(&h, "t2"), 0);
-    assert!(h.log.iter().any(|e| matches!(e, Effect::CallT3 { lane: Lane::Poll, args, .. } if args["maxCharsPerItem"] == 20000)));
+    assert!(h
+        .log
+        .iter()
+        .any(|e| matches!(e, Effect::CallT3 { lane: Lane::Poll, args, .. } if args["maxCharsPerItem"] == 20000)));
 
     // nobody watches and the row is unchanged: no more reads, however many list polls
     for _ in 0..10 {
@@ -1924,20 +2133,28 @@ fn secret_setup() -> H {
         json!({"itemId": id, "position": pos, "type": "secret_request", "status": "waiting",
                "title": "GitHub token", "text": "Asked the user for GitHub token: pending.", "sourceThreadId": src})
     };
-    h.t3.items.insert(key("L", "t1"), vec![item("a", 0, "user_message", "deploy it"), card("s1", 1, "t1"), card("s2", 2, "sub-9")]);
+    h.t3.items.insert(
+        key("L", "t1"),
+        vec![item("a", 0, "user_message", "deploy it"), card("s1", 1, "t1"), card("s2", 2, "sub-9")],
+    );
     h.envs(vec![local()]);
     h.serve();
     h
 }
 
 fn the_op(eff: &[Effect]) -> (t3code_nvim_hub::Corr, Op) {
-    eff.iter().find_map(|e| if let Effect::Ops { corr, op } = e { Some((*corr, op.clone())) } else { None }).expect("an op")
+    eff.iter()
+        .find_map(|e| if let Effect::Ops { corr, op } = e { Some((*corr, op.clone())) } else { None })
+        .expect("an op")
 }
 
 fn questions(h: &mut H) -> t3code_nvim_proto::event::Questions {
     let mut eff = h.req_json(1, "questions", json!({"key": "L:t1"}));
     eff.extend(h.serve());
-    events_to(&eff, 1).into_iter().find_map(|e| if let Event::Questions(q) = e { Some(q) } else { None }).expect("questions")
+    events_to(&eff, 1)
+        .into_iter()
+        .find_map(|e| if let Event::Questions(q) = e { Some(q) } else { None })
+        .expect("questions")
 }
 
 #[test]
@@ -1946,7 +2163,8 @@ fn questions_list_the_open_secret_cards() {
     h.connect(1, Role::Main);
     open(&mut h, 1, None);
     let q = questions(&mut h);
-    let got: Vec<_> = q.secrets.iter().map(|s| (s.item_id.as_str(), s.thread_id.as_str(), s.label.as_deref())).collect();
+    let got: Vec<_> =
+        q.secrets.iter().map(|s| (s.item_id.as_str(), s.thread_id.as_str(), s.label.as_deref())).collect();
     assert_eq!(got, [("s1", "t1", Some("GitHub token")), ("s2", "sub-9", Some("GitHub token"))]);
     // answered elsewhere: once the transcript shows it final, it isn't listed
     h.t3.items.get_mut(&key("L", "t1")).unwrap()[1]["status"] = "completed".into();
@@ -1964,16 +2182,23 @@ fn secret_cards_are_read_and_answered_through_ops() {
     let eff = h.req_json(1, "secret.card", json!({"key": "L:t1", "item_id": "s1", "thread_id": "t1"}));
     let (corr, op) = the_op(&eff);
     assert_eq!(op, Op::SecretCard { thread_id: "t1".into(), item_id: "s1".into() });
-    let card = json!({"item_id": "s1", "thread_id": "t1", "label": "GitHub token", "reason": "to push", "status": "pending"});
+    let card =
+        json!({"item_id": "s1", "thread_id": "t1", "label": "GitHub token", "reason": "to push", "status": "pending"});
     let eff = h.input(InputKind::OpsResult { corr, result: Ok(card.to_string()), files: vec![] });
     assert_eq!(replies_to(&eff, 1), vec![Ok(card)]);
 
-    let eff = h.req_json(1, "secret.answer", json!({"key": "L:t1", "item_id": "s1", "thread_id": "t1", "answer": {"type": "save", "secret": "hunter2"}}));
+    let eff = h.req_json(
+        1,
+        "secret.answer",
+        json!({"key": "L:t1", "item_id": "s1", "thread_id": "t1", "answer": {"type": "save", "secret": "hunter2"}}),
+    );
     let (corr, op) = the_op(&eff);
     match &op {
         Op::SecretAnswer { thread_id, item_id, answer } => {
             assert_eq!((thread_id.as_str(), item_id.as_str()), ("t1", "s1"));
-            assert!(matches!(answer, t3code_nvim_proto::secret::SecretAnswer::Save { secret: Some(s), .. } if s.expose() == "hunter2"));
+            assert!(
+                matches!(answer, t3code_nvim_proto::secret::SecretAnswer::Save { secret: Some(s), .. } if s.expose() == "hunter2")
+            );
         }
         o => panic!("{o:?}"),
     }
@@ -1991,11 +2216,19 @@ fn secret_answers_are_checked_and_failures_keep_their_kind() {
     h.connect(1, Role::Main);
     open(&mut h, 1, None);
     // a blank value never becomes an op
-    let eff = h.req_json(1, "secret.answer", json!({"key": "L:t1", "item_id": "s1", "thread_id": "t1", "answer": {"type": "save", "secret": "  "}}));
+    let eff = h.req_json(
+        1,
+        "secret.answer",
+        json!({"key": "L:t1", "item_id": "s1", "thread_id": "t1", "answer": {"type": "save", "secret": "  "}}),
+    );
     assert!(!eff.iter().any(|e| matches!(e, Effect::Ops { .. })));
     assert_eq!(replies_to(&eff, 1)[0].as_ref().unwrap_err().data.as_ref().unwrap()["kind"], "bad_request");
     // no session yet: the client is told to make one
-    let eff = h.req_json(1, "secret.answer", json!({"key": "L:t1", "item_id": "s1", "thread_id": "t1", "answer": {"type": "decline"}}));
+    let eff = h.req_json(
+        1,
+        "secret.answer",
+        json!({"key": "L:t1", "item_id": "s1", "thread_id": "t1", "answer": {"type": "decline"}}),
+    );
     let (corr, _) = the_op(&eff);
     let e = t3code_nvim_hub::ErrorInfo::new(ErrorKind::NeedSecretsLogin, "no session");
     let eff = h.input(InputKind::OpsResult { corr, result: Err(e), files: vec![] });
@@ -2050,7 +2283,13 @@ fn pending_calls(eff: &[Effect]) -> usize {
 fn the_questions(eff: &[Effect]) -> Vec<String> {
     events_to(eff, 1)
         .into_iter()
-        .find_map(|e| if let Event::Questions(q) = e { Some(q.requests.into_iter().map(|r| r.request_id).collect()) } else { None })
+        .find_map(|e| {
+            if let Event::Questions(q) = e {
+                Some(q.requests.into_iter().map(|r| r.request_id).collect())
+            } else {
+                None
+            }
+        })
         .expect("a questions event")
 }
 
@@ -2154,4 +2393,3 @@ fn a_question_answered_elsewhere_is_read_again() {
     let eff = h.req_json(1, "questions", json!({"key": "L:t1"}));
     assert_eq!(the_questions(&eff), ["r-1", "r-2"]);
 }
-

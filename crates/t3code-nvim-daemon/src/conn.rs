@@ -62,7 +62,13 @@ pub(crate) type LiveWriters = Arc<AtomicUsize>;
 
 /// Accept connections until `stop` is set. The listener is polled (200 ms) so the loop notices
 /// `stop` without needing a connection to wake it, even when the socket file is gone.
-pub(crate) fn accept_loop(listener: UnixListener, tx: Sender<Msg>, stop: Arc<AtomicBool>, live: LiveWriters, sndbuf: Option<usize>) {
+pub(crate) fn accept_loop(
+    listener: UnixListener,
+    tx: Sender<Msg>,
+    stop: Arc<AtomicBool>,
+    live: LiveWriters,
+    sndbuf: Option<usize>,
+) {
     use std::os::unix::io::AsRawFd;
     let mut next: ClientId = 1;
     if let Err(e) = listener.set_nonblocking(true) {
@@ -75,7 +81,9 @@ pub(crate) fn accept_loop(listener: UnixListener, tx: Sender<Msg>, stop: Arc<Ato
         }
         let stream = match listener.accept() {
             Ok((s, _)) => s,
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock || e.kind() == std::io::ErrorKind::Interrupted => {
+                continue
+            }
             Err(e) => {
                 crate::log!("accept: {e}");
                 std::thread::sleep(std::time::Duration::from_millis(50));
@@ -167,9 +175,10 @@ fn writer(client: ClientId, mut stream: UnixStream, rx: Receiver<Out>, tx: &Send
                     crate::log!("client {client}: dropping a frame: {e}");
                     // a response must still answer its request
                     match &f {
-                        Frame::Response { id, .. } => {
-                            codec::encode_error(id.clone(), &ProtoError::new(ErrorKind::Transport, "the response is too large"))
-                        }
+                        Frame::Response { id, .. } => codec::encode_error(
+                            id.clone(),
+                            &ProtoError::new(ErrorKind::Transport, "the response is too large"),
+                        ),
                         _ => vec![],
                     }
                 }

@@ -16,7 +16,10 @@ local function setup(opts)
   vim.env.FAKE_T3CODE_NVIM_LOG = log
   local notes = {}
   local c = client.new(vim.tbl_extend("force", {
-    socket = sock, bin = FAKE_BIN, version = "0.2.0+100", idle_close_ms = 0,
+    socket = sock,
+    bin = FAKE_BIN,
+    version = "0.2.0+100",
+    idle_close_ms = 0,
     notify = function(msg, level) table.insert(notes, { msg = msg, level = level }) end,
   }, opts.client or {}))
   table.insert(live, c)
@@ -79,9 +82,21 @@ T.test("frames split across reads and several frames in one read", function()
   local got = {}
   s.fake:on("thread.open", function(_, conn, id)
     conn:reply(id)
-    local a = vim.json.encode({ jsonrpc = "2.0", method = "item", params = { key = "L:t", seq = 2, item = { type = "assistant_message", text = "one двa" } } })
-    local b = vim.json.encode({ jsonrpc = "2.0", method = "item", params = { key = "L:t", seq = 3, item = { type = "assistant_message", text = "three" } } })
-    local c = vim.json.encode({ jsonrpc = "2.0", method = "state", params = { key = "L:t", seq = 4, state = "idle", glyph = "○", label = "IDLE" } })
+    local a = vim.json.encode({
+      jsonrpc = "2.0",
+      method = "item",
+      params = { key = "L:t", seq = 2, item = { type = "assistant_message", text = "one двa" } },
+    })
+    local b = vim.json.encode({
+      jsonrpc = "2.0",
+      method = "item",
+      params = { key = "L:t", seq = 3, item = { type = "assistant_message", text = "three" } },
+    })
+    local c = vim.json.encode({
+      jsonrpc = "2.0",
+      method = "state",
+      params = { key = "L:t", seq = 4, state = "idle", glyph = "○", label = "IDLE" },
+    })
     local all = a .. "\n" .. b .. "\n" .. c .. "\n"
     -- byte-wise cuts, one inside a multibyte character, and two frames in one write
     local cuts = { 7, 40, #a + 3, #a + #b + 10 }
@@ -159,7 +174,10 @@ T.test("a newer daemon: told once to restart Neovim, nothing shut down", functio
   T.eq(s.c.state, "outdated")
   T.eq(#s.fake:got("shutdown"), 0)
   T.eq(#s.notes, 1)
-  T.match(s.notes[1].msg, "^t3: t3code%-nvim was updated: the daemon runs 0%.2%.0%+300, this Neovim speaks for 0%.2%.0%+200 %(.*fake_t3code%-nvim%.sh%); restart Neovim$")
+  T.match(
+    s.notes[1].msg,
+    "^t3: t3code%-nvim was updated: the daemon runs 0%.2%.0%+300, this Neovim speaks for 0%.2%.0%+200 %(.*fake_t3code%-nvim%.sh%); restart Neovim$"
+  )
   s.c:request("status", nil, function(err) table.insert(errs, err) end)
   T.eq(#errs, 2)
   T.eq(errs[2].kind, "version")
@@ -179,10 +197,16 @@ T.test("reconnect after EOF: hello again, reopen with since = last seq", functio
         conn:event("transition", { key = "L:t", seq = 5, state = "done", label = "b" })
       end)
     else
-      vim.schedule(function() conn:event("item", { key = "L:t", seq = 6, item = { type = "assistant_message", text = "c" } }) end)
+      vim.schedule(
+        function() conn:event("item", { key = "L:t", seq = 6, item = { type = "assistant_message", text = "c" } }) end
+      )
     end
   end)
-  s.c:open("L:t", { history = 60 }, function(m, p) table.insert(got, m .. ":" .. (p.item and p.item.text or p.label or "")) end)
+  s.c:open(
+    "L:t",
+    { history = 60 },
+    function(m, p) table.insert(got, m .. ":" .. (p.item and p.item.text or p.label or "")) end
+  )
   T.wait(function() return #got == 3 end, "the first replay")
   -- a call in flight when the daemon goes fails
   local failed
@@ -228,7 +252,9 @@ T.test("a connection-wide reset reopens every chat", function()
   s.fake:last():event("reset", vim.empty_dict())
   T.wait(function() return #s.fake:got("thread.open") == 4 end, "reopens")
   local since = {}
-  for _, f in ipairs(s.fake:got("thread.open")) do since[f.params.key] = f.params.since end
+  for _, f in ipairs(s.fake:got("thread.open")) do
+    since[f.params.key] = f.params.since
+  end
   T.eq(since, { ["L:a"] = 4 })
 end)
 
@@ -247,9 +273,12 @@ end)
 
 T.test("error replies carry kind, message and tool", function()
   local s = setup()
-  s.fake:on("send", function()
-    return nil, { code = -32004, message = "denied", data = { kind = "mode_denied", tool = "t3_thread_send" } }
-  end)
+  s.fake:on(
+    "send",
+    function()
+      return nil, { code = -32004, message = "denied", data = { kind = "mode_denied", tool = "t3_thread_send" } }
+    end
+  )
   s.fake:on("stop", function() return nil, { code = -32601, message = "unknown method" } end)
   local e1, e2
   s.c:request("send", { key = "L:t", text = "x" }, function(err) e1 = err end)
@@ -327,9 +356,15 @@ T.test("a frame near 1 MiB in many pieces arrives; one over it drops the connect
   local got
   s.fake:on("thread.open", function(_, conn)
     local big = string.rep("x", 900 * 1024)
-    local line = vim.json.encode({ jsonrpc = "2.0", method = "item", params = { key = "L:t", seq = 1, item = { type = "assistant_message", text = big } } }) .. "\n"
+    local line = vim.json.encode({
+      jsonrpc = "2.0",
+      method = "item",
+      params = { key = "L:t", seq = 1, item = { type = "assistant_message", text = big } },
+    }) .. "\n"
     vim.schedule(function()
-      for i = 1, #line, 8192 do conn:raw(line:sub(i, i + 8191)) end
+      for i = 1, #line, 8192 do
+        conn:raw(line:sub(i, i + 8191))
+      end
     end)
   end)
   s.c:open("L:t", {}, function(m, p) got = p.item.text end)
@@ -337,7 +372,9 @@ T.test("a frame near 1 MiB in many pieces arrives; one over it drops the connect
   T.eq(#got, 900 * 1024)
   vim.schedule(function()
     local c = s.fake:conn(1)
-    for _ = 1, 140 do c:raw(string.rep("y", 8192)) end
+    for _ = 1, 140 do
+      c:raw(string.rep("y", 8192))
+    end
   end)
   T.wait(function() return #s.fake.hellos == 2 end, "a new connection")
 end)

@@ -19,7 +19,9 @@ function T.wait(cond, what, ms)
 end
 
 --- Let the event loop run for ms.
-function T.sleep(ms) vim.wait(ms, function() return false end, 10) end
+function T.sleep(ms)
+  vim.wait(ms, function() return false end, 10)
+end
 
 function T.eq(got, want, what)
   if not vim.deep_equal(got, want) then
@@ -52,7 +54,9 @@ function T.capture_notify()
 end
 
 function T.notified(got, pat)
-  for _, n in ipairs(got) do if n.msg:find(pat) then return n end end
+  for _, n in ipairs(got) do
+    if n.msg:find(pat) then return n end
+  end
   return nil
 end
 

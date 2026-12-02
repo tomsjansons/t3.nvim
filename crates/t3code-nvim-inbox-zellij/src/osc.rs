@@ -13,8 +13,8 @@
 //!
 //! The hub sends these to each thread's notifier pane (`t3code-nvim notify-pane`), which writes them to
 //! its own terminal: see [`crate`].
-use t3code_nvim_signals::Attention;
 use t3code_nvim_model::text::take;
+use t3code_nvim_signals::Attention;
 
 /// The longest title or body a notification carries, in characters.
 pub const MAX_PART: usize = 200;
@@ -22,21 +22,35 @@ pub const MAX_PART: usize = 200;
 /// `;` and control characters (which would end the sequence or the field) become spaces, and
 /// the text is cut to [`MAX_PART`] characters.
 pub fn clean(s: &str) -> String {
-    let s: String = s.chars().map(|ch| if ch == ';' || (ch as u32) < 0x20 || ch == '\u{7f}' { ' ' } else { ch }).collect();
+    let s: String =
+        s.chars().map(|ch| if ch == ';' || (ch as u32) < 0x20 || ch == '\u{7f}' { ' ' } else { ch }).collect();
     take(&s, MAX_PART)
 }
 
 /// A turn label for `133;E`: `;` would end the field, so it becomes `,`; control characters
 /// become spaces; cut to [`MAX_PART`] characters.
 fn label(s: &str) -> String {
-    let s: String = s.chars().map(|ch| if ch == ';' { ',' } else if (ch as u32) < 0x20 || ch == '\u{7f}' { ' ' } else { ch }).collect();
+    let s: String = s
+        .chars()
+        .map(|ch| {
+            if ch == ';' {
+                ','
+            } else if (ch as u32) < 0x20 || ch == '\u{7f}' {
+                ' '
+            } else {
+                ch
+            }
+        })
+        .collect();
     take(&s, MAX_PART)
 }
 
 /// The OSC bodies for one attention, in order.
 pub fn sequences(a: &Attention) -> Vec<String> {
     match a {
-        Attention::TurnStart { label: l } => vec!["133;A".into(), "133;B".into(), format!("133;E;{}", label(l)), "133;C".into()],
+        Attention::TurnStart { label: l } => {
+            vec!["133;A".into(), "133;B".into(), format!("133;E;{}", label(l)), "133;C".into()]
+        }
         Attention::TurnEnd { ok } => vec![format!("133;D;{}", if *ok { 0 } else { 1 }), "133;A".into()],
         Attention::NeedsYou { title, body } => vec![format!("777;notify;{};{}", clean(title), clean(body))],
         Attention::Bell | Attention::Clear => vec![],

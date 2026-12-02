@@ -30,7 +30,10 @@ pub(crate) fn env_loader(factory: Arc<Factory>, tx: Sender<Msg>, nudge: Receiver
                 backoff = Duration::from_secs(1);
                 pause = every;
                 if last.as_ref() != Some(&envs) {
-                    crate::log!("environments: {}", envs.iter().map(|e| e.label.as_str()).collect::<Vec<_>>().join(", "));
+                    crate::log!(
+                        "environments: {}",
+                        envs.iter().map(|e| e.label.as_str()).collect::<Vec<_>>().join(", ")
+                    );
                     last = Some(envs.clone());
                     if tx.send(Msg::Envs(envs)).is_err() {
                         return;
@@ -62,7 +65,13 @@ pub(crate) fn env_loader(factory: Arc<Factory>, tx: Sender<Msg>, nudge: Receiver
 ///
 /// And the terminal session files: the threads that have a session go to the hub at start
 /// and whenever that directory changes.
-pub(crate) fn file_watcher(cfg: Arc<DaemonConfig>, tx: Sender<Msg>, stop: Receiver<()>, socket_ino: Option<u64>, terms: Arc<dyn Terminals>) {
+pub(crate) fn file_watcher(
+    cfg: Arc<DaemonConfig>,
+    tx: Sender<Msg>,
+    stop: Receiver<()>,
+    socket_ino: Option<u64>,
+    terms: Arc<dyn Terminals>,
+) {
     use std::os::unix::fs::MetadataExt;
     let mut lost = 0;
     let (images, settings) = (cfg.images_file(), cfg.t3_settings.clone());

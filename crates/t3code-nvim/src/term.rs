@@ -61,7 +61,11 @@ fn client(cfg: &DaemonConfig) -> R<t3code_nvim_mcp::T3> {
 
 /// The thread's machine, directory and title, from T3.
 fn resolve(api: &t3code_nvim_mcp::T3, envs: &[Env], key: &ThreadKey) -> R<TermTarget> {
-    let env = envs.iter().find(|e| e.id == key.env()).cloned().ok_or_else(|| local(format!("no machine {} is linked", key.env())))?;
+    let env = envs
+        .iter()
+        .find(|e| e.id == key.env())
+        .cloned()
+        .ok_or_else(|| local(format!("no machine {} is linked", key.env())))?;
     let d = api.tool(
         "t3_thread_read",
         json!({"environmentId": key.env(), "threadId": key.thread(), "view": "activity", "afterPosition": 0, "limit": 1, "maxCharsPerItem": 400}),
@@ -70,7 +74,10 @@ fn resolve(api: &t3code_nvim_mcp::T3, envs: &[Env], key: &ThreadKey) -> R<TermTa
     let root = match thread.s("projectId") {
         Some(pid) => {
             let eid = if env.local { None } else { Some(env.id.as_str()) };
-            api.projects(eid).ok().and_then(|ps| ps.into_iter().find(|p| p.s("id") == Some(pid))).and_then(|p| p.s("workspaceRoot").map(String::from))
+            api.projects(eid)
+                .ok()
+                .and_then(|ps| ps.into_iter().find(|p| p.s("id") == Some(pid)))
+                .and_then(|p| p.s("workspaceRoot").map(String::from))
         }
         None => None,
     };
@@ -104,7 +111,12 @@ fn backends(cfg: &DaemonConfig) -> Backends {
     let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| "/".into());
     let shell = std::env::var("SHELL").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "/bin/sh".into());
     Backends {
-        ssh: SshBackend { program: "ssh".into(), hosts_file: cfg.hosts_file.clone(), control_dir: cfg.cache_dir.clone(), path: std::env::var_os("PATH") },
+        ssh: SshBackend {
+            program: "ssh".into(),
+            hosts_file: cfg.hosts_file.clone(),
+            control_dir: cfg.cache_dir.clone(),
+            path: std::env::var_os("PATH"),
+        },
         local: LocalBackend { shell, home },
     }
 }
@@ -205,7 +217,11 @@ fn read_thread(api: &t3code_nvim_mcp::T3, key: &ThreadKey) -> Seen {
 
 /// `t3code-nvim term-session --prune`: each `t3@…` session's thread, read once, judged by the
 /// lifecycle policy (`[lifecycle]` in t3code-nvim.toml) as the daemon would have.
-fn prune<Z: t3code_nvim_term::ZellijCli>(cfg: &DaemonConfig, host: &t3code_nvim_term::ZellijSessionHost<Z>, dry_run: bool) -> R<()> {
+fn prune<Z: t3code_nvim_term::ZellijCli>(
+    cfg: &DaemonConfig,
+    host: &t3code_nvim_term::ZellijSessionHost<Z>,
+    dry_run: bool,
+) -> R<()> {
     let all = host.all_sessions().map_err(local)?;
     // files of sessions that are gone (exited by hand, killed elsewhere)
     for s in host.forget_stale(&all) {

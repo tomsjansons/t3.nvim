@@ -202,12 +202,16 @@ impl DaemonConfig {
         let cache = env_path("T3CODE_NVIM_CACHE_DIR").unwrap_or_else(t3code_nvim_mcp::paths::cache_dir);
         let mut c = DaemonConfig::with_paths(socket, cache);
         c.token_file = env_path("T3CODE_NVIM_TOKEN_FILE").unwrap_or_else(t3code_nvim_mcp::paths::token_file);
-        c.rpc_token_file = env_path("T3CODE_NVIM_RPC_TOKEN_FILE").unwrap_or_else(t3code_nvim_mcp::paths::rpc_token_file);
-        c.t3_cli = env_path("T3CODE_NVIM_T3_CLI").unwrap_or_else(|| t3code_nvim_t3rpc::t3_cli(&t3code_nvim_mcp::paths::t3_home()));
+        c.rpc_token_file =
+            env_path("T3CODE_NVIM_RPC_TOKEN_FILE").unwrap_or_else(t3code_nvim_mcp::paths::rpc_token_file);
+        c.t3_cli = env_path("T3CODE_NVIM_T3_CLI")
+            .unwrap_or_else(|| t3code_nvim_t3rpc::t3_cli(&t3code_nvim_mcp::paths::t3_home()));
         c.server_url = std::env::var("T3CODE_NVIM_SERVER_URL").ok().filter(|s| !s.is_empty());
-        c.t3_settings = env_path("T3CODE_NVIM_T3_SETTINGS").unwrap_or_else(|| t3code_nvim_mcp::paths::t3_home().join("userdata/settings.json"));
+        c.t3_settings = env_path("T3CODE_NVIM_T3_SETTINGS")
+            .unwrap_or_else(|| t3code_nvim_mcp::paths::t3_home().join("userdata/settings.json"));
         c.hosts_file = env_path("T3CODE_NVIM_HOSTS_FILE").unwrap_or_else(t3code_nvim_ops::remote::hosts_file);
-        c.config_file = env_path("T3CODE_NVIM_CONFIG").unwrap_or_else(|| t3code_nvim_mcp::paths::conf_dir().join("t3code-nvim.toml"));
+        c.config_file = env_path("T3CODE_NVIM_CONFIG")
+            .unwrap_or_else(|| t3code_nvim_mcp::paths::conf_dir().join("t3code-nvim.toml"));
         c.term_prefix = std::env::var("T3CODE_NVIM_TERM_PREFIX").ok().filter(|s| !s.is_empty());
         c.spool_dir = env_path("T3CODE_NVIM_SPOOL_DIR").unwrap_or_else(|| default_spool(&c.cache_dir));
         if let (true, Ok(v)) = (testing(), std::env::var("T3CODE_NVIM_SERVE_VERSION")) {
@@ -220,7 +224,9 @@ impl DaemonConfig {
         if let Some(d) = env_secs("T3CODE_NVIM_PERSIST_SECS") {
             c.persist_every = d;
         }
-        if let Some(n) = std::env::var("T3CODE_NVIM_QUEUE_FRAMES").ok().filter(|_| testing()).and_then(|s| s.parse::<u64>().ok()) {
+        if let Some(n) =
+            std::env::var("T3CODE_NVIM_QUEUE_FRAMES").ok().filter(|_| testing()).and_then(|s| s.parse::<u64>().ok())
+        {
             c.queue.frames = n.max(1);
         }
         c.signals = true;

@@ -19,11 +19,10 @@
 //! replies still go out; finally writers get a moment to flush and every connection is closed.
 use crate::conn::{self, LiveWriters, Writer};
 use crate::inbox::LifecycleSink;
-use crate::term::{NoTerminals, TermSink, Terminals};
 use crate::ops::OpsCtx;
-use t3code_nvim_hub::op_timeout;
 use crate::pool::{timed_out, Job, Pools};
 use crate::socket::Lock;
+use crate::term::{NoTerminals, TermSink, Terminals};
 use crate::{background, store, DaemonConfig, Factory};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
@@ -34,7 +33,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use t3code_nvim_hub::{ClientId, Corr, Effect, ErrorInfo, Hub, HubConfig, InboxEvent, Input, InputKind, Lane, Op, Persist};
+use t3code_nvim_hub::op_timeout;
+use t3code_nvim_hub::{
+    ClientId, Corr, Effect, ErrorInfo, Hub, HubConfig, InboxEvent, Input, InputKind, Lane, Op, Persist,
+};
 use t3code_nvim_inbox::Inbox;
 use t3code_nvim_model::{Env, Obj};
 use t3code_nvim_proto::Frame;
@@ -48,22 +50,49 @@ const FLUSH: Duration = Duration::from_secs(1);
 
 /// Everything the hub thread hears.
 pub(crate) enum Msg {
-    Connected { client: ClientId, writer: Writer },
-    Frame { client: ClientId, frame: Frame },
+    Connected {
+        client: ClientId,
+        writer: Writer,
+    },
+    Frame {
+        client: ClientId,
+        frame: Frame,
+    },
     /// A frame the transport answers by itself (an undecodable line), outside the hub's
     /// queue accounting.
-    Raw { client: ClientId, frame: Frame },
-    Drained { client: ClientId, frames: u64, bytes: u64 },
-    Gone { client: ClientId },
-    T3Result { corr: Corr, result: Result<Obj, ErrorInfo> },
-    OpsResult { corr: Corr, result: Result<String, ErrorInfo>, files: Vec<String> },
-    OpsNote { corr: Corr, msg: String },
+    Raw {
+        client: ClientId,
+        frame: Frame,
+    },
+    Drained {
+        client: ClientId,
+        frames: u64,
+        bytes: u64,
+    },
+    Gone {
+        client: ClientId,
+    },
+    T3Result {
+        corr: Corr,
+        result: Result<Obj, ErrorInfo>,
+    },
+    OpsResult {
+        corr: Corr,
+        result: Result<String, ErrorInfo>,
+        files: Vec<String>,
+    },
+    OpsNote {
+        corr: Corr,
+        msg: String,
+    },
     Envs(Vec<Env>),
     EnvsFailed(ErrorInfo),
     ImageMap(Value),
     Settings(Value),
     /// SIGTERM / SIGINT (or a test's stop): shut down; a second one skips the drain.
-    Stop { graceful: bool },
+    Stop {
+        graceful: bool,
+    },
     /// Tests: die at once, as a SIGKILL would (no persisting, the socket file left behind).
     Crash,
     /// Our socket file was removed or replaced: nobody can reach us any more.
@@ -88,7 +117,11 @@ pub struct Sinks {
 impl Default for Sinks {
     /// Logging only, no terminals (tests).
     fn default() -> Self {
-        Sinks { inbox: crate::inbox::logged_null(), lifecycle: Box::new(crate::NullInbox), terminals: Arc::new(NoTerminals) }
+        Sinks {
+            inbox: crate::inbox::logged_null(),
+            lifecycle: Box::new(crate::NullInbox),
+            terminals: Arc::new(NoTerminals),
+        }
     }
 }
 
@@ -426,7 +459,8 @@ impl Daemon {
         match e {
             Effect::CallT3 { corr, env, tool, args, timeout, lane } => {
                 let what = tool.clone();
-                self.inflight.insert(corr, InFlight { deadline: Instant::now() + timeout + SLACK, kind: Kind::T3(lane), what });
+                self.inflight
+                    .insert(corr, InFlight { deadline: Instant::now() + timeout + SLACK, kind: Kind::T3(lane), what });
                 let job = Job { corr, tool, args, deadline: Instant::now() + timeout };
                 self.pools.submit(&env, lane, job);
             }
@@ -532,4 +566,3 @@ fn spawn(name: &str, f: impl FnOnce() + Send + 'static) {
         crate::log!("could not start {name}: {e}");
     }
 }
-

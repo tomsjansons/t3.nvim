@@ -76,7 +76,14 @@ fn main() {
         let page: Vec<Value> = newer.iter().take(limit).map(|v| (*v).clone()).collect();
         ToolReply::Ok(json!({"thread": thread, "items": page, "hasMore": newer.len() > page.len()}))
     });
-    for tool in ["t3_thread_send", "t3_thread_send_attachments", "t3_thread_organize", "t3_thread_interrupt", "t3_thread_launch", "t3_thread_update"] {
+    for tool in [
+        "t3_thread_send",
+        "t3_thread_send_attachments",
+        "t3_thread_organize",
+        "t3_thread_interrupt",
+        "t3_thread_launch",
+        "t3_thread_update",
+    ] {
         let log = log.clone();
         fake.on(tool, move |args| {
             if let Some(l) = &log {

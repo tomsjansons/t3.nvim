@@ -22,15 +22,21 @@ function M.show(res)
     return vim.notify("t3: terminal: the daemon named no session", vim.log.levels.ERROR)
   end
   if not M.in_zellij() then
-    return vim.notify("t3: terminal session " .. s .. " is ready; run: " .. (res.attach or ("zellij attach " .. s)),
-      vim.log.levels.INFO)
+    return vim.notify(
+      "t3: terminal session " .. s .. " is ready; run: " .. (res.attach or ("zellij attach " .. s)),
+      vim.log.levels.INFO
+    )
   end
   M.system({ "zellij", "action", "switch-session", s }, function(o)
     if o.code ~= 0 then
-      vim.schedule(function()
-        vim.notify("t3: switching to " .. s .. " failed: " .. vim.trim(o.stderr or "") .. " (run: zellij attach " .. s .. ")",
-          vim.log.levels.ERROR)
-      end)
+      vim.schedule(
+        function()
+          vim.notify(
+            "t3: switching to " .. s .. " failed: " .. vim.trim(o.stderr or "") .. " (run: zellij attach " .. s .. ")",
+            vim.log.levels.ERROR
+          )
+        end
+      )
     end
   end)
 end

@@ -60,13 +60,21 @@ impl<Tz: TimeZone> Hub<Tz> {
         let env = self.env_of(key.env());
         let cwd = self.thread_cwd(&key, row);
         let title = row.s("title").unwrap_or("").to_string();
-        self.op(Op::TermOpen { key: key.clone(), env, cwd, title, ssh_auth_sock: ssh_auth_sock.filter(|s| !s.is_empty()) }, Call::Term { reply, key });
+        self.op(
+            Op::TermOpen { key: key.clone(), env, cwd, title, ssh_auth_sock: ssh_auth_sock.filter(|s| !s.is_empty()) },
+            Call::Term { reply, key },
+        );
     }
 
     /// Where the thread works: its worktree, else its project's root (§9.5).
     pub(crate) fn thread_cwd(&self, key: &ThreadKey, row: &Obj) -> Option<String> {
         let root = row.s("project_root").map(String::from).or_else(|| self.project_root(key.env(), row.s("projectId")));
-        let cwd = [row.s("worktreePath"), root.as_deref()].into_iter().flatten().map(str::trim).find(|s| !s.is_empty()).map(String::from);
+        let cwd = [row.s("worktreePath"), root.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .find(|s| !s.is_empty())
+            .map(String::from);
         cwd
     }
 

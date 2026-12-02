@@ -156,7 +156,12 @@ fn write_file(path: &Path, text: &str, mode: u32) -> std::io::Result<()> {
         _ => {}
     }
     {
-        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).mode(mode).custom_flags(libc_o_nofollow()).open(&tmp)?;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .custom_flags(libc_o_nofollow())
+            .open(&tmp)?;
         f.write_all(text.as_bytes())?;
         f.sync_all()?;
     }
@@ -224,10 +229,20 @@ impl<Z: ZellijCli> ZellijSessionHost<Z> {
         let shell = sh.to_string_lossy();
         let config = crate::kdl::session_config(user.as_deref(), &shell, &session, &target.key.to_string());
         if crate::kdl::count_top_level(&config, "default_shell") != 1 {
-            warnings.push(format!("{}: your config's default_shell could not be replaced cleanly; check {}", session, kdl.display()));
+            warnings.push(format!(
+                "{}: your config's default_shell could not be replaced cleanly; check {}",
+                session,
+                kdl.display()
+            ));
         }
         write_file(&kdl, &config, 0o600).map_err(io_err("writing", &kdl))?;
-        let m = SessionMeta { session: session.clone(), key: target.key.clone(), machine: target.env.label.clone(), cwd: target.cwd.clone(), label: target.label.clone() };
+        let m = SessionMeta {
+            session: session.clone(),
+            key: target.key.clone(),
+            machine: target.env.label.clone(),
+            cwd: target.cwd.clone(),
+            label: target.label.clone(),
+        };
         let text = serde_json::to_string_pretty(&m).unwrap_or_default() + "\n";
         write_file(&meta, &text, 0o600).map_err(io_err("writing", &meta))?;
         Ok((session, warnings))
@@ -261,7 +276,8 @@ impl<Z: ZellijCli> ZellijSessionHost<Z> {
     /// Forget the files of t3code-nvim sessions that no longer exist (`live`: every session there
     /// is); the sessions forgotten.
     pub fn forget_stale(&self, live: &[SessionInfo]) -> Vec<String> {
-        let stale: Vec<String> = self.metas().into_iter().map(|m| m.session).filter(|s| !live.iter().any(|l| &l.name == s)).collect();
+        let stale: Vec<String> =
+            self.metas().into_iter().map(|m| m.session).filter(|s| !live.iter().any(|l| &l.name == s)).collect();
         for s in &stale {
             self.forget(s);
         }
@@ -294,7 +310,10 @@ impl<Z: ZellijCli> ZellijSessionHost<Z> {
         let (ok, out, err) = self.z(&["list-sessions", "--no-formatting"], true)?;
         if !ok {
             // "No active zellij sessions found." is not a failure
-            if err.contains("No active") || out.contains("No active") || (out.trim().is_empty() && !err.contains("rror")) {
+            if err.contains("No active")
+                || out.contains("No active")
+                || (out.trim().is_empty() && !err.contains("rror"))
+            {
                 return Ok(vec![]);
             }
             return Err(TermError(format!("zellij list-sessions: {}", err.trim())));
@@ -344,7 +363,8 @@ impl<Z: ZellijCli> TermHost for ZellijSessionHost<Z> {
                     None => true,
                 };
                 let kdl = self.kdl_path(&session).to_string_lossy().into_owned();
-                let exec = self.zellij.command(&["-c".into(), kdl, "attach".into(), "--create".into(), session.clone()]);
+                let exec =
+                    self.zellij.command(&["-c".into(), kdl, "attach".into(), "--create".into(), session.clone()]);
                 Ok(Opened { session, created, exec: Some(exec), warnings })
             }
         }
@@ -459,8 +479,22 @@ mod tests {
             self.calls.lock().unwrap().push(args.to_vec());
             let mut ss = self.sessions.lock().unwrap();
             match args[0].as_str() {
-                "list-sessions" if ss.is_empty() => Ok((false, String::new(), "No active zellij sessions found.".into())),
-                "list-sessions" => Ok((true, ss.iter().map(|s| format!("{} [Created 1s ago]{}\n", s.name, if s.exited { " (EXITED - attach to resurrect)" } else { "" })).collect(), String::new())),
+                "list-sessions" if ss.is_empty() => {
+                    Ok((false, String::new(), "No active zellij sessions found.".into()))
+                }
+                "list-sessions" => Ok((
+                    true,
+                    ss.iter()
+                        .map(|s| {
+                            format!(
+                                "{} [Created 1s ago]{}\n",
+                                s.name,
+                                if s.exited { " (EXITED - attach to resurrect)" } else { "" }
+                            )
+                        })
+                        .collect(),
+                    String::new(),
+                )),
                 "-c" => {
                     ss.push(SessionInfo { name: args.last().unwrap().clone(), exited: false });
                     Ok((true, String::new(), String::new()))
@@ -479,11 +513,23 @@ mod tests {
     }
 
     fn host(dir: &Path, user: Option<PathBuf>) -> ZellijSessionHost<Fake> {
-        ZellijSessionHost { zellij: Fake::default(), cache_dir: dir.into(), t3code_nvim_exe: "/bin/t3code-nvim".into(), user_config: user, prefix: "t3nt-".into() }
+        ZellijSessionHost {
+            zellij: Fake::default(),
+            cache_dir: dir.into(),
+            t3code_nvim_exe: "/bin/t3code-nvim".into(),
+            user_config: user,
+            prefix: "t3nt-".into(),
+        }
     }
 
     fn target() -> TermTarget {
-        TermTarget { key: ThreadKey::new("E1", "t1").unwrap(), env: Env { id: "E1".into(), label: "box".into(), local: true }, cwd: Some("/w".into()), label: "a thread".into(), vars: vec![] }
+        TermTarget {
+            key: ThreadKey::new("E1", "t1").unwrap(),
+            env: Env { id: "E1".into(), label: "box".into(), local: true },
+            cwd: Some("/w".into()),
+            label: "a thread".into(),
+            vars: vec![],
+        }
     }
 
     fn calls(h: &ZellijSessionHost<Fake>) -> Vec<String> {
@@ -505,9 +551,17 @@ mod tests {
         let sh = h.script_path(&s);
         assert_eq!(std::fs::metadata(&sh).unwrap().permissions().mode() & 0o777, 0o700);
         assert_eq!(std::fs::metadata(sh.parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
-        assert!(std::fs::read_to_string(&sh).unwrap().contains("/bin/t3code-nvim term --key=E1:t1 --machine=box --local --cwd=/w"));
+        assert!(std::fs::read_to_string(&sh)
+            .unwrap()
+            .contains("/bin/t3code-nvim term --key=E1:t1 --machine=box --local --cwd=/w"));
         assert_eq!(h.meta(&s).unwrap().key, target().key);
-        assert_eq!(calls(&h), vec!["list-sessions --no-formatting".to_string(), format!("-c {} attach --create-background {s}", h.kdl_path(&s).display())]);
+        assert_eq!(
+            calls(&h),
+            vec![
+                "list-sessions --no-formatting".to_string(),
+                format!("-c {} attach --create-background {s}", h.kdl_path(&s).display())
+            ]
+        );
         // again: the files are regenerated, nothing is created
         std::fs::write(h.script_path(&s), "edited").unwrap();
         let o = h.open_session(&target(), OpenMode::Background).unwrap();
@@ -558,9 +612,14 @@ mod tests {
         h.kill_session(&o.session).unwrap();
         assert!(!h.has_session(&o.session).unwrap());
         assert!(h.has_session("quiet-cactus").unwrap());
-        assert!(!h.kdl_path(&o.session).exists() && !h.script_path(&o.session).exists() && h.meta(&o.session).is_none());
+        assert!(
+            !h.kdl_path(&o.session).exists() && !h.script_path(&o.session).exists() && h.meta(&o.session).is_none()
+        );
         let c = calls(&h);
-        assert!(c.contains(&format!("kill-session {}", o.session)) && c.contains(&format!("delete-session --force {}", o.session)));
+        assert!(
+            c.contains(&format!("kill-session {}", o.session))
+                && c.contains(&format!("delete-session --force {}", o.session))
+        );
     }
 
     #[test]
@@ -578,7 +637,9 @@ mod tests {
         assert!(h.kill_session("t3nt-never-was").is_ok(), "already gone: nothing to do");
         assert_eq!(h.metas().iter().map(|m| m.session.clone()).collect::<Vec<_>>(), vec![o.session.clone()]);
         assert!(h.has_session("t3nt-other").unwrap(), "untouched");
-        assert!(!calls(&h).iter().any(|c| c.contains("kill-session t3nt-other") || c.contains("delete-session --force t3nt-other")));
+        assert!(!calls(&h)
+            .iter()
+            .any(|c| c.contains("kill-session t3nt-other") || c.contains("delete-session --force t3nt-other")));
     }
 
     #[test]
@@ -629,7 +690,11 @@ mod tests {
         h.open_session(&target(), OpenMode::Background).unwrap();
         assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep me");
         assert!(std::fs::read_to_string(h.script_path(&s)).unwrap().starts_with("#!/bin/sh"));
-        assert_eq!(std::fs::metadata(dir.path().join("shell")).unwrap().permissions().mode() & 0o777, 0o700, "tightened");
+        assert_eq!(
+            std::fs::metadata(dir.path().join("shell")).unwrap().permissions().mode() & 0o777,
+            0o700,
+            "tightened"
+        );
     }
 
     #[test]
@@ -656,13 +721,20 @@ mod tests {
 
     #[test]
     fn config_candidates() {
-        let env = |pairs: &'static [(&'static str, &'static str)]| move |k: &str| pairs.iter().find(|(a, _)| *a == k).map(|(_, v)| v.to_string());
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |k: &str| pairs.iter().find(|(a, _)| *a == k).map(|(_, v)| v.to_string())
+        };
         assert_eq!(
             user_config_candidates(env(&[("HOME", "/h")])),
             vec![PathBuf::from("/h/.config/zellij/config.kdl"), PathBuf::from("/etc/zellij/config.kdl")]
         );
         assert_eq!(
-            user_config_candidates(env(&[("HOME", "/h"), ("ZELLIJ_CONFIG_DIR", "/z"), ("XDG_CONFIG_HOME", "/x"), ("ZELLIJ_CONFIG_FILE", "/f.kdl")]))[..3],
+            user_config_candidates(env(&[
+                ("HOME", "/h"),
+                ("ZELLIJ_CONFIG_DIR", "/z"),
+                ("XDG_CONFIG_HOME", "/x"),
+                ("ZELLIJ_CONFIG_FILE", "/f.kdl")
+            ]))[..3],
             [PathBuf::from("/f.kdl"), PathBuf::from("/z/config.kdl"), PathBuf::from("/x/zellij/config.kdl")]
         );
         let check = "[Version]: \"0.46.1\"\n[CONFIG DIR]: \"/home/u/.config/zellij\"\n[LOOKING FOR CONFIG FILE FROM]: \"/home/u/.config/zellij/config.kdl\"\n";

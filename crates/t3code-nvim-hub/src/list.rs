@@ -28,7 +28,9 @@ use serde_json::{json, Value};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use t3code_nvim_model::{needs_pending, needs_tail, norm, obj, set_state, set_tail, tail_state, Env, Get, Obj, ThreadKey};
+use t3code_nvim_model::{
+    needs_pending, needs_tail, norm, obj, set_state, set_tail, tail_state, Env, Get, Obj, ThreadKey,
+};
 use t3code_nvim_proto::event::{EnvStatus, Envs, Threads, ThreadsDelta};
 use t3code_nvim_proto::Event;
 
@@ -211,7 +213,14 @@ impl<Tz: TimeZone> Hub<Tz> {
     fn projects_page(&mut self, id: &str, job: u64, cursor: Value) {
         let env = self.env_of(id);
         let args = json!({"environmentId": list_env_arg(&env), "cursor": cursor, "limit": 100});
-        self.call_t3(id, "t3_project_list", args, TIMEOUT, Lane::Poll, Call::Env { env: id.into(), job, step: EnvStep::Projects });
+        self.call_t3(
+            id,
+            "t3_project_list",
+            args,
+            TIMEOUT,
+            Lane::Poll,
+            Call::Env { env: id.into(), job, step: EnvStep::Projects },
+        );
     }
 
     fn thread_list(&mut self, id: &str, job: u64) {
@@ -219,7 +228,14 @@ impl<Tz: TimeZone> Hub<Tz> {
         let all = self.env_mut(id).and_then(|e| e.job.as_ref()).map(|j| j.all).unwrap_or(false);
         let settled = if all { Value::Null } else { Value::from(false) };
         let args = json!({"environmentId": list_env_arg(&env), "allProjects": true, "settled": settled, "limit": self.cfg.list_limit});
-        self.call_t3(id, "t3_thread_list", args, TIMEOUT, Lane::Poll, Call::Env { env: id.into(), job, step: EnvStep::List });
+        self.call_t3(
+            id,
+            "t3_thread_list",
+            args,
+            TIMEOUT,
+            Lane::Poll,
+            Call::Env { env: id.into(), job, step: EnvStep::List },
+        );
     }
 
     pub(crate) fn env_result(&mut self, id: &str, job: u64, step: EnvStep, result: Result<Obj, ErrorInfo>) {
@@ -297,7 +313,9 @@ impl<Tz: TimeZone> Hub<Tz> {
                     self.remember_cwd(id, d, Some(at));
                 }
                 let Some(j) = self.env_mut(id).and_then(|e| e.job.as_mut()) else { return };
-                let n = res.ok().and_then(|d| d.get("thread").and_then(|t| t.get("pendingRequestCount")).and_then(Value::as_i64));
+                let n = res
+                    .ok()
+                    .and_then(|d| d.get("thread").and_then(|t| t.get("pendingRequestCount")).and_then(Value::as_i64));
                 let Some(r) = j.rows.get_mut(idx) else { return };
                 r.insert("pendingRequestCount".into(), n.unwrap_or(0).into());
                 let key = (id.to_string(), r.st("threadId").to_string(), r.st("updatedAt").to_string());
@@ -376,13 +394,27 @@ impl<Tz: TimeZone> Hub<Tz> {
         for (i, tid, count) in todo {
             let args = json!({"environmentId": list_env_arg(&env), "threadId": tid, "view": "activity",
                               "afterPosition": (count - 25).max(0), "limit": 25, "maxCharsPerItem": 400});
-            self.call_t3(id, "t3_thread_read", args, TIMEOUT, Lane::Poll, Call::Env { env: id.into(), job, step: EnvStep::Tail { idx: i } });
+            self.call_t3(
+                id,
+                "t3_thread_read",
+                args,
+                TIMEOUT,
+                Lane::Poll,
+                Call::Env { env: id.into(), job, step: EnvStep::Tail { idx: i } },
+            );
         }
         for (i, tid) in pending_todo {
             // only the thread header is wanted; one short item is the least a read returns
             let args = json!({"environmentId": list_env_arg(&env), "threadId": tid, "view": "activity",
                               "limit": 1, "maxCharsPerItem": 1});
-            self.call_t3(id, "t3_thread_read", args, TIMEOUT, Lane::Poll, Call::Env { env: id.into(), job, step: EnvStep::Pending { idx: i } });
+            self.call_t3(
+                id,
+                "t3_thread_read",
+                args,
+                TIMEOUT,
+                Lane::Poll,
+                Call::Env { env: id.into(), job, step: EnvStep::Pending { idx: i } },
+            );
         }
     }
 

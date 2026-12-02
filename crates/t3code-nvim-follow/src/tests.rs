@@ -87,7 +87,11 @@ fn a_server_that_took_minus_one_is_not_treated_as_old() {
     feed(&mut f, Ok(&probe(0)));
     feed(&mut f, Ok(&page(json!([item("a", 0, "command", "running")]), json!({}), false)));
     assert_eq!(f.start_poll().after_position, -1);
-    assert_eq!(feed(&mut f, Err(ReadError::Rejected)).next, Next::Failed, "it took -1 before: a hiccup, not an old server");
+    assert_eq!(
+        feed(&mut f, Err(ReadError::Rejected)).next,
+        Next::Failed,
+        "it took -1 before: a hiccup, not an old server"
+    );
     assert!(!f.fell_back());
     assert_eq!(f.start_poll().after_position, -1);
 }
@@ -133,7 +137,9 @@ fn header_items_transition_state_in_order() {
     );
     let s = feed(&mut f, Ok(&d));
     assert_eq!(s.next, Next::Done);
-    assert!(matches!(&s.events[0], ThreadEvent::Header(m) if m.title.as_deref() == Some("Hello") && m.model.as_deref() == Some("m")));
+    assert!(
+        matches!(&s.events[0], ThreadEvent::Header(m) if m.title.as_deref() == Some("Hello") && m.model.as_deref() == Some("m"))
+    );
     assert_eq!(items_of(&s.events), vec![("a".into(), Phase::Final), ("b".into(), Phase::Final)]);
     assert!(matches!(&s.events[3], ThreadEvent::Transition { old: None, new: State::Settled, initial: true, .. }));
     assert!(matches!(&s.events[4], ThreadEvent::State { state: State::Settled, .. }));
@@ -141,7 +147,14 @@ fn header_items_transition_state_in_order() {
     assert_eq!(f.cursor(), 1);
     // the next poll emits nothing new, but says settled again
     assert_eq!(pl(f.start_poll()), (1, 100));
-    let s = feed(&mut f, Ok(&page(json!([]), json!({"threadId": "t1", "title": "Hello", "status": "completed", "settled": true, "latestRunId": "r1"}), false)));
+    let s = feed(
+        &mut f,
+        Ok(&page(
+            json!([]),
+            json!({"threadId": "t1", "title": "Hello", "status": "completed", "settled": true, "latestRunId": "r1"}),
+            false,
+        )),
+    );
     assert_eq!(s.events, vec![ThreadEvent::Settled]);
 }
 
@@ -152,18 +165,29 @@ fn open_items_are_reread_and_asks_shown_early() {
     feed(&mut f, Ok(&probe(0)));
     let running = json!({"title": "T", "status": "running", "latestRunId": "r1"});
     let d = page(
-        json!([item("a", 0, "assistant_message", "completed"), item("q", 1, "user_input_request", "pending"), item("c", 2, "command", "running")]),
+        json!([
+            item("a", 0, "assistant_message", "completed"),
+            item("q", 1, "user_input_request", "pending"),
+            item("c", 2, "command", "running")
+        ]),
         running.clone(),
         false,
     );
     let s = feed(&mut f, Ok(&d));
     assert_eq!(items_of(&s.events), vec![("a".into(), Phase::Final), ("q".into(), Phase::Ask)]);
     assert_eq!(f.cursor(), 0, "re-read from the first open item");
-    assert!(s.events.iter().any(|e| matches!(e, ThreadEvent::State { state: State::Running, detail, .. } if detail == "c text")));
+    assert!(s
+        .events
+        .iter()
+        .any(|e| matches!(e, ThreadEvent::State { state: State::Running, detail, .. } if detail == "c text")));
     assert_eq!(f.interval(now()), Duration::from_secs(1));
     // the question gets answered, the command finishes
     assert_eq!(f.start_poll().after_position, 0);
-    let d = page(json!([item("q", 1, "user_input_request", "completed"), item("c", 2, "command", "completed")]), running, false);
+    let d = page(
+        json!([item("q", 1, "user_input_request", "completed"), item("c", 2, "command", "completed")]),
+        running,
+        false,
+    );
     let s = feed(&mut f, Ok(&d));
     assert_eq!(items_of(&s.events), vec![("q".into(), Phase::AnsweredAsk), ("c".into(), Phase::Final)]);
     assert_eq!(f.cursor(), 2);
@@ -188,7 +212,10 @@ fn paging_continues_after_open_items_without_looping() {
     let mut f = follower(10);
     f.start_poll();
     feed(&mut f, Ok(&probe(0)));
-    let s = feed(&mut f, Ok(&page(json!([item("a", 0, "command", "running"), item("b", 1, "x", "completed")]), json!({}), true)));
+    let s = feed(
+        &mut f,
+        Ok(&page(json!([item("a", 0, "command", "running"), item("b", 1, "x", "completed")]), json!({}), true)),
+    );
     assert_eq!(read_of(&s), Some((1, 100)));
     let s = feed(&mut f, Ok(&page(json!([item("c", 2, "x", "completed")]), json!({}), false)));
     assert_eq!(s.next, Next::Done);
@@ -344,4 +371,3 @@ proptest! {
         }
     }
 }
-

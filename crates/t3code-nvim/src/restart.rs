@@ -142,7 +142,10 @@ pub fn cmd_restart(a: RestartArgs) -> R<()> {
     let daemon_up = std::os::unix::net::UnixStream::connect(&socket).is_ok();
     let running = session_running(&zj(&["list-sessions", "--no-formatting"]), &sess);
     if !daemon_up && !running {
-        println!("t3code-nvim restart: nothing to restart (no daemon on {}, no Zellij session {sess})", socket.display());
+        println!(
+            "t3code-nvim restart: nothing to restart (no daemon on {}, no Zellij session {sess})",
+            socket.display()
+        );
         println!("  layout:  wrote {}", layout.display());
         println!("  start it with `t3code-nvim up`");
         return Ok(());
@@ -181,12 +184,16 @@ pub fn summary(daemon: &DaemonOutcome, step: &SessionStep, sess: &str, layout: &
     let d = match daemon {
         DaemonOutcome::NotRunning => "none was running (the session's panes start one)".to_string(),
         DaemonOutcome::Current { pid } => format!("already runs this build (pid {pid}); left running"),
-        DaemonOutcome::Replaced { pid, version } => format!("restarted: the old one made way for {version} (pid {pid})"),
+        DaemonOutcome::Replaced { pid, version } => {
+            format!("restarted: the old one made way for {version} (pid {pid})")
+        }
         DaemonOutcome::Newer { version } => format!("runs a newer build ({version}) than this binary; left running"),
     };
     let s = match step {
         SessionStep::Absent => format!("no Zellij session {sess}; `t3code-nvim up` starts one"),
-        SessionStep::Recreate => format!("{sess} recreated in the background with the new layout (`t3code-nvim up` attaches)"),
+        SessionStep::Recreate => {
+            format!("{sess} recreated in the background with the new layout (`t3code-nvim up` attaches)")
+        }
         SessionStep::Keep(n) => {
             let who = match n {
                 Some(1) => "a client is attached".to_string(),
@@ -238,7 +245,12 @@ mod tests {
 
     #[test]
     fn the_summary_says_what_happened() {
-        let s = summary(&DaemonOutcome::Replaced { pid: 42, version: "0.1.0+9".into() }, &SessionStep::Recreate, "t3", "/l/t3.kdl");
+        let s = summary(
+            &DaemonOutcome::Replaced { pid: 42, version: "0.1.0+9".into() },
+            &SessionStep::Recreate,
+            "t3",
+            "/l/t3.kdl",
+        );
         assert!(s.contains("daemon:  restarted") && s.contains("0.1.0+9 (pid 42)"), "{s}");
         assert!(s.contains("session: t3 recreated in the background"), "{s}");
         assert!(s.contains("layout:  wrote /l/t3.kdl"), "{s}");

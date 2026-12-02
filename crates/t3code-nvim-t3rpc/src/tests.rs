@@ -41,26 +41,38 @@ fn a_call_gets_a_ticket_and_its_exit() {
 fn answers_are_sent_as_t3_takes_them() {
     let f = Fake::start(Box::new(|_, _| vec![success(Value::Null)]));
     let rpc = Rpc::new(&f.origin, GOOD);
-    secrets::answer(&rpc, "th", "it", &SecretAnswer::Save { secret: Some(Secret::new("  s3cret\n")), values: None }, T).unwrap();
-    let values: BTreeMap<_, _> = [("user".to_string(), Secret::new("me")), ("pass".to_string(), Secret::new("pw"))].into();
+    secrets::answer(&rpc, "th", "it", &SecretAnswer::Save { secret: Some(Secret::new("  s3cret\n")), values: None }, T)
+        .unwrap();
+    let values: BTreeMap<_, _> =
+        [("user".to_string(), Secret::new("me")), ("pass".to_string(), Secret::new("pw"))].into();
     secrets::answer(&rpc, "th", "it", &SecretAnswer::Save { secret: None, values: Some(values) }, T).unwrap();
     secrets::answer(&rpc, "th", "it", &SecretAnswer::Decline, T).unwrap();
-    let got: Vec<Value> = f.requests.lock().unwrap().iter().map(|(t, p)| {
-        assert_eq!(t, "secrets.answerRequest");
-        p.clone()
-    }).collect();
-    assert_eq!(got, vec![
-        json!({"threadId": "th", "turnItemId": "it", "answer": {"type": "save", "secret": "s3cret"}}),
-        json!({"threadId": "th", "turnItemId": "it", "answer": {"type": "save", "values": {"pass": "pw", "user": "me"}}}),
-        json!({"threadId": "th", "turnItemId": "it", "answer": {"type": "decline"}}),
-    ]);
+    let got: Vec<Value> = f
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(t, p)| {
+            assert_eq!(t, "secrets.answerRequest");
+            p.clone()
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            json!({"threadId": "th", "turnItemId": "it", "answer": {"type": "save", "secret": "s3cret"}}),
+            json!({"threadId": "th", "turnItemId": "it", "answer": {"type": "save", "values": {"pass": "pw", "user": "me"}}}),
+            json!({"threadId": "th", "turnItemId": "it", "answer": {"type": "decline"}}),
+        ]
+    );
 }
 
 #[test]
 fn a_blank_answer_never_reaches_t3() {
     let f = Fake::start(Box::new(|_, _| vec![success(Value::Null)]));
     let rpc = Rpc::new(&f.origin, GOOD);
-    let e = secrets::answer(&rpc, "th", "it", &SecretAnswer::Save { secret: Some(Secret::new(" ")), values: None }, T).unwrap_err();
+    let e = secrets::answer(&rpc, "th", "it", &SecretAnswer::Save { secret: Some(Secret::new(" ")), values: None }, T)
+        .unwrap_err();
     assert!(matches!(e, RpcError::Failed { .. }));
     assert!(f.requests.lock().unwrap().is_empty());
 }
@@ -70,11 +82,14 @@ fn t3_failures_keep_their_reason() {
     let f = Fake::start(Box::new(|_, _| vec![fail(json!({"_tag": "SecretRequestError", "reason": "agent_stopped"}))]));
     let rpc = Rpc::new(&f.origin, GOOD);
     let e = secrets::answer(&rpc, "th", "it", &SecretAnswer::Decline, T).unwrap_err();
-    assert_eq!(e, RpcError::Failed {
-        tag: "SecretRequestError".into(),
-        reason: Some("agent_stopped".into()),
-        message: "The agent that asked has stopped, so this secret can't be used.".into(),
-    });
+    assert_eq!(
+        e,
+        RpcError::Failed {
+            tag: "SecretRequestError".into(),
+            reason: Some("agent_stopped".into()),
+            message: "The agent that asked has stopped, so this secret can't be used.".into(),
+        }
+    );
 }
 
 #[test]
@@ -83,7 +98,9 @@ fn a_refused_or_missing_token_is_unauthorized() {
     assert!(matches!(Rpc::new(&f.origin, "bad").call("x", json!({}), T), Err(RpcError::Unauthorized(_))));
     assert!(matches!(Rpc::new(&f.origin, " ").call("x", json!({}), T), Err(RpcError::Unauthorized(_))));
     let scope = Fake::start(Box::new(|_, _| {
-        vec![fail(json!({"_tag": "EnvironmentAuthorizationError", "message": "missing required scope: orchestration:operate"}))]
+        vec![fail(
+            json!({"_tag": "EnvironmentAuthorizationError", "message": "missing required scope: orchestration:operate"}),
+        )]
     }));
     match Rpc::new(&scope.origin, GOOD).call("x", json!({}), T) {
         Err(RpcError::Unauthorized(m)) => assert!(m.contains("orchestration:operate")),
@@ -112,14 +129,22 @@ fn exits() {
     assert_eq!(exit_of(&json!({"_tag": "Success"})).unwrap(), Value::Null);
     let die = exit_of(&json!({"_tag": "Failure", "cause": [{"_tag": "Die", "defect": "boom"}]})).unwrap_err();
     assert!(matches!(die, RpcError::Failed { ref tag, .. } if tag == "Die"));
-    assert!(matches!(exit_of(&json!({"_tag": "Failure", "cause": [{"_tag": "Interrupt"}]})), Err(RpcError::Transport(_))));
+    assert!(matches!(
+        exit_of(&json!({"_tag": "Failure", "cause": [{"_tag": "Interrupt"}]})),
+        Err(RpcError::Transport(_))
+    ));
     assert!(matches!(exit_of(&json!({})), Err(RpcError::Protocol(_))));
 }
 
 #[test]
 fn cards_are_secret_requests_only() {
     assert!(secrets::card_of(&json!({"type": "user_input_request"}), "t", "i").is_err());
-    let c = secrets::card_of(&json!({"type": "secret_request", "label": "K", "reason": "", "url": "javascript:x"}), "t", "i").unwrap();
+    let c = secrets::card_of(
+        &json!({"type": "secret_request", "label": "K", "reason": "", "url": "javascript:x"}),
+        "t",
+        "i",
+    )
+    .unwrap();
     assert_eq!((c.item_id.as_str(), c.url, c.fields.len(), c.status.as_str()), ("i", None, 0, "pending"));
 }
 

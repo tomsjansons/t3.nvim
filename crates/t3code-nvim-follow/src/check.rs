@@ -59,7 +59,14 @@ pub struct Checked {
 impl Checked {
     /// Wrap a follower.
     pub fn new(f: Follower) -> Checked {
-        Checked { f, finals: HashSet::new(), asks: HashSet::new(), open: HashMap::new(), open_positions: HashSet::new(), cursor: None }
+        Checked {
+            f,
+            finals: HashSet::new(),
+            asks: HashSet::new(),
+            open: HashMap::new(),
+            open_positions: HashSet::new(),
+            cursor: None,
+        }
     }
 
     /// [`Follower::start_poll`]. The cursor invariants are checked against what this poll read.
@@ -79,7 +86,12 @@ impl Checked {
     }
 
     /// Feed the result of `req` and check the invariants.
-    pub fn feed(&mut self, req: ReadRequest, res: Result<&Obj, ReadError>, now: DateTime<Utc>) -> Result<Step, Violation> {
+    pub fn feed(
+        &mut self,
+        req: ReadRequest,
+        res: Result<&Obj, ReadError>,
+        now: DateTime<Utc>,
+    ) -> Result<Step, Violation> {
         let paged = matches!(self.f.phase, crate::Phase0::Page);
         let step = self.f.on_read(req, res, now);
         if step.next == crate::Next::Stale {

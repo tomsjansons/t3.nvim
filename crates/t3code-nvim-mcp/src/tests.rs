@@ -82,7 +82,9 @@ fn tool_errors_are_typed() {
     srv.on("wrapped", |_| ToolReply::ToolError(r#"{"message": "inner text", "code": 3}"#.into()));
     srv.on("rpc", |_| ToolReply::RpcError("bad args".into()));
     srv.on("t3_thread_send", |_| {
-        ToolReply::ToolError("Thread t1 now runs in full-access/default mode, above what this caller may change.".into())
+        ToolReply::ToolError(
+            "Thread t1 now runs in full-access/default mode, above what this caller may change.".into(),
+        )
     });
     srv.on("t3_thread_organize", |_| {
         ToolReply::ToolError(r#"{"code": "capability_denied", "message": "Only a caller with full-access/default access can do that. This caller is limited to approval-required/default."}"#.into())
@@ -111,10 +113,7 @@ fn tool_errors_are_typed() {
     let e = api.tool("t3_thread_launch", json!({})).unwrap_err();
     assert!(matches!(e, T3Error::Tool { .. }), "{e:?}");
     // the wording on a tool that can't be mode-gated stays a plain failure
-    assert!(matches!(
-        T3Error::from_tool("t3_thread_read", "above what this caller may change"),
-        T3Error::Tool { .. }
-    ));
+    assert!(matches!(T3Error::from_tool("t3_thread_read", "above what this caller may change"), T3Error::Tool { .. }));
     let e = api.tool("old", json!({})).unwrap_err();
     assert!(matches!(e, T3Error::VersionMismatch { .. }), "{e:?}");
     assert_eq!(e.kind(), ErrorKind::T3);
@@ -125,7 +124,13 @@ fn tool_errors_are_typed() {
     assert_eq!(e, T3Error::NotFound("Thread 'x' was not found.".into()));
     assert_eq!(e.kind(), ErrorKind::NotFound);
     assert!(matches!(T3Error::from_tool("t3_thread_read", "Thread 'a:b' was not found."), T3Error::NotFound(_)));
-    assert!(matches!(T3Error::from_tool("t3_thread_read", "Thread mcp:launch:x is no longer available. Thread ids belong to one environment."), T3Error::NotFound(_)));
+    assert!(matches!(
+        T3Error::from_tool(
+            "t3_thread_read",
+            "Thread mcp:launch:x is no longer available. Thread ids belong to one environment."
+        ),
+        T3Error::NotFound(_)
+    ));
     // unknown tools are tool errors too
     assert!(matches!(api.tool("nope", json!({})), Err(T3Error::Tool { .. })));
 }
@@ -158,7 +163,9 @@ fn transport_failures_retry_then_give_up() {
 fn projects_page_and_filter() {
     let srv = server();
     srv.on("t3_project_list", |a| match a.i("cursor") {
-        0 => ToolReply::Ok(json!({"projects": [{"id": "p1"}, {"id": "p2", "archivedAt": "2026-01-01"}], "nextCursor": 2})),
+        0 => ToolReply::Ok(
+            json!({"projects": [{"id": "p1"}, {"id": "p2", "archivedAt": "2026-01-01"}], "nextCursor": 2}),
+        ),
         _ => ToolReply::Ok(json!({"projects": [{"id": "p3"}, {"id": "p4", "deletedAt": "x"}], "nextCursor": null})),
     });
     let ps = srv.client().projects(Some("e2")).unwrap();
@@ -190,7 +197,9 @@ fn thread_list_older_server_pages_and_skips() {
         }
         // p1 holds 4 threads, newest first; index 2 is the broken one
         let rows: Vec<Value> = match a.st("projectId") {
-            "p1" => (0..4).map(|i| json!({"threadId": format!("p1-{i}"), "updatedAt": format!("2026-01-0{}", 9 - i)})).collect(),
+            "p1" => (0..4)
+                .map(|i| json!({"threadId": format!("p1-{i}"), "updatedAt": format!("2026-01-0{}", 9 - i)}))
+                .collect(),
             "p2" => vec![json!({"threadId": "p2-0", "updatedAt": "2026-01-08T12"})],
             _ => vec![],
         };

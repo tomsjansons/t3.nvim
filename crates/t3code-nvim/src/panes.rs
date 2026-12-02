@@ -183,7 +183,8 @@ impl Card {
     fn draw(&self, key: &str, status: &str) -> String {
         let mut out = String::from("\x1b[H\x1b[2J\x1b[?25l\n");
         out += &format!("  {}\n", c(BOLD, self.title.as_deref().unwrap_or("T3 thread")));
-        let state = [self.state.as_deref(), self.detail.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
+        let state =
+            [self.state.as_deref(), self.detail.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(" · ");
         if !state.is_empty() {
             out += &format!("  {state}\n");
         }
@@ -212,7 +213,9 @@ pub fn notify_pane(a: NotifyArgs) -> crate::api::R<()> {
         }
     };
     loop {
-        let mut conn = connect(&opts, &guard, |e| redraw(&card, if e == UPDATED { e } else { "waiting for the t3code-nvim daemon…" }, &mut drawn));
+        let mut conn = connect(&opts, &guard, |e| {
+            redraw(&card, if e == UPDATED { e } else { "waiting for the t3code-nvim daemon…" }, &mut drawn)
+        });
         redraw(&card, "connected", &mut drawn);
         while !conn.is_closed() {
             guard.check();
@@ -241,7 +244,10 @@ pub fn inbox_lines(rows: &BTreeMap<String, serde_json::Value>, now: chrono::Date
         .filter_map(|r| {
             let st = r.get("state").and_then(|s| s.as_str()).unwrap_or("idle");
             let state = State::parse(st)?;
-            let wanted = matches!(state, State::NeedsYou | State::Limited | State::Failed | State::Done | State::Running | State::Waiting);
+            let wanted = matches!(
+                state,
+                State::NeedsYou | State::Limited | State::Failed | State::Done | State::Running | State::Waiting
+            );
             let obj = r.as_object()?;
             let snoozed = t3code_nvim_model::list::is_snoozed(obj, now) && state != State::NeedsYou;
             (wanted && !snoozed).then_some((st, state.order(), r))
@@ -255,7 +261,11 @@ pub fn inbox_lines(rows: &BTreeMap<String, serde_json::Value>, now: chrono::Date
             let s = style(st);
             let title = one_line(r.get("title").and_then(|t| t.as_str()).unwrap_or("untitled"), 60);
             let local = r.get("env_local").and_then(|l| l.as_bool()).unwrap_or(true);
-            let machine = if local { String::new() } else { format!("{}: ", r.get("env_label").and_then(|l| l.as_str()).unwrap_or("")) };
+            let machine = if local {
+                String::new()
+            } else {
+                format!("{}: ", r.get("env_label").and_then(|l| l.as_str()).unwrap_or(""))
+            };
             let when = t3code_nvim_model::time::ago(r.get("updatedAt").and_then(|u| u.as_str()), now);
             format!("  {} {}{}  {}", c(s.col, s.glyph), machine, title, c(DIM, &format!("{} · {when}", s.label)))
         })
@@ -298,7 +308,8 @@ pub fn inbox_pane(a: InboxArgs) -> crate::api::R<()> {
     };
     loop {
         let mut conn = connect(&opts, &guard, |e| {
-            let status = if e == UPDATED { e.to_string() } else { format!("waiting for the t3code-nvim daemon… ({e})") };
+            let status =
+                if e == UPDATED { e.to_string() } else { format!("waiting for the t3code-nvim daemon… ({e})") };
             draw(&rows, &status, "", &mut drawn)
         });
         rows.clear();
@@ -309,7 +320,8 @@ pub fn inbox_pane(a: InboxArgs) -> crate::api::R<()> {
         draw(&rows, "connected", &note, &mut drawn);
         while !conn.is_closed() {
             guard.check();
-            if let Some(Frame::Notification { method, params: Some(p) }) = conn.next_event(Duration::from_millis(1000)) {
+            if let Some(Frame::Notification { method, params: Some(p) }) = conn.next_event(Duration::from_millis(1000))
+            {
                 match method.as_str() {
                     "threads" => {
                         if let Some(full) = p.get("full").and_then(|f| f.as_array()) {

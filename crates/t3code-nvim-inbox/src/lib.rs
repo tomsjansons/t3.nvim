@@ -193,7 +193,8 @@ mod tests {
         let ev2 = events.clone();
         m.start(Arc::new(move |e| ev2.lock().unwrap().push(e)));
         let k = ThreadKey::new("e", "t").unwrap();
-        let entry = InboxEntry { title: "x".into(), state: t3code_nvim_model::State::Running, machine: None, tag: k.tag() };
+        let entry =
+            InboxEntry { title: "x".into(), state: t3code_nvim_model::State::Running, machine: None, tag: k.tag() };
         m.context(&InboxContext { session: Some("s".into()), ..Default::default() });
         m.track(&k, &entry);
         m.update(&k, &entry); // the default: nothing
@@ -203,8 +204,18 @@ mod tests {
         assert_eq!(
             *log.lock().unwrap(),
             [
-                "a start", "b start", "a context Some(\"s\")", "b context Some(\"s\")", "a track e:t x", "b track e:t x",
-                "a signal e:t Clear", "b signal e:t Clear", "a seen e:t", "b seen e:t", "a retire e:t", "b retire e:t"
+                "a start",
+                "b start",
+                "a context Some(\"s\")",
+                "b context Some(\"s\")",
+                "a track e:t x",
+                "b track e:t x",
+                "a signal e:t Clear",
+                "b signal e:t Clear",
+                "a seen e:t",
+                "b seen e:t",
+                "a retire e:t",
+                "b retire e:t"
             ]
         );
         assert_eq!(events.lock().unwrap().len(), 2, "both report to the one sink");

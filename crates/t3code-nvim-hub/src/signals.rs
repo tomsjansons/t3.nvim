@@ -26,12 +26,12 @@ use crate::io::{Effect, InboxContext, InboxEntry, Persist};
 use crate::{ClientId, Hub};
 use chrono::{DateTime, TimeZone, Utc};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use t3code_nvim_proto::request::Role;
 use t3code_nvim_lifecycle::ActionJournal;
 use t3code_nvim_model::list::is_snoozed;
 use t3code_nvim_model::time::parse_iso;
 use t3code_nvim_model::{thread_state, Get, Obj, State, ThreadKey};
 use t3code_nvim_proto::event::Osc;
+use t3code_nvim_proto::request::Role;
 use t3code_nvim_proto::Event;
 use t3code_nvim_signals::{Attention, Baseline, Ctx, Snapshot, Tracker};
 
@@ -81,11 +81,17 @@ impl<Tz: TimeZone> Hub<Tz> {
             }
         }
         let state = State::parse(row.st("state")).unwrap_or_else(|| thread_state(row));
-        let snap = Snapshot { state, run_id: row.s("latestRunId").map(String::from), title: row.s("title").map(String::from) };
+        let snap =
+            Snapshot { state, run_id: row.s("latestRunId").map(String::from), title: row.s("title").map(String::from) };
         if self.signals.tracker.last(key) == Some(&snap) {
             return;
         }
-        let ctx = Ctx { seen: self.signals.seen.contains(key), snoozed: is_snoozed(row, now), done_mode: self.cfg.done_mode, now };
+        let ctx = Ctx {
+            seen: self.signals.seen.contains(key),
+            snoozed: is_snoozed(row, now),
+            done_mode: self.cfg.done_mode,
+            now,
+        };
         let atts = self.signals.tracker.observe(key, snap, &ctx);
         self.signals.dirty = true;
         let entry = self.entry_for(key, row, state);
@@ -119,7 +125,12 @@ impl<Tz: TimeZone> Hub<Tz> {
         for key in std::mem::take(&mut self.signals.readopt) {
             let pending = self.signals.pending.get(&key);
             let worth = pending.is_some_and(|q| {
-                q.iter().any(|a| matches!(a, Attention::NeedsYou { .. } | Attention::TurnStart { .. } | Attention::TurnEnd { ok: false }))
+                q.iter().any(|a| {
+                    matches!(
+                        a,
+                        Attention::NeedsYou { .. } | Attention::TurnStart { .. } | Attention::TurnEnd { ok: false }
+                    )
+                })
             });
             match self.signals.entries.get(&key).cloned() {
                 Some(entry) if worth && !self.signals.dismissed.contains(&key) => {
@@ -164,7 +175,12 @@ impl<Tz: TimeZone> Hub<Tz> {
         let mut now_seen = BTreeSet::new();
         for c in self.clients.values() {
             let (Some(k), true) = (&c.viewing, c.focused) else { continue };
-            let active = c.hello().and_then(|h| h.zellij.as_ref()).and_then(|z| self.pane_active.get(&z.pane_id)).copied().unwrap_or(true);
+            let active = c
+                .hello()
+                .and_then(|h| h.zellij.as_ref())
+                .and_then(|z| self.pane_active.get(&z.pane_id))
+                .copied()
+                .unwrap_or(true);
             if active {
                 now_seen.insert(k.clone());
             }
@@ -178,7 +194,10 @@ impl<Tz: TimeZone> Hub<Tz> {
     /// Work out where the inbox lives; tell it when that changed.
     pub(crate) fn refresh_context(&mut self) {
         let in_zellij = |role: Role| {
-            self.clients.values().filter(move |c| c.role() == Some(role) && !c.closing).filter_map(|c| c.hello()?.zellij.clone())
+            self.clients
+                .values()
+                .filter(move |c| c.role() == Some(role) && !c.closing)
+                .filter_map(|c| c.hello()?.zellij.clone())
         };
         let session = in_zellij(Role::Inbox).next().or_else(|| in_zellij(Role::Main).next()).map(|z| z.session);
         let mut ctx = InboxContext { session: session.clone(), ..Default::default() };

@@ -384,8 +384,21 @@ pub enum Event {
 impl Event {
     /// Every event name, in declaration order.
     pub const METHODS: [&'static str; 15] = [
-        "threads", "envs", "reset", "item", "transition", "meta", "state", "image", "questions", "info", "error",
-        "settled", "focus", "osc", "conn",
+        "threads",
+        "envs",
+        "reset",
+        "item",
+        "transition",
+        "meta",
+        "state",
+        "image",
+        "questions",
+        "info",
+        "error",
+        "settled",
+        "focus",
+        "osc",
+        "conn",
     ];
 
     /// An `error` event from a typed error.

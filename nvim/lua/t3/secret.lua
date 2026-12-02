@@ -41,14 +41,18 @@ local function wrap(text, width)
     end
     table.insert(out, line)
   end
-  while #out > 0 and out[#out] == "" do table.remove(out) end
+  while #out > 0 and out[#out] == "" do
+    table.remove(out)
+  end
   return out
 end
 
 --- The card as markdown lines.
 function S.lines(card, width)
   local l = { "# " .. (card.label or "a secret"), "" }
-  for _, x in ipairs(wrap(card.reason, width)) do table.insert(l, x) end
+  for _, x in ipairs(wrap(card.reason, width)) do
+    table.insert(l, x)
+  end
   if card.url then
     table.insert(l, "")
     table.insert(l, "Get it here (`o`): " .. card.url)
@@ -58,7 +62,10 @@ function S.lines(card, width)
     table.insert(l, "It asks for:")
     for _, f in ipairs(card.fields) do
       local how = f.secret == false and "shown as you type" or "hidden"
-      table.insert(l, "- " .. f.label .. " (" .. how .. ")" .. (f.placeholder and (" — e.g. " .. f.placeholder) or ""))
+      table.insert(
+        l,
+        "- " .. f.label .. " (" .. how .. ")" .. (f.placeholder and (" — e.g. " .. f.placeholder) or "")
+      )
     end
   elseif card.placeholder then
     table.insert(l, "Looks like: " .. card.placeholder)
@@ -68,7 +75,10 @@ function S.lines(card, width)
     table.insert(l, "The agent gets it as a file to use in commands.")
   end
   table.insert(l, "")
-  table.insert(l, "> Typed at the prompt below, never into a buffer; it goes to T3's secret store and the agent never sees it.")
+  table.insert(
+    l,
+    "> Typed at the prompt below, never into a buffer; it goes to T3's secret store and the agent never sees it."
+  )
   return l
 end
 
@@ -99,7 +109,9 @@ function S.with_session(client, call, done)
     local ok = S.confirm(
       "Answering secret requests needs t3code-nvim's own T3 session (T3 accepts its usual sign-in only for MCP). "
         .. "Create one on this machine now? It lasts 30 days and is listed in T3 Settings → Access.",
-      "&Create\n&Not now", 1)
+      "&Create\n&Not now",
+      1
+    )
     if ok ~= 1 then return done(err) end
     client:request("login", { secrets = true }, function(lerr)
       if lerr then return done(lerr) end
@@ -119,11 +131,18 @@ function S.card(chat, card, next)
   vim.bo[buf].filetype = "markdown"
   local H = math.min(#lines + 1, math.max(6, vim.o.lines - 8))
   local win = api.nvim_open_win(buf, true, {
-    relative = "editor", width = W, height = H,
-    row = math.max(0, math.floor((vim.o.lines - H) / 2) - 1), col = math.floor((vim.o.columns - W) / 2),
-    border = "rounded", style = "minimal", zindex = 50,
-    title = " secret request ", title_pos = "left",
-    footer = " <CR> enter · " .. (card.url and "o open page · " or "") .. "d decline · q later ", footer_pos = "right",
+    relative = "editor",
+    width = W,
+    height = H,
+    row = math.max(0, math.floor((vim.o.lines - H) / 2) - 1),
+    col = math.floor((vim.o.columns - W) / 2),
+    border = "rounded",
+    style = "minimal",
+    zindex = 50,
+    title = " secret request ",
+    title_pos = "left",
+    footer = " <CR> enter · " .. (card.url and "o open page · " or "") .. "d decline · q later ",
+    footer_pos = "right",
   })
   vim.wo[win].wrap = true
   vim.wo[win].linebreak = true
@@ -135,23 +154,27 @@ function S.card(chat, card, next)
   local key = { key = chat.key, item_id = card.item_id, thread_id = card.thread_id }
   local function send(answer, done_msg)
     busy = true
-    S.with_session(chat.client, function(cb)
-      chat.client:request("secret.answer", vim.tbl_extend("force", key, { answer = answer }), cb)
-    end, function(err)
-      busy = false
-      answer = nil -- drop our reference to the value
-      if err then
-        notify("secret: " .. proto.message_for(err), vim.log.levels.ERROR)
-        if err.kind ~= "need_secrets_login" and err.kind ~= "transport" then close() end
-        return
+    S.with_session(
+      chat.client,
+      function(cb) chat.client:request("secret.answer", vim.tbl_extend("force", key, { answer = answer }), cb) end,
+      function(err)
+        busy = false
+        answer = nil -- drop our reference to the value
+        if err then
+          notify("secret: " .. proto.message_for(err), vim.log.levels.ERROR)
+          if err.kind ~= "need_secrets_login" and err.kind ~= "transport" then close() end
+          return
+        end
+        close()
+        notify(done_msg)
+        next()
       end
-      close()
-      notify(done_msg)
-      next()
-    end)
+    )
   end
   local function map(lhs, fn)
-    vim.keymap.set("n", lhs, function() if not busy then fn() end end, { buffer = buf, nowait = true, silent = true })
+    vim.keymap.set("n", lhs, function()
+      if not busy then fn() end
+    end, { buffer = buf, nowait = true, silent = true })
   end
   map("<CR>", function()
     local answer = S.prompt(card)
@@ -160,7 +183,15 @@ function S.card(chat, card, next)
     send(answer, "secret saved: " .. (card.label or "") .. " (the agent gets a reference, not the value)")
   end)
   map("d", function()
-    if S.confirm("Decline \"" .. (card.label or "this") .. "\"? The agent is told to go on without it.", "&Decline\n&Cancel", 2) ~= 1 then return end
+    if
+      S.confirm(
+        'Decline "' .. (card.label or "this") .. '"? The agent is told to go on without it.',
+        "&Decline\n&Cancel",
+        2
+      ) ~= 1
+    then
+      return
+    end
     send({ type = "decline" }, "secret request declined")
   end)
   map("o", function()
@@ -186,7 +217,7 @@ function S.run(chat, asks)
     S.with_session(chat.client, function(cb) chat.client:request("secret.card", params, cb) end, function(err, card)
       if err then return notify("secret: " .. proto.message_for(err), vim.log.levels.ERROR) end
       if card.status ~= "pending" then
-        notify("\"" .. (card.label or "secret") .. "\" was already " .. tostring(card.status))
+        notify('"' .. (card.label or "secret") .. '" was already ' .. tostring(card.status))
         return next_one()
       end
       S.card(chat, card, function() vim.schedule(next_one) end)

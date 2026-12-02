@@ -104,7 +104,9 @@ impl SecretAnswer {
             SecretAnswer::Decline => None,
             SecretAnswer::Save { secret: Some(s), values: None } => s.is_blank().then_some("the value is empty"),
             SecretAnswer::Save { secret: None, values: Some(v) } if v.is_empty() => Some("no values"),
-            SecretAnswer::Save { secret: None, values: Some(v) } => v.values().any(Secret::is_blank).then_some("a value is empty"),
+            SecretAnswer::Save { secret: None, values: Some(v) } => {
+                v.values().any(Secret::is_blank).then_some("a value is empty")
+            }
             SecretAnswer::Save { .. } => Some("a save carries either `secret` or `values`"),
         }
     }
@@ -195,6 +197,9 @@ mod tests {
         assert!(save(None, Some(&[])).problem().is_some());
         assert!(save(None, None).problem().is_some());
         assert!(save(Some("x"), Some(&[("a", "1")])).problem().is_some());
-        assert_eq!(serde_json::from_value::<SecretAnswer>(serde_json::json!({"type": "decline"})).unwrap(), SecretAnswer::Decline);
+        assert_eq!(
+            serde_json::from_value::<SecretAnswer>(serde_json::json!({"type": "decline"})).unwrap(),
+            SecretAnswer::Decline
+        );
     }
 }

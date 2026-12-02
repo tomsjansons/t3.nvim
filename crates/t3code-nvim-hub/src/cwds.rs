@@ -92,8 +92,16 @@ impl<Tz: TimeZone> Hub<Tz> {
         for (tid, at) in todo {
             self.cwds.reading.insert((env.to_string(), tid.clone()));
             // only the thread header is wanted; one short item is the least a read returns
-            let args = json!({"environmentId": arg, "threadId": tid, "view": "activity", "limit": 1, "maxCharsPerItem": 1});
-            self.call_t3(env, "t3_thread_read", args, TIMEOUT, Lane::Poll, Call::Cwd { env: env.to_string(), thread: tid, at });
+            let args =
+                json!({"environmentId": arg, "threadId": tid, "view": "activity", "limit": 1, "maxCharsPerItem": 1});
+            self.call_t3(
+                env,
+                "t3_thread_read",
+                args,
+                TIMEOUT,
+                Lane::Poll,
+                Call::Cwd { env: env.to_string(), thread: tid, at },
+            );
         }
     }
 
@@ -103,7 +111,9 @@ impl<Tz: TimeZone> Hub<Tz> {
         self.cwds.reading.remove(&k);
         match result {
             // good for the listed `updatedAt` it was read for: the read is at least as new
-            Ok(d) if d.get("thread").and_then(|t| t.get("worktreePath")).is_some() => self.remember_cwd(env, &d, Some(&at)),
+            Ok(d) if d.get("thread").and_then(|t| t.get("worktreePath")).is_some() => {
+                self.remember_cwd(env, &d, Some(&at))
+            }
             _ => {
                 self.cwds.failed.insert(k, at);
             }

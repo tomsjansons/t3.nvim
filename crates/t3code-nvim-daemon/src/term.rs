@@ -17,7 +17,9 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use t3code_nvim_lifecycle::{Action, DefaultPolicy, Resource, Verb};
 use t3code_nvim_model::ThreadKey;
-use t3code_nvim_term::{OpenMode, Opened, RealZellij, TermConfig, TermError, TermHost, TermTarget, ZellijCli, ZellijSessionHost};
+use t3code_nvim_term::{
+    OpenMode, Opened, RealZellij, TermConfig, TermError, TermHost, TermTarget, ZellijCli, ZellijSessionHost,
+};
 
 /// What the daemon does with terminal sessions.
 pub trait Terminals: Send + Sync {
@@ -84,12 +86,20 @@ pub fn term_config(cfg: &DaemonConfig) -> TermConfig {
 /// The session host the configuration asks for, running `t3code-nvim` at `exe` in its wrappers.
 pub fn host_with<Z: ZellijCli>(cfg: &DaemonConfig, zellij: Z, exe: String) -> ZellijSessionHost<Z> {
     let user_config = t3code_nvim_term::host::find_user_config(|k| std::env::var(k).ok(), &zellij);
-    ZellijSessionHost { zellij, cache_dir: cfg.cache_dir.clone(), t3code_nvim_exe: exe, user_config, prefix: term_config(cfg).prefix }
+    ZellijSessionHost {
+        zellij,
+        cache_dir: cfg.cache_dir.clone(),
+        t3code_nvim_exe: exe,
+        user_config,
+        prefix: term_config(cfg).prefix,
+    }
 }
 
 /// The real host: `zellij` on `PATH`, this executable in the wrappers.
 pub fn host(cfg: &DaemonConfig) -> ZellijSessionHost<RealZellij> {
-    let exe = crate::client::daemon_program().map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(|_| "t3code-nvim".into());
+    let exe = crate::client::daemon_program()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "t3code-nvim".into());
     host_with(cfg, RealZellij, exe)
 }
 
@@ -155,7 +165,10 @@ mod tests {
         assert_eq!(lifecycle_policy_text("").0, DefaultPolicy::default());
         let (p, e) = lifecycle_policy_text("[lifecycle]\non_manual_settle = \"keep\"\non_other_settle = \"kill\"\n");
         assert_eq!(e, None);
-        assert_eq!(p, DefaultPolicy { on_manual_settle: Verb::Keep, on_auto_settle: Verb::Keep, on_other_settle: Verb::Kill });
+        assert_eq!(
+            p,
+            DefaultPolicy { on_manual_settle: Verb::Keep, on_auto_settle: Verb::Keep, on_other_settle: Verb::Kill }
+        );
         let (p, e) = lifecycle_policy_text("[lifecycle]\non_manual_settle = \"nuke\"\n");
         assert_eq!(p, DefaultPolicy::default());
         assert!(e.unwrap().contains("[lifecycle]"));

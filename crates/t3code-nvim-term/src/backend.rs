@@ -38,7 +38,12 @@ pub struct CommandSpec {
 impl CommandSpec {
     /// `program args…` with no cwd or environment of its own.
     pub fn new(program: impl Into<String>, args: impl IntoIterator<Item = impl Into<String>>) -> CommandSpec {
-        CommandSpec { program: program.into(), args: args.into_iter().map(Into::into).collect(), cwd: None, env: vec![] }
+        CommandSpec {
+            program: program.into(),
+            args: args.into_iter().map(Into::into).collect(),
+            cwd: None,
+            env: vec![],
+        }
     }
 
     /// As a [`std::process::Command`].
@@ -276,8 +281,18 @@ mod tests {
         assert_eq!(
             c.args,
             [
-                "-tt", "-o", "ConnectTimeout=8", "-o", "ControlMaster=auto", "-o", "ControlPath=/c/ssh-%C", "-o", "ControlPersist=120",
-                "--", "toms@devinator.ts.net", "cd '/w/it'\"'\"'s' 2>/dev/null || cd; exec \"$SHELL\" -l",
+                "-tt",
+                "-o",
+                "ConnectTimeout=8",
+                "-o",
+                "ControlMaster=auto",
+                "-o",
+                "ControlPath=/c/ssh-%C",
+                "-o",
+                "ControlPersist=120",
+                "--",
+                "toms@devinator.ts.net",
+                "cd '/w/it'\"'\"'s' 2>/dev/null || cd; exec \"$SHELL\" -l",
             ]
         );
         let Open::Exec(c) = ssh(&dir.path().join("none.json")).open(&target(false, None)).unwrap() else { panic!() };
@@ -322,7 +337,10 @@ mod tests {
     fn local_argv() {
         let l = LocalBackend { shell: "/bin/zsh".into(), home: "/home/u".into() };
         let c = l.argv(Some("/w"), true);
-        assert_eq!((c.program.as_str(), c.args.clone(), c.cwd.clone()), ("/bin/zsh", vec!["-l".to_string()], Some(PathBuf::from("/w"))));
+        assert_eq!(
+            (c.program.as_str(), c.args.clone(), c.cwd.clone()),
+            ("/bin/zsh", vec!["-l".to_string()], Some(PathBuf::from("/w")))
+        );
         assert_eq!(l.argv(Some("/w"), false).cwd, Some(PathBuf::from("/home/u")));
         assert_eq!(l.argv(None, true).cwd, Some(PathBuf::from("/home/u")));
     }
@@ -330,7 +348,12 @@ mod tests {
     #[test]
     fn picks_the_first_available() {
         let b = Backends {
-            ssh: SshBackend { program: "no-such-ssh-t3code-nvim".into(), hosts_file: "/none".into(), control_dir: "/c".into(), path: Some("/nonexistent".into()) },
+            ssh: SshBackend {
+                program: "no-such-ssh-t3code-nvim".into(),
+                hosts_file: "/none".into(),
+                control_dir: "/c".into(),
+                path: Some("/nonexistent".into()),
+            },
             local: LocalBackend { shell: "/bin/sh".into(), home: "/".into() },
         };
         let t = target(false, None);

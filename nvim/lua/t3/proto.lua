@@ -11,21 +11,58 @@ P.MAX_FRAME = 1024 * 1024
 
 --- Request methods (t3code_nvim_proto::Request::METHODS).
 P.METHODS = {
-  "hello", "list.sub", "list.unsub", "thread.open", "thread.close", "thread.more", "send", "stop",
-  "settle", "unsettle", "snooze.presets", "snooze", "unsnooze", "questions", "answer",
-  "projects", "launch", "viewing", "term.open", "retitle", "complete", "login", "status", "shutdown",
-  "secret.card", "secret.answer",
+  "hello",
+  "list.sub",
+  "list.unsub",
+  "thread.open",
+  "thread.close",
+  "thread.more",
+  "send",
+  "stop",
+  "settle",
+  "unsettle",
+  "snooze.presets",
+  "snooze",
+  "unsnooze",
+  "questions",
+  "answer",
+  "projects",
+  "launch",
+  "viewing",
+  "term.open",
+  "retitle",
+  "complete",
+  "login",
+  "status",
+  "shutdown",
+  "secret.card",
+  "secret.answer",
 }
 
 --- Event names (t3code_nvim_proto::Event::METHODS).
 P.EVENTS = {
-  "threads", "envs", "reset", "item", "transition", "meta", "state", "image", "questions", "info",
-  "error", "settled", "focus", "osc", "conn",
+  "threads",
+  "envs",
+  "reset",
+  "item",
+  "transition",
+  "meta",
+  "state",
+  "image",
+  "questions",
+  "info",
+  "error",
+  "settled",
+  "focus",
+  "osc",
+  "conn",
 }
 
 local function set(list)
   local s = {}
-  for _, v in ipairs(list) do s[v] = true end
+  for _, v in ipairs(list) do
+    s[v] = true
+  end
   return s
 end
 P.is_method = set(P.METHODS)
@@ -33,12 +70,22 @@ P.is_event = set(P.EVENTS)
 
 --- Error kinds and their JSON-RPC codes (t3code_nvim_proto::ErrorKind::code).
 P.CODES = {
-  need_login = -32001, version = -32002, not_found = -32003, mode_denied = -32004,
-  transport = -32005, t3 = -32006, need_secrets_login = -32007, bad_request = -32600,
+  need_login = -32001,
+  version = -32002,
+  not_found = -32003,
+  mode_denied = -32004,
+  transport = -32005,
+  t3 = -32006,
+  need_secrets_login = -32007,
+  bad_request = -32600,
 }
 local BY_CODE = {}
-for k, c in pairs(P.CODES) do BY_CODE[c] = k end
-for _, c in ipairs({ -32700, -32601, -32602 }) do BY_CODE[c] = "bad_request" end -- parse / method / params
+for k, c in pairs(P.CODES) do
+  BY_CODE[c] = k
+end
+for _, c in ipairs({ -32700, -32601, -32602 }) do
+  BY_CODE[c] = "bad_request"
+end -- parse / method / params
 
 --- A JSON-RPC error object as {kind, message, tool?, code}: `data.kind` wins, else the code
 --- decides; unknown codes read as `t3` (a server-side failure), like ErrorKind::from_code.
@@ -76,7 +123,9 @@ function P.version_order(v)
   local pkg, mtime = v:match("^(.-)%+(%d+)$")
   if not pkg then return nil end
   local nums = {}
-  for part in (pkg .. "."):gmatch("([^%.%-]*)[%.%-]") do table.insert(nums, tonumber(part) or 0) end
+  for part in (pkg .. "."):gmatch("([^%.%-]*)[%.%-]") do
+    table.insert(nums, tonumber(part) or 0)
+  end
   return { nums = nums, mtime = tonumber(mtime) }
 end
 
@@ -109,16 +158,20 @@ function P.split_key(key)
   return env, thread
 end
 
-function P.key(env, thread)
-  return env .. ":" .. thread
-end
+function P.key(env, thread) return env .. ":" .. thread end
 
 --- Whether a decoded event's params have what the client relies on: a string key and a
 --- numeric seq where the event is per thread, and the fields it reads.
 local NEEDS = {
-  item = { item = "table" }, transition = { label = "string" }, meta = { machine = "string" },
-  state = { state = "string" }, questions = { requests = "table" }, osc = { data = "string" },
-  image = { path = "string" }, info = { msg = "string" }, error = { msg = "string" },
+  item = { item = "table" },
+  transition = { label = "string" },
+  meta = { machine = "string" },
+  state = { state = "string" },
+  questions = { requests = "table" },
+  osc = { data = "string" },
+  image = { path = "string" },
+  info = { msg = "string" },
+  error = { msg = "string" },
 }
 local KEYED = set({ "item", "transition", "meta", "state", "image", "questions", "settled", "focus", "osc" })
 

@@ -14,22 +14,58 @@ use t3code_nvim_proto::{ErrorKind, Event};
 enum Step {
     Connect(u64, u8),
     Gone(u64),
-    Open { c: u64, k: u8, since: Option<u8> },
-    Close { c: u64, k: u8 },
-    ListSub { c: u64, all: bool },
-    Viewing { c: u64, k: u8, focused: bool },
-    Send { c: u64, k: u8, files: bool },
-    Settle { c: u64, k: u8 },
-    More { c: u64, k: u8 },
+    Open {
+        c: u64,
+        k: u8,
+        since: Option<u8>,
+    },
+    Close {
+        c: u64,
+        k: u8,
+    },
+    ListSub {
+        c: u64,
+        all: bool,
+    },
+    Viewing {
+        c: u64,
+        k: u8,
+        focused: bool,
+    },
+    Send {
+        c: u64,
+        k: u8,
+        files: bool,
+    },
+    Settle {
+        c: u64,
+        k: u8,
+    },
+    More {
+        c: u64,
+        k: u8,
+    },
     Status(u64),
     Garbage(u64),
     Advance(u8),
-    Answer { idx: usize, ok: bool },
-    AnswerOp { idx: usize, ok: bool },
+    Answer {
+        idx: usize,
+        ok: bool,
+    },
+    AnswerOp {
+        idx: usize,
+        ok: bool,
+    },
     Drain(u64),
     Activate(u8),
-    Visible { pane: u8, active: bool },
-    Change { k: u8, status: u8 },
+    Visible {
+        pane: u8,
+        active: bool,
+    },
+    Change {
+        k: u8,
+        status: u8,
+    },
     /// The daemon loses a call's answer (the hub's timeout has to step in).
     Drop(usize),
     /// The environments change (one machine comes or goes).
@@ -88,12 +124,10 @@ impl World {
             c.queue.frames = 12;
             c.osc = Some(Box::new(|a| vec![att(a)]));
         });
-        h.t3.threads.insert(
-            "L".into(),
-            vec![row("t0", "completed", "r1", t0()), row("t1", "running", "r1", t0())],
-        );
+        h.t3.threads.insert("L".into(), vec![row("t0", "completed", "r1", t0()), row("t1", "running", "r1", t0())]);
         for t in ["t0", "t1"] {
-            h.t3.items.insert(key("L", t), (0..4).map(|i| item(&format!("{t}{i}"), i, "assistant_message", "x")).collect());
+            h.t3.items
+                .insert(key("L", t), (0..4).map(|i| item(&format!("{t}{i}"), i, "assistant_message", "x")).collect());
         }
         let eff = h.envs(vec![local(), remote()]);
         let mut w = World {
@@ -176,13 +210,17 @@ impl World {
             }
             Step::Close { c, k } if live(&c) => self.h.req_json(c, "thread.close", json!({"key": World::key(k)})),
             Step::ListSub { c, all } if live(&c) => self.h.req_json(c, "list.sub", json!({"all": all})),
-            Step::Viewing { c, k, focused } if live(&c) => self.h.req_json(c, "viewing", json!({"key": World::key(k), "focused": focused})),
+            Step::Viewing { c, k, focused } if live(&c) => {
+                self.h.req_json(c, "viewing", json!({"key": World::key(k), "focused": focused}))
+            }
             Step::Send { c, k, files } if live(&c) => {
                 let files = if files { json!([{"path": "/tmp/x.png"}]) } else { json!([]) };
                 self.h.req_json(c, "send", json!({"key": World::key(k), "text": "hi", "files": files}))
             }
             Step::Settle { c, k } if live(&c) => self.h.req_json(c, "settle", json!({"key": World::key(k)})),
-            Step::More { c, k } if live(&c) => self.h.req_json(c, "thread.more", json!({"key": World::key(k), "before": 0})),
+            Step::More { c, k } if live(&c) => {
+                self.h.req_json(c, "thread.more", json!({"key": World::key(k), "before": 0}))
+            }
             Step::Status(c) if live(&c) => self.h.req_json(c, "status", json!({})),
             Step::Garbage(c) if live(&c) => self.h.raw(c, "thread.open", json!({"key": 3})),
             Step::Drop(idx) => {
@@ -220,16 +258,24 @@ impl World {
                     return;
                 }
                 let (corr, _) = self.h.ops.remove(idx % self.h.ops.len());
-                let result = if ok { Ok("/cache/remote/x.png".into()) } else { Err(ErrorInfo::new(ErrorKind::Transport, "no")) };
+                let result =
+                    if ok { Ok("/cache/remote/x.png".into()) } else { Err(ErrorInfo::new(ErrorKind::Transport, "no")) };
                 self.h.input(InputKind::OpsResult { corr, result, files: vec![] })
             }
             Step::Drain(c) if live(&c) => self.h.input(InputKind::ClientDrained { client: c, frames: 8, bytes: 4096 }),
             Step::Activate(k) => self.h.input(InputKind::Inbox(InboxEvent::Activated(key("L", &format!("t{k}"))))),
-            Step::Visible { pane, active } => self.h.input(InputKind::Inbox(InboxEvent::Visibility { pane_id: pane as u32, active })),
+            Step::Visible { pane, active } => {
+                self.h.input(InputKind::Inbox(InboxEvent::Visibility { pane_id: pane as u32, active }))
+            }
             Step::Change { k, status } => {
                 let t = format!("t{k}");
                 let rows = self.h.t3.threads.get_mut("L").unwrap();
-                let r = row(&t, STATUSES[status as usize], &format!("r{}", self.clock), t0() + chrono::Duration::seconds(self.clock));
+                let r = row(
+                    &t,
+                    STATUSES[status as usize],
+                    &format!("r{}", self.clock),
+                    t0() + chrono::Duration::seconds(self.clock),
+                );
                 match rows.iter_mut().find(|x| x["threadId"] == t.as_str()) {
                     Some(x) => *x = r,
                     None => rows.push(r),
@@ -280,7 +326,12 @@ impl World {
             if !self.live.contains(&c) || self.cut.contains(&c) {
                 continue;
             }
-            assert_eq!(self.answered.get(&id).copied().unwrap_or(0), 1, "request {id} of client {c}: {:?}", self.h.asked[&id]);
+            assert_eq!(
+                self.answered.get(&id).copied().unwrap_or(0),
+                1,
+                "request {id} of client {c}: {:?}",
+                self.h.asked[&id]
+            );
         }
     }
 }

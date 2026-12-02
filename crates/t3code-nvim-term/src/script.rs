@@ -76,7 +76,10 @@ mod tests {
     fn bakes_in_the_target() {
         let s = wrapper_script("/usr/bin/t3code-nvim", &target(false, Some("/w/it's here")), "t3@dev-box-1");
         assert!(s.starts_with("#!/bin/sh\n"));
-        assert!(s.contains("\n/usr/bin/t3code-nvim term --key=E1:th:1 --machine='dev box' --cwd='/w/it'\"'\"'s here'\n"), "{s}");
+        assert!(
+            s.contains("\n/usr/bin/t3code-nvim term --key=E1:th:1 --machine='dev box' --cwd='/w/it'\"'\"'s here'\n"),
+            "{s}"
+        );
         assert!(!s.contains("--local"));
         assert!(s.contains("# t3code-nvim terminal for E1:th:1 (fix the 'thing')"), "{s}");
         let s = wrapper_script("/x/t3code-nvim", &target(true, None), "t3@x");
@@ -94,7 +97,11 @@ mod tests {
     fn the_script_runs_in_sh() {
         let dir = tempfile::tempdir().unwrap();
         let exe = dir.path().join("fake t3code-nvim");
-        std::fs::write(&exe, "#!/bin/sh\nfor a in \"$@\"; do echo \"[$a]\"; done\necho \"sock=$SSH_AUTH_SOCK\"\nexit 127\n").unwrap();
+        std::fs::write(
+            &exe,
+            "#!/bin/sh\nfor a in \"$@\"; do echo \"[$a]\"; done\necho \"sock=$SSH_AUTH_SOCK\"\nexit 127\n",
+        )
+        .unwrap();
         std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let mut t = target(false, Some("-w d"));
         t.vars = vec![("SSH_AUTH_SOCK".into(), "/run/s".into())];

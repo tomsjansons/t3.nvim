@@ -10,7 +10,10 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 use t3code_nvim_hub::{Corr, ErrorInfo, Op};
 use t3code_nvim_mcp::{T3Error, R};
-use t3code_nvim_ops::{expand_user, launch_with_files, send_with_files, FileSpec, ImageMap, RemoteFiles, SendCtx, SshRemoteFiles, T3Uploads};
+use t3code_nvim_ops::{
+    expand_user, launch_with_files, send_with_files, FileSpec, ImageMap, RemoteFiles, SendCtx, SshRemoteFiles,
+    T3Uploads,
+};
 use t3code_nvim_proto::request::CompleteWhat;
 use t3code_nvim_proto::{ErrorKind, FileRef};
 
@@ -35,7 +38,13 @@ pub(crate) struct OpsCtx {
 pub const FETCHERS: usize = 4;
 
 impl OpsCtx {
-    pub fn new(cfg: Arc<DaemonConfig>, factory: Arc<Factory>, results: Sender<Msg>, envs_nudge: Sender<()>, terminals: Arc<dyn crate::term::Terminals>) -> OpsCtx {
+    pub fn new(
+        cfg: Arc<DaemonConfig>,
+        factory: Arc<Factory>,
+        results: Sender<Msg>,
+        envs_nudge: Sender<()>,
+        terminals: Arc<dyn crate::term::Terminals>,
+    ) -> OpsCtx {
         let remote: Arc<dyn RemoteFiles> = Arc::new(SshRemoteFiles::new(cfg.cache_dir.clone()));
         let (fetches, rx) = std::sync::mpsc::channel::<(Corr, Op)>();
         let rx = Arc::new(std::sync::Mutex::new(rx));
@@ -101,20 +110,28 @@ impl OpsCtx {
             Op::LoginSecrets => (self.login_secrets(), vec![]),
             Op::SecretCard { thread_id, item_id } => {
                 let r = self.rpc().and_then(|rpc| {
-                    t3code_nvim_t3rpc::secrets::card(&rpc, &thread_id, &item_id, SECRET_TIMEOUT).map_err(|e| rpc_error(t3code_nvim_t3rpc::secrets::GET_TURN_ITEM, e))
+                    t3code_nvim_t3rpc::secrets::card(&rpc, &thread_id, &item_id, SECRET_TIMEOUT)
+                        .map_err(|e| rpc_error(t3code_nvim_t3rpc::secrets::GET_TURN_ITEM, e))
                 });
                 (r.map(|card| serde_json::to_string(&card).unwrap_or_default()), vec![])
             }
             Op::SecretAnswer { thread_id, item_id, answer } => {
                 let r = self.rpc().and_then(|rpc| {
-                    t3code_nvim_t3rpc::secrets::answer(&rpc, &thread_id, &item_id, &answer, SECRET_TIMEOUT).map_err(|e| rpc_error(t3code_nvim_t3rpc::secrets::ANSWER, e))
+                    t3code_nvim_t3rpc::secrets::answer(&rpc, &thread_id, &item_id, &answer, SECRET_TIMEOUT)
+                        .map_err(|e| rpc_error(t3code_nvim_t3rpc::secrets::ANSWER, e))
                 });
                 // the value goes with `answer`, dropped (and zeroed) here
                 drop(answer);
                 (r.map(|()| String::new()), vec![])
             }
             Op::TermOpen { key, env, cwd, title, ssh_auth_sock } => {
-                let vars = t3code_nvim_term::TermTarget::passed_vars(|k| if k == "SSH_AUTH_SOCK" { ssh_auth_sock.clone() } else { None });
+                let vars = t3code_nvim_term::TermTarget::passed_vars(|k| {
+                    if k == "SSH_AUTH_SOCK" {
+                        ssh_auth_sock.clone()
+                    } else {
+                        None
+                    }
+                });
                 let target = t3code_nvim_term::TermTarget { key, env, cwd, label: title, vars };
                 let r = self.terminals.open(&target).map(|o| {
                     for w in &o.warnings {
@@ -127,12 +144,20 @@ impl OpsCtx {
                 }
                 (r.map_err(|e| ErrorInfo::new(ErrorKind::Transport, e.0)), vec![])
             }
-            Op::Complete { env, cwd, provider, what } => (self.complete(&env, cwd, provider.as_deref(), what).map_err(|e| error_info(&e)), vec![]),
+            Op::Complete { env, cwd, provider, what } => {
+                (self.complete(&env, cwd, provider.as_deref(), what).map_err(|e| error_info(&e)), vec![])
+            }
         }
     }
 
     /// `Op::Complete`: the listing script, here or over SSH, parsed into `Completions` (JSON).
-    fn complete(&self, env: &t3code_nvim_model::Env, cwd: Option<String>, provider: Option<&str>, what: CompleteWhat) -> R<String> {
+    fn complete(
+        &self,
+        env: &t3code_nvim_model::Env,
+        cwd: Option<String>,
+        provider: Option<&str>,
+        what: CompleteWhat,
+    ) -> R<String> {
         use t3code_nvim_ops::complete as c;
         let timeout = std::time::Duration::from_secs(15);
         let family = c::family(provider);
@@ -162,15 +187,27 @@ impl OpsCtx {
     }
 
     /// `send_with_files`, after spooling inline bytes. Returns the note and the local paths.
-    fn send(&self, env: &t3code_nvim_model::Env, thread_id: &str, text: &str, files: &[FileRef]) -> R<(String, Vec<String>)> {
+    fn send(
+        &self,
+        env: &t3code_nvim_model::Env,
+        thread_id: &str,
+        text: &str,
+        files: &[FileRef],
+    ) -> R<(String, Vec<String>)> {
         self.with_files(env, thread_id, files, |ctx, specs| send_with_files(ctx, text, specs))
     }
 
     /// `launch_with_files`, after spooling inline bytes. Returns `{"threadId", "note"}` as JSON
     /// text and the local paths.
-    fn launch(&self, env: &t3code_nvim_model::Env, args: serde_json::Value, files: &[FileRef]) -> R<(String, Vec<String>)> {
+    fn launch(
+        &self,
+        env: &t3code_nvim_model::Env,
+        args: serde_json::Value,
+        files: &[FileRef],
+    ) -> R<(String, Vec<String>)> {
         self.with_files(env, "", files, |ctx, specs| {
-            launch_with_files(ctx, args, specs).map(|(tid, note)| serde_json::json!({"threadId": tid, "note": note}).to_string())
+            launch_with_files(ctx, args, specs)
+                .map(|(tid, note)| serde_json::json!({"threadId": tid, "note": note}).to_string())
         })
     }
 
@@ -185,7 +222,9 @@ impl OpsCtx {
         let mut specs = vec![];
         for f in files {
             specs.push(match f {
-                FileRef::Path { path, name } => FileSpec { path: expand_user(path).to_string_lossy().into_owned(), name: name.clone() },
+                FileRef::Path { path, name } => {
+                    FileSpec { path: expand_user(path).to_string_lossy().into_owned(), name: name.clone() }
+                }
                 FileRef::Data { data_b64, name } => {
                     let p = spool(&self.cfg.spool_dir, name, data_b64)?;
                     FileSpec { path: p.to_string_lossy().into_owned(), name: Some(name.clone()) }
@@ -224,9 +263,14 @@ impl OpsCtx {
 
     /// `login{secrets}`: a standard session from `t3 auth session issue`, saved (mode 600).
     fn login_secrets(&self) -> Result<String, ErrorInfo> {
-        let tok = t3code_nvim_t3rpc::issue_token(&self.cfg.t3_cli).map_err(|e| ErrorInfo::new(ErrorKind::Transport, e))?;
-        crate::store::write_atomic(&self.cfg.rpc_token_file, format!("{tok}\n").as_bytes())
-            .map_err(|e| ErrorInfo::new(ErrorKind::Transport, format!("saving the session to {}: {e}", self.cfg.rpc_token_file.display())))?;
+        let tok =
+            t3code_nvim_t3rpc::issue_token(&self.cfg.t3_cli).map_err(|e| ErrorInfo::new(ErrorKind::Transport, e))?;
+        crate::store::write_atomic(&self.cfg.rpc_token_file, format!("{tok}\n").as_bytes()).map_err(|e| {
+            ErrorInfo::new(
+                ErrorKind::Transport,
+                format!("saving the session to {}: {e}", self.cfg.rpc_token_file.display()),
+            )
+        })?;
         crate::log!("login: created a T3 session for secret requests ({})", self.cfg.rpc_token_file.display());
         Ok(format!(
             "created t3code-nvim's T3 session for secret requests (T3 Settings → Access: \"{}\", {}); saved to {}",
@@ -241,7 +285,8 @@ impl OpsCtx {
         let origin = self.factory.origin()?;
         let results = self.results.clone();
         let tok = t3code_nvim_mcp::login_flow(&origin, t3code_nvim_mcp::login::LOGIN_WAIT, move |url| {
-            let msg = format!("Approve t3code-nvim in T3 (choose Full access so it can message full-access threads): {url}");
+            let msg =
+                format!("Approve t3code-nvim in T3 (choose Full access so it can message full-access threads): {url}");
             let _ = results.send(Msg::OpsNote { corr, msg });
         })?;
         self.factory.save_token(&tok)?;
@@ -254,7 +299,8 @@ impl OpsCtx {
 const SECRET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// What to say when there is no session for secret requests.
-const NO_SESSION: &str = "answering secret requests needs t3code-nvim's own T3 session (T3 accepts the MCP sign-in only for MCP)";
+const NO_SESSION: &str =
+    "answering secret requests needs t3code-nvim's own T3 session (T3 accepts the MCP sign-in only for MCP)";
 
 /// An RPC failure as the hub wants it: a refused or missing session asks for `login{secrets}`.
 fn rpc_error(method: &str, e: t3code_nvim_t3rpc::RpcError) -> ErrorInfo {
@@ -262,8 +308,12 @@ fn rpc_error(method: &str, e: t3code_nvim_t3rpc::RpcError) -> ErrorInfo {
     match e {
         E::Unauthorized(m) => ErrorInfo::new(ErrorKind::NeedSecretsLogin, format!("{NO_SESSION}: {m}")),
         E::Transport(m) => ErrorInfo::new(ErrorKind::Transport, format!("{method}: {m}")),
-        E::Failed { message, .. } => ErrorInfo { kind: ErrorKind::T3, tool: Some(method.to_string()), message, mismatch: false },
-        E::Protocol(m) => ErrorInfo { kind: ErrorKind::T3, tool: Some(method.to_string()), message: m, mismatch: false },
+        E::Failed { message, .. } => {
+            ErrorInfo { kind: ErrorKind::T3, tool: Some(method.to_string()), message, mismatch: false }
+        }
+        E::Protocol(m) => {
+            ErrorInfo { kind: ErrorKind::T3, tool: Some(method.to_string()), message: m, mismatch: false }
+        }
     }
 }
 
@@ -276,23 +326,26 @@ pub fn spool(dir: &Path, name: &str, data_b64: &str) -> R<PathBuf> {
         .map_err(|e| T3Error::Local(format!("{name}: bad base64: {e}")))?;
     let local = |e: std::io::Error| T3Error::Local(format!("spooling {name}: {e}"));
     crate::socket::ensure_dir(dir).map_err(local)?;
-    let path = dir.join(format!("{}-{}", t3code_nvim_model::text::take(&t3code_nvim_ops::proc::random_hex(), 12), safe_name(name)));
-    let mut f = std::fs::OpenOptions::new().write(true)
+    let path = dir.join(format!(
+        "{}-{}",
+        t3code_nvim_model::text::take(&t3code_nvim_ops::proc::random_hex(), 12),
+        safe_name(name)
+    ));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
         .create_new(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-        .open(&path).map_err(local)?;
+        .open(&path)
+        .map_err(local)?;
     f.write_all(&data).map_err(local)?;
     Ok(path)
 }
 
 /// A file name safe to use as-is: path separators and odd characters become `_`.
 fn safe_name(name: &str) -> String {
-    let s: String = name
-        .chars()
-        .map(|c| if c.is_alphanumeric() || "._-".contains(c) { c } else { '_' })
-        .take(80)
-        .collect();
+    let s: String =
+        name.chars().map(|c| if c.is_alphanumeric() || "._-".contains(c) { c } else { '_' }).take(80).collect();
     let s = s.trim_start_matches('.').to_string();
     if s.is_empty() {
         "file".into()

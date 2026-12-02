@@ -62,13 +62,19 @@ impl<A: T3Api> Uploads for T3Uploads<A> {
 
     fn send_attachments(&self, thread_id: &str, message: &str, attachments: &[Value]) -> R<()> {
         self.api
-            .tool("t3_thread_send_attachments", json!({"threadId": thread_id, "message": message, "attachments": attachments}))
+            .tool(
+                "t3_thread_send_attachments",
+                json!({"threadId": thread_id, "message": message, "attachments": attachments}),
+            )
             .map(|_| ())
     }
 
     fn send_text(&self, env: Option<&str>, thread_id: &str, message: &str) -> R<()> {
         self.api
-            .tool("t3_thread_send", json!({"environmentId": env, "threadId": thread_id, "message": message, "mode": "auto"}))
+            .tool(
+                "t3_thread_send",
+                json!({"environmentId": env, "threadId": thread_id, "message": message, "mode": "auto"}),
+            )
             .map(|_| ())
     }
 

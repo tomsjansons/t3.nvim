@@ -113,7 +113,12 @@ fn until_text(c: &mut Conn, key: &str, text: &str) -> Vec<Frame> {
 }
 
 fn seqs(frames: &[Frame], key: &str) -> Vec<u64> {
-    frames.iter().filter_map(note).filter(|(_, p)| p.st("key") == key).filter_map(|(_, p)| p.get("seq")?.as_u64()).collect()
+    frames
+        .iter()
+        .filter_map(note)
+        .filter(|(_, p)| p.st("key") == key)
+        .filter_map(|(_, p)| p.get("seq")?.as_u64())
+        .collect()
 }
 
 fn chat() -> Fixture {
@@ -185,7 +190,8 @@ fn send_with_a_data_b64_file_goes_through_the_upload_sink() {
     let mut c = client(&fx, Role::Main);
     // sent at once: the hub holds it until the environment list says L is this machine
     let data = base64::engine::general_purpose::STANDARD.encode(b"\x89PNG fake image");
-    let r = c.call("send", json!({"key": "L:t1", "text": "look", "files": [{"data_b64": data, "name": "shot.png"}]}), T);
+    let r =
+        c.call("send", json!({"key": "L:t1", "text": "look", "files": [{"data_b64": data, "name": "shot.png"}]}), T);
     assert_eq!(r.unwrap(), json!({}));
     let info = c.wait_event(T, |m, p| m == "info" && p.st("msg").contains("attachment")).expect("an info");
     assert_eq!(note(&info).unwrap().1.st("msg"), "sent with 1 attachment(s)");
@@ -204,7 +210,8 @@ fn send_with_a_data_b64_file_goes_through_the_upload_sink() {
     assert_eq!(spooled.len(), 1);
     assert_eq!(std::fs::metadata(&spooled[0]).unwrap().permissions().mode() & 0o777, 0o600);
     let map: Value = serde_json::from_str(&read(&fx.cache().join("images.json"))).unwrap();
-    let paths: Vec<Value> = map["by_text"].as_object().unwrap().values().flat_map(|v| v.as_array().cloned().unwrap()).collect();
+    let paths: Vec<Value> =
+        map["by_text"].as_object().unwrap().values().flat_map(|v| v.as_array().cloned().unwrap()).collect();
     assert_eq!(paths, vec![json!(spooled[0].to_string_lossy())]);
     d.stop(true);
     d.join();
@@ -296,8 +303,12 @@ fn graceful_stop_lets_a_send_in_flight_finish() {
     fx.world(|w| w.send_delay = Some(Duration::from_millis(800)));
     let mut c = client(&fx, Role::Main);
     let id = 77;
-    c.send_frame(&Frame::Request { id: id.into(), method: "send".into(), params: Some(json!({"key": "L:t1", "text": "bye"})) })
-        .unwrap();
+    c.send_frame(&Frame::Request {
+        id: id.into(),
+        method: "send".into(),
+        params: Some(json!({"key": "L:t1", "text": "bye"})),
+    })
+    .unwrap();
     wait_for(5.0, "the send to reach T3", || !fx.fake.calls_of("t3_thread_send").is_empty());
     d.stop(true);
     // the reply still arrives, then the daemon hangs up
@@ -360,7 +371,8 @@ fn restart_restores_the_baseline_without_repeating_signals() {
     fx.world(|w| w.set_status("t1", "completed", "r1"));
     wait_for(10.0, "t1's turn end", || rec.lines().iter().any(|l| l.starts_with("signal L:t1 TurnEnd")));
     wait_for(10.0, "the baseline", || {
-        let b: t3code_nvim_signals::Baseline = serde_json::from_str(&read(&fx.cache().join("signals.json"))).unwrap_or_default();
+        let b: t3code_nvim_signals::Baseline =
+            serde_json::from_str(&read(&fx.cache().join("signals.json"))).unwrap_or_default();
         b.threads.iter().any(|(k, e)| k.thread() == "t1" && e.snapshot.state != t3code_nvim_model::State::Running)
     });
     let lists = fx.fake.calls_of("t3_thread_list").len();
@@ -398,7 +410,11 @@ fn snooze_presets_follow_t3s_settings_file() {
         v.arr("choices").iter().map(|ch| ch.st("id").to_string()).collect()
     };
     wait_for(5.0, "the settings", || labels(&mut c).len() == 2);
-    std::fs::write(fx.path("settings.json"), r#"{"snoozePresets":[{"kind":"after","minutes":15},{"kind":"after","minutes":30}]}"#).unwrap();
+    std::fs::write(
+        fx.path("settings.json"),
+        r#"{"snoozePresets":[{"kind":"after","minutes":15},{"kind":"after","minutes":30}]}"#,
+    )
+    .unwrap();
     wait_for(5.0, "the new settings", || labels(&mut c).len() == 3);
     d.stop(true);
     d.join();
@@ -484,7 +500,9 @@ fn the_notifier_pane_gets_the_zellij_escapes() {
     let mut pane = zellij_client(&fx, Role::Pane, Some("L:t1"), 7);
     wait_for(10.0, "the context", || rec.lines().iter().any(|l| l.contains("Some(0)") && l.contains("[7]")));
     fx.world(|w| w.set_status("t1", "running", "r2"));
-    let f = pane.wait_event(T, |m, p| m == "osc" && p.st("data") == "\x1b]133;C\x07").expect("a turn start ends with 133;C");
+    let f = pane
+        .wait_event(T, |m, p| m == "osc" && p.st("data") == "\x1b]133;C\x07")
+        .expect("a turn start ends with 133;C");
     assert_eq!(note(&f).unwrap().1.st("key"), "L:t1");
     fx.world(|w| w.set_status("t1", "completed", "r2"));
     pane.wait_event(T, |m, p| m == "osc" && p.st("data").starts_with("\x1b]133;D;")).expect("the turn end");
@@ -564,10 +582,15 @@ fn term_open_creates_the_session_and_our_settle_kills_it() {
     let mut c = config(&fx);
     c.term_prefix = Some("t3nt-".into());
     let zj = FakeZellij::default();
-    let host: Arc<dyn t3code_nvim_daemon::term::Terminals> = Arc::new(t3code_nvim_daemon::term::host_with(&c, zj.clone(), "/bin/t3code-nvim".into()));
+    let host: Arc<dyn t3code_nvim_daemon::term::Terminals> =
+        Arc::new(t3code_nvim_daemon::term::host_with(&c, zj.clone(), "/bin/t3code-nvim".into()));
     let rec = Rec::default();
     let b = bind(c).unwrap().unwrap();
-    let d = b.spawn(Sinks { inbox: Box::new(rec.clone()), lifecycle: Box::new(t3code_nvim_daemon::term::TermSink(host.clone())), terminals: host });
+    let d = b.spawn(Sinks {
+        inbox: Box::new(rec.clone()),
+        lifecycle: Box::new(t3code_nvim_daemon::term::TermSink(host.clone())),
+        terminals: host,
+    });
     let mut cl = client(&fx, Role::Main);
     cl.call("list.sub", json!({}), T).unwrap();
     wait_row(&mut cl, "t1");
@@ -581,7 +604,11 @@ fn term_open_creates_the_session_and_our_settle_kills_it() {
     assert!(sh.contains("/bin/t3code-nvim term --key=L:t1") && sh.contains("--local --cwd=/w/t1"), "{sh}");
     let kdl = read(&fx.cache().join("zellij").join(format!("{session}.kdl")));
     assert!(kdl.contains("default_shell"), "{kdl}");
-    assert!(zj.calls().iter().any(|c| c.ends_with(&format!("attach --create-background {session}"))), "{:?}", zj.calls());
+    assert!(
+        zj.calls().iter().any(|c| c.ends_with(&format!("attach --create-background {session}"))),
+        "{:?}",
+        zj.calls()
+    );
     // a second open reuses it
     let res = cl.call("term.open", json!({"key": "L:t1"}), T).unwrap();
     assert!(!res.b("created"));
@@ -636,7 +663,9 @@ fn a_secret_card_is_answered_over_the_rpc_and_the_value_stays_out_of_files() {
     // no session yet: the client is asked to make one, and nothing reached T3
     let ask = json!({"key": "L:t1", "item_id": "card-1", "thread_id": "t1"});
     match c.call("secret.card", ask.clone(), T) {
-        Err(t3code_nvim_daemon::ClientError::Proto(e)) => assert_eq!(e.kind, t3code_nvim_proto::ErrorKind::NeedSecretsLogin),
+        Err(t3code_nvim_daemon::ClientError::Proto(e)) => {
+            assert_eq!(e.kind, t3code_nvim_proto::ErrorKind::NeedSecretsLogin)
+        }
         r => panic!("{r:?}"),
     }
     assert!(rpc.requests.lock().unwrap().is_empty());
@@ -652,11 +681,17 @@ fn a_secret_card_is_answered_over_the_rpc_and_the_value_stays_out_of_files() {
     let card = c.call("secret.card", ask, T).unwrap();
     assert_eq!((card.st("label"), card.st("reason"), card.st("status")), ("Deploy key", "for the deploy", "pending"));
 
-    let answer = json!({"key": "L:t1", "item_id": "card-1", "thread_id": "t1", "answer": {"type": "save", "secret": VALUE}});
+    let answer =
+        json!({"key": "L:t1", "item_id": "card-1", "thread_id": "t1", "answer": {"type": "save", "secret": VALUE}});
     assert_eq!(c.call("secret.answer", answer, T).unwrap(), json!({}));
     let reqs = rpc.requests.lock().unwrap().clone();
-    assert_eq!(reqs.last().unwrap(), &("secrets.answerRequest".to_string(),
-        json!({"threadId": "t1", "turnItemId": "card-1", "answer": {"type": "save", "secret": VALUE}})));
+    assert_eq!(
+        reqs.last().unwrap(),
+        &(
+            "secrets.answerRequest".to_string(),
+            json!({"threadId": "t1", "turnItemId": "card-1", "answer": {"type": "save", "secret": VALUE}})
+        )
+    );
 
     d.stop(true);
     d.join();

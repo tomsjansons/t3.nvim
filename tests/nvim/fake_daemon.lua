@@ -32,7 +32,11 @@ function Conn:reply(id, result) self:send({ jsonrpc = "2.0", id = id, result = r
 
 function Conn:error(id, kind, message, code)
   local codes = require("t3.proto").CODES
-  self:send({ jsonrpc = "2.0", id = id, error = { code = code or codes[kind], message = message, data = { kind = kind } } })
+  self:send({
+    jsonrpc = "2.0",
+    id = id,
+    error = { code = code or codes[kind], message = message, data = { kind = kind } },
+  })
 end
 
 function Conn:close()
@@ -46,8 +50,10 @@ end
 function Fake.start(path, opts)
   opts = opts or {}
   os.remove(path)
-  local self = setmetatable({ path = path, version = opts.version or "0.2.0+100", handlers = {}, frames = {},
-                              conns = {}, hellos = {} }, Fake)
+  local self = setmetatable(
+    { path = path, version = opts.version or "0.2.0+100", handlers = {}, frames = {}, conns = {}, hellos = {} },
+    Fake
+  )
   local server = uv.new_pipe(false)
   assert(server:bind(path))
   self.server = server
@@ -83,7 +89,9 @@ function Fake:last() return self.conns[#self.conns] end
 --- Requests received with this method.
 function Fake:got(method)
   local out = {}
-  for _, f in ipairs(self.frames) do if f.method == method then table.insert(out, f) end end
+  for _, f in ipairs(self.frames) do
+    if f.method == method then table.insert(out, f) end
+  end
   return out
 end
 
@@ -104,8 +112,15 @@ function Fake:handle(c, line)
       result = { version = self.version, protocol = require("t3.proto").PROTOCOL, pid = 1 }
     end
   elseif msg.method == "status" then
-    result = { version = self.version, protocol = require("t3.proto").PROTOCOL, pid = 1, clients = #self.conns, followed = 0,
-               uptime_secs = 1, envs = self.envs or {} }
+    result = {
+      version = self.version,
+      protocol = require("t3.proto").PROTOCOL,
+      pid = 1,
+      clients = #self.conns,
+      followed = 0,
+      uptime_secs = 1,
+      envs = self.envs or {},
+    }
   elseif msg.method == "shutdown" then
     c:reply(msg.id)
     vim.defer_fn(function() self:stop() end, 20)
@@ -123,7 +138,9 @@ end
 
 --- Stop listening, hang up on everyone and remove the socket.
 function Fake:stop()
-  for _, c in ipairs(self.conns) do c:close() end
+  for _, c in ipairs(self.conns) do
+    c:close()
+  end
   if self.server and not self.server:is_closing() then self.server:close() end
   self.stopped = true
   os.remove(self.path)

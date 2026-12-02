@@ -31,7 +31,10 @@ pub fn ensure_dir(dir: &Path) -> io::Result<()> {
     }
     let meta = std::fs::symlink_metadata(dir)?;
     if !meta.is_dir() || meta.uid() != unsafe { libc::getuid() } {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, format!("{} is not a directory of ours", dir.display())));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            format!("{} is not a directory of ours", dir.display()),
+        ));
     }
     if meta.mode() & 0o777 != 0o700 {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
@@ -58,7 +61,10 @@ pub fn prepare_dir(sock: &Path) -> io::Result<()> {
 
 /// Take the lock without waiting: `None` when another daemon holds it.
 pub fn try_lock(path: &Path) -> io::Result<Option<Lock>> {
-    let f = std::fs::OpenOptions::new().read(true).write(true).create(true)
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)

@@ -170,7 +170,11 @@ fn arb_state() -> impl Strategy<Value = State> {
 }
 
 fn arb_snap() -> impl Strategy<Value = Snapshot> {
-    (arb_state(), prop::option::of(0u8..4)).prop_map(|(s, r)| Snapshot { state: s, run_id: r.map(|r| format!("r{r}")), title: None })
+    (arb_state(), prop::option::of(0u8..4)).prop_map(|(s, r)| Snapshot {
+        state: s,
+        run_id: r.map(|r| format!("r{r}")),
+        title: None,
+    })
 }
 
 proptest! {

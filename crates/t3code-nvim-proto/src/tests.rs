@@ -68,10 +68,7 @@ fn event_wire_shape() {
     assert_eq!(ev.method(), "item");
     assert_eq!(ev.key_seq(), Some((&key("e:t"), 3)));
     let tr = Event::Transition(Transition { key: key("e:t"), seq: 4, state: State::Done, label: "DONE".into() });
-    assert_eq!(
-        tr.to_frame().to_value()["params"],
-        json!({"key": "e:t", "seq": 4, "state": "done", "label": "DONE"})
-    );
+    assert_eq!(tr.to_frame().to_value()["params"], json!({"key": "e:t", "seq": 4, "state": "done", "label": "DONE"}));
     let osc = Event::Osc(Osc { key: key("e:t"), seq: 4, data: "\x1b]133;A\x07".into() });
     assert_eq!(osc.to_frame().to_value()["params"]["data"], "\x1b]133;A\x07");
     let st = Event::State(StateEvent {
@@ -121,12 +118,18 @@ fn unknown_events_are_ignorable_and_resets() {
 #[test]
 fn snooze_and_files_shapes() {
     let p = |v: Value| Request::parse("snooze", Some(v));
-    assert!(matches!(p(json!({"key": "e:t", "span": "3h"})).unwrap(),
-        Request::Snooze(Snooze { when: SnoozeWhen::Span { .. }, .. })));
-    assert!(matches!(p(json!({"key": "e:t", "preset_id": "after-60"})).unwrap(),
-        Request::Snooze(Snooze { when: SnoozeWhen::Preset { .. }, .. })));
-    assert!(matches!(p(json!({"key": "e:t", "until": "2026-11-29T18:00:00Z"})).unwrap(),
-        Request::Snooze(Snooze { when: SnoozeWhen::Until { .. }, .. })));
+    assert!(matches!(
+        p(json!({"key": "e:t", "span": "3h"})).unwrap(),
+        Request::Snooze(Snooze { when: SnoozeWhen::Span { .. }, .. })
+    ));
+    assert!(matches!(
+        p(json!({"key": "e:t", "preset_id": "after-60"})).unwrap(),
+        Request::Snooze(Snooze { when: SnoozeWhen::Preset { .. }, .. })
+    ));
+    assert!(matches!(
+        p(json!({"key": "e:t", "until": "2026-11-29T18:00:00Z"})).unwrap(),
+        Request::Snooze(Snooze { when: SnoozeWhen::Until { .. }, .. })
+    ));
     assert_eq!(p(json!({"key": "e:t"})).unwrap_err().code, Some(INVALID_PARAMS));
     let s = Request::parse(
         "send",
@@ -222,7 +225,10 @@ fn hello_must_come_first() {
     assert_eq!(reply_kind(&s.accept(old.to_frame(Id::Num(4)))).0, ErrorKind::Version);
     // mismatched: only status and shutdown get through, so the client can replace the daemon
     assert!(s.mismatched().is_some());
-    assert!(matches!(s.accept(Request::Status(NoParams {}).to_frame(Id::Num(40))), Accept::Call { req: Request::Status(_), .. }));
+    assert!(matches!(
+        s.accept(Request::Status(NoParams {}).to_frame(Id::Num(40))),
+        Accept::Call { req: Request::Status(_), .. }
+    ));
     let stop = Request::Settle(KeyParams { key: key("e:t") }).to_frame(Id::Num(41));
     assert_eq!(reply_kind(&s.accept(stop)).0, ErrorKind::Version);
     let unknown_m = Frame::Request { id: Id::Num(42), method: "zap".into(), params: None };
@@ -246,7 +252,10 @@ fn hello_must_come_first() {
     assert_eq!(reply_kind(&s.accept(hello("0.2.0").to_frame(Id::Num(6)))).0, ErrorKind::BadRequest);
     let bad_params = Frame::Request { id: Id::Num(7), method: "stop".into(), params: Some(json!({})) };
     assert_eq!(reply_kind(&s.accept(bad_params)), (ErrorKind::BadRequest, INVALID_PARAMS));
-    assert!(matches!(s.accept(Request::Login(crate::request::Login::default()).to_frame(Id::Num(8))), Accept::Call { .. }));
+    assert!(matches!(
+        s.accept(Request::Login(crate::request::Login::default()).to_frame(Id::Num(8))),
+        Accept::Call { .. }
+    ));
     // notifications and responses from clients are ignored
     assert_eq!(s.accept(Frame::Notification { method: "x".into(), params: None }), Accept::Ignore);
     assert_eq!(s.accept(Frame::ok(Id::Num(1), json!(1))), Accept::Ignore);
@@ -350,7 +359,8 @@ fn error_replies_for_bad_lines() {
 
 #[test]
 fn encoder_limits() {
-    let big = Event::Info(Message { key: None, seq: None, msg: "x".repeat(MAX_FRAME), code: None, tool: None }).to_frame();
+    let big =
+        Event::Info(Message { key: None, seq: None, msg: "x".repeat(MAX_FRAME), code: None, tool: None }).to_frame();
     assert!(matches!(encode(&big), Err(EncodeError::TooLarge { .. })));
     let small = Event::Conn(Conn { state: ConnState::Up, msg: Some("a\nb".into()) }).to_frame();
     let bytes = encode(&small).unwrap();
@@ -434,16 +444,15 @@ fn role() -> impl Strategy<Value = Role> {
 
 pub(crate) fn request() -> impl Strategy<Value = Request> {
     prop_oneof![
-        (role(), s(), any::<u32>(), any::<u32>(), prop::option::of((s(), any::<u32>())), prop::option::of(k())).prop_map(
-            |(role, version, protocol, pid, z, key)| Request::Hello(Hello {
+        (role(), s(), any::<u32>(), any::<u32>(), prop::option::of((s(), any::<u32>())), prop::option::of(k()))
+            .prop_map(|(role, version, protocol, pid, z, key)| Request::Hello(Hello {
                 role,
                 version,
                 protocol,
                 pid,
                 zellij: z.map(|(session, pane_id)| Zellij { session, pane_id }),
                 key
-            })
-        ),
+            })),
         any::<bool>().prop_map(|all| Request::ListSub(ListSub { all })),
         Just(Request::ListUnsub(NoParams {})),
         (k(), prop::option::of(any::<u32>()), prop::option::of(any::<u64>()))
@@ -469,17 +478,24 @@ pub(crate) fn request() -> impl Strategy<Value = Request> {
         kp().prop_map(Request::Questions),
         (k(), s(), obj()).prop_map(|(key, request_id, answers)| Request::Answer(Answer { key, request_id, answers })),
         s().prop_map(|env| Request::Projects(EnvParams { env })),
-        (s(), s(), s(), files(), prop::option::of(s())).prop_map(|(env, project, message, files, client_request_id)| {
-            Request::Launch(Launch { env, project, message, files, client_request_id })
-        }),
+        (s(), s(), s(), files(), prop::option::of(s())).prop_map(
+            |(env, project, message, files, client_request_id)| {
+                Request::Launch(Launch { env, project, message, files, client_request_id })
+            }
+        ),
         (prop::option::of(k()), any::<bool>()).prop_map(|(key, focused)| Request::Viewing(Viewing { key, focused })),
-        (kp(), prop::option::of(s())).prop_map(|(k, ssh_auth_sock)| Request::TermOpen(crate::request::TermOpen { key: k.key, ssh_auth_sock })),
+        (kp(), prop::option::of(s()))
+            .prop_map(|(k, ssh_auth_sock)| Request::TermOpen(crate::request::TermOpen { key: k.key, ssh_auth_sock })),
         (k(), prop_oneof![Just(crate::request::CompleteWhat::Files), Just(crate::request::CompleteWhat::Commands)])
             .prop_map(|(key, what)| Request::Complete(crate::request::Complete { key, what })),
         any::<bool>().prop_map(|secrets| Request::Login(crate::request::Login { secrets })),
         Just(Request::Status(NoParams {})),
         any::<bool>().prop_map(|graceful| Request::Shutdown(Shutdown { graceful })),
-        (k(), s(), s()).prop_map(|(key, item_id, thread_id)| Request::SecretCard(crate::secret::SecretCardParams { key, item_id, thread_id })),
+        (k(), s(), s()).prop_map(|(key, item_id, thread_id)| Request::SecretCard(crate::secret::SecretCardParams {
+            key,
+            item_id,
+            thread_id
+        })),
         (k(), s(), s(), secret_answer()).prop_map(|(key, item_id, thread_id, answer)| {
             Request::SecretAnswer(crate::secret::SecretAnswerParams { key, item_id, thread_id, answer })
         }),
@@ -540,14 +556,30 @@ pub(crate) fn event() -> impl Strategy<Value = Event> {
             .prop_map(|v| Event::Envs(Envs {
                 envs: v
                     .into_iter()
-                    .map(|(id, label, local, error, skipped, legacy)| EnvStatus { id, label, local, error, skipped, legacy, loading: false })
+                    .map(|(id, label, local, error, skipped, legacy)| EnvStatus {
+                        id,
+                        label,
+                        local,
+                        error,
+                        skipped,
+                        legacy,
+                        loading: false
+                    })
                     .collect()
             })),
         (prop::option::of(k()), prop::option::of(any::<u64>())).prop_map(|(key, seq)| Event::Reset(Reset { key, seq })),
         (ks(), item()).prop_map(|(ks, item)| Event::Item(ItemEvent { key: ks.key, seq: ks.seq, item })),
         (ks(), prop::sample::select(State::ALL.to_vec()), s())
             .prop_map(|(ks, state, label)| Event::Transition(Transition { key: ks.key, seq: ks.seq, state, label })),
-        (ks(), prop::option::of(s()), s(), any::<bool>(), prop::option::of(s()), prop::option::of(s()), prop::option::of(s()))
+        (
+            ks(),
+            prop::option::of(s()),
+            s(),
+            any::<bool>(),
+            prop::option::of(s()),
+            prop::option::of(s()),
+            prop::option::of(s())
+        )
             .prop_map(|(ks, title, machine, local, model, worktree, link)| Event::Meta(Meta {
                 key: ks.key,
                 seq: ks.seq,
@@ -579,8 +611,14 @@ pub(crate) fn event() -> impl Strategy<Value = Event> {
                 Event::Questions(Questions {
                     key: ks.key,
                     seq: ks.seq,
-                    requests: r.into_iter().map(|(request_id, questions)| PendingRequest { request_id, questions }).collect(),
-                    secrets: sec.into_iter().map(|(item_id, thread_id, label)| crate::secret::SecretAsk { item_id, thread_id, label }).collect(),
+                    requests: r
+                        .into_iter()
+                        .map(|(request_id, questions)| PendingRequest { request_id, questions })
+                        .collect(),
+                    secrets: sec
+                        .into_iter()
+                        .map(|(item_id, thread_id, label)| crate::secret::SecretAsk { item_id, thread_id, label })
+                        .collect(),
                 })
             }),
         message().prop_map(Event::Info),
@@ -588,10 +626,7 @@ pub(crate) fn event() -> impl Strategy<Value = Event> {
         ks().prop_map(Event::Settled),
         ks().prop_map(Event::Focus),
         (ks(), s()).prop_map(|(ks, data)| Event::Osc(Osc { key: ks.key, seq: ks.seq, data })),
-        (
-            prop_oneof![Just(ConnState::Up), Just(ConnState::Reconnecting), Just(ConnState::Down)],
-            prop::option::of(s())
-        )
+        (prop_oneof![Just(ConnState::Up), Just(ConnState::Reconnecting), Just(ConnState::Down)], prop::option::of(s()))
             .prop_map(|(state, msg)| Event::Conn(Conn { state, msg })),
     ]
 }

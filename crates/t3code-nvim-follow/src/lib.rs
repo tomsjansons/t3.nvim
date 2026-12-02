@@ -346,7 +346,9 @@ impl Follower {
                 let what = it
                     .s("title")
                     .map(String::from)
-                    .or_else(|| it.s("text").map(|t| t.split('\n').next().unwrap_or("").to_string()).filter(|s| !s.is_empty()))
+                    .or_else(|| {
+                        it.s("text").map(|t| t.split('\n').next().unwrap_or("").to_string()).filter(|s| !s.is_empty())
+                    })
                     .unwrap_or_else(|| it.st("type").to_string());
                 self.set_running(&iid, what);
                 if ask && seen.is_none() {
@@ -397,7 +399,11 @@ impl Follower {
             self.last_state = Some(state);
             self.last_run = run;
         }
-        let detail = if state == State::Running { self.running_label().map(|d| one_line(d, 80)).unwrap_or_default() } else { String::new() };
+        let detail = if state == State::Running {
+            self.running_label().map(|d| one_line(d, 80)).unwrap_or_default()
+        } else {
+            String::new()
+        };
         let status = (state, detail.clone());
         if self.last_status.as_ref() != Some(&status) {
             self.last_status = Some(status);

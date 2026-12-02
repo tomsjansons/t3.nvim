@@ -4,7 +4,7 @@
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
-use t3code_nvim_hub::{ClientId, Corr, Effect, ErrorInfo, Hub, HubConfig, InputKind, Input, Lane, Op};
+use t3code_nvim_hub::{ClientId, Corr, Effect, ErrorInfo, Hub, HubConfig, Input, InputKind, Lane, Op};
 use t3code_nvim_model::{obj, Env, Get, Obj, ThreadKey};
 use t3code_nvim_proto::request::{Hello, Role};
 use t3code_nvim_proto::{ErrorKind, Event, Frame, Id, Request, PROTOCOL_VERSION};
@@ -66,7 +66,12 @@ pub struct FakeT3 {
 }
 
 pub fn mismatch(tool: &str) -> ErrorInfo {
-    ErrorInfo { kind: ErrorKind::T3, tool: Some(tool.into()), message: "did not match this version".into(), mismatch: true }
+    ErrorInfo {
+        kind: ErrorKind::T3,
+        tool: Some(tool.into()),
+        message: "did not match this version".into(),
+        mismatch: true,
+    }
 }
 
 impl FakeT3 {
@@ -81,7 +86,9 @@ impl FakeT3 {
         }
         let env = self.env_of(c);
         Some(match c.tool.as_str() {
-            "t3_project_list" => Ok(obj(json!({"projects": [{"id": "p1", "title": "proj", "workspaceRoot": "/w"}], "nextCursor": null}))),
+            "t3_project_list" => {
+                Ok(obj(json!({"projects": [{"id": "p1", "title": "proj", "workspaceRoot": "/w"}], "nextCursor": null})))
+            }
             "t3_thread_list" => {
                 if let Some(e) = self.list_fails.get(&env) {
                     return Some(Err(e.clone()));
@@ -121,13 +128,23 @@ impl FakeT3 {
                 let k = key(&env, tid);
                 let thread = self.threads.get(&env).and_then(|r| r.iter().find(|r| r.st("threadId") == tid)).cloned();
                 let Some(thread) = thread else {
-                    return Some(Err(ErrorInfo { kind: ErrorKind::NotFound, tool: None, message: format!("Thread '{tid}' was not found."), mismatch: false }));
+                    return Some(Err(ErrorInfo {
+                        kind: ErrorKind::NotFound,
+                        tool: None,
+                        message: format!("Thread '{tid}' was not found."),
+                        mismatch: false,
+                    }));
                 };
                 if let (Some(e), false) = (&self.read_fail, c.args.i("limit") == 1) {
                     return Some(Err(e.clone()));
                 }
                 if self.reject_minus_one && c.args.i("afterPosition") < 0 {
-                    return Some(Err(ErrorInfo { kind: ErrorKind::T3, tool: Some("t3_thread_read".into()), message: "Expected a non-negative number".into(), mismatch: false }));
+                    return Some(Err(ErrorInfo {
+                        kind: ErrorKind::T3,
+                        tool: Some("t3_thread_read".into()),
+                        message: "Expected a non-negative number".into(),
+                        mismatch: false,
+                    }));
                 }
                 let items = self.items.get(&k).cloned().unwrap_or_default();
                 let mut thread = thread;
@@ -148,7 +165,12 @@ impl FakeT3 {
                     let rid = c.args.st("requestId");
                     match reqs.into_iter().find(|(id, _)| id == rid) {
                         Some((_, q)) => Ok(obj(json!({"requestId": rid, "questions": q}))),
-                        None => Err(ErrorInfo { kind: ErrorKind::NotFound, tool: None, message: "no such request".into(), mismatch: false }),
+                        None => Err(ErrorInfo {
+                            kind: ErrorKind::NotFound,
+                            tool: None,
+                            message: "no such request".into(),
+                            mismatch: false,
+                        }),
                     }
                 }
             }
@@ -206,9 +228,13 @@ impl H {
         let eff = self.hub.handle(Input::at(self.now, kind));
         for e in &eff {
             match e {
-                Effect::CallT3 { corr, env, tool, args, lane, .. } => {
-                    self.pending.push(Call { corr: *corr, env: env.clone(), tool: tool.clone(), args: args.clone(), lane: *lane })
-                }
+                Effect::CallT3 { corr, env, tool, args, lane, .. } => self.pending.push(Call {
+                    corr: *corr,
+                    env: env.clone(),
+                    tool: tool.clone(),
+                    args: args.clone(),
+                    lane: *lane,
+                }),
                 Effect::Ops { corr, op } => self.ops.push((*corr, op.clone())),
                 _ => {}
             }
@@ -245,7 +271,11 @@ impl H {
 
     /// Take the first pending call to `tool`.
     pub fn take(&mut self, tool: &str) -> Call {
-        let i = self.pending.iter().position(|c| c.tool == tool).unwrap_or_else(|| panic!("no pending {tool}: {:?}", self.pending));
+        let i = self
+            .pending
+            .iter()
+            .position(|c| c.tool == tool)
+            .unwrap_or_else(|| panic!("no pending {tool}: {:?}", self.pending));
         self.pending.remove(i)
     }
 
@@ -265,7 +295,13 @@ impl H {
         self.connect_with(client, role, None, None)
     }
 
-    pub fn connect_with(&mut self, client: ClientId, role: Role, key: Option<ThreadKey>, pane: Option<u32>) -> Vec<Effect> {
+    pub fn connect_with(
+        &mut self,
+        client: ClientId,
+        role: Role,
+        key: Option<ThreadKey>,
+        pane: Option<u32>,
+    ) -> Vec<Effect> {
         let mut out = self.input(InputKind::ClientConnected { client });
         let zellij = pane.map(|p| t3code_nvim_proto::request::Zellij { session: "s".into(), pane_id: p });
         let hello = Hello { role, version: VERSION.into(), protocol: PROTOCOL_VERSION, pid: 1, zellij, key };
@@ -351,7 +387,10 @@ pub fn item_strings(it: &t3code_nvim_proto::event::Item) -> Vec<String> {
 
 /// The texts of a `thread.more` reply's items.
 pub fn more_texts(r: &Value) -> Vec<String> {
-    r["items"].as_array().map(|a| a.iter().map(|i| i["text"].as_str().unwrap_or("").to_string()).collect()).unwrap_or_default()
+    r["items"]
+        .as_array()
+        .map(|a| a.iter().map(|i| i["text"].as_str().unwrap_or("").to_string()).collect())
+        .unwrap_or_default()
 }
 
 /// Inbox effects, as short strings: `track k`, `signal k TurnStart`, `seen k`, `retire k`.

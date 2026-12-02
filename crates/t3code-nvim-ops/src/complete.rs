@@ -221,11 +221,8 @@ fn frontmatter(body: &str) -> Front {
         }
     }
     if f.description.is_none() {
-        f.description = rest
-            .iter()
-            .map(|l| l.trim().trim_start_matches('#').trim())
-            .find(|l| !l.is_empty())
-            .map(one_line);
+        f.description =
+            rest.iter().map(|l| l.trim().trim_start_matches('#').trim()).find(|l| !l.is_empty()).map(one_line);
     }
     f
 }
@@ -256,7 +253,15 @@ mod tests {
     use std::process::Command;
 
     fn run(script: &str, args: &[&str], home: &std::path::Path) -> String {
-        let out = Command::new("sh").arg("-c").arg(script).arg("t3").args(args).env("HOME", home).env_remove("CODEX_HOME").output().unwrap();
+        let out = Command::new("sh")
+            .arg("-c")
+            .arg(script)
+            .arg("t3")
+            .args(args)
+            .env("HOME", home)
+            .env_remove("CODEX_HOME")
+            .output()
+            .unwrap();
         assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         String::from_utf8(out.stdout).unwrap()
     }
@@ -290,18 +295,34 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let ws = tempfile::tempdir().unwrap();
         let h = home.path();
-        write(&h.join(".claude/skills/simplify/SKILL.md"), "---\nname: simplify\ndescription: >\n  Review the code\n  and fix it\n---\nbody");
+        write(
+            &h.join(".claude/skills/simplify/SKILL.md"),
+            "---\nname: simplify\ndescription: >\n  Review the code\n  and fix it\n---\nbody",
+        );
         write(&h.join(".claude/skills/hidden/SKILL.md"), "---\nname: hidden\nuser-invocable: false\n---\n");
         write(&h.join(".claude/commands/git/push.md"), "# Push the branch\n");
-        write(&ws.path().join(".claude/skills/simplify/SKILL.md"), "---\nname: simplify\ndescription: \"project one\"\n---\n");
-        write(&ws.path().join(".claude/skills/deploy/SKILL.md"), "---\nname: deploy\ndescription: \"project one\"\n---\n");
+        write(
+            &ws.path().join(".claude/skills/simplify/SKILL.md"),
+            "---\nname: simplify\ndescription: \"project one\"\n---\n",
+        );
+        write(
+            &ws.path().join(".claude/skills/deploy/SKILL.md"),
+            "---\nname: deploy\ndescription: \"project one\"\n---\n",
+        );
         let ip = h.join(".claude/plugins/cache/mk/cloudflare/1.0");
         write(&ip.join("skills/wrangler/SKILL.md"), "---\nname: wrangler\ndescription: Run wrangler\n---\n");
-        write(&h.join(".claude/plugins/installed_plugins.json"), &format!("{{\"plugins\": {{\"cloudflare@mk\": [{{\"installPath\": \"{}\"}}]}}}}", ip.display()));
+        write(
+            &h.join(".claude/plugins/installed_plugins.json"),
+            &format!("{{\"plugins\": {{\"cloudflare@mk\": [{{\"installPath\": \"{}\"}}]}}}}", ip.display()),
+        );
         write(&h.join(".codex/prompts/fix.md"), "Fix it\n");
         let out = run(&commands_script(), &[ws.path().to_str().unwrap(), "claude"], h);
         let c = parse_commands(None, "claude", &out);
-        let got: Vec<_> = c.items.iter().map(|i| (i.word.as_str(), i.info.as_deref().unwrap_or(""), i.source.as_deref().unwrap_or(""))).collect();
+        let got: Vec<_> = c
+            .items
+            .iter()
+            .map(|i| (i.word.as_str(), i.info.as_deref().unwrap_or(""), i.source.as_deref().unwrap_or("")))
+            .collect();
         assert_eq!(
             got,
             vec![

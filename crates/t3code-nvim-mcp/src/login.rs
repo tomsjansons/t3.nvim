@@ -41,7 +41,8 @@ pub fn login_flow(origin: &str, wait: Duration, show: impl FnOnce(&str)) -> R<St
     let origin = origin.trim_end_matches('/').to_string();
     let local = |e: std::io::Error| T3Error::Local(e.to_string());
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).build();
-    let meta = http_json(agent.get(&format!("{origin}/.well-known/oauth-authorization-server")).call(), "oauth metadata")?;
+    let meta =
+        http_json(agent.get(&format!("{origin}/.well-known/oauth-authorization-server")).call(), "oauth metadata")?;
     let listener = std::net::TcpListener::bind("127.0.0.1:0").map_err(local)?;
     let port = listener.local_addr().map_err(local)?.port();
     let redirect = format!("http://127.0.0.1:{port}/callback");

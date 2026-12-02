@@ -57,8 +57,8 @@ mod term;
 mod timers;
 
 pub use calls::{op_timeout, GRACE};
-pub use signals::{PENDING_CAP, READOPT_GRACE};
 pub use io::{ClientId, Corr, Effect, ErrorInfo, InboxEvent, Input, InputKind, Lane, Op, Persist};
+pub use signals::{PENDING_CAP, READOPT_GRACE};
 
 /// Turns an attention into the escape sequences a key's notifier pane writes to its terminal.
 /// The Zellij one lives with the Zellij inbox (`t3code_nvim_inbox_zellij::osc::encode`); without one,
@@ -252,7 +252,9 @@ impl<Tz: TimeZone> Hub<Tz> {
             InputKind::EnvsLoaded { envs } => self.envs_loaded(envs),
             InputKind::Restore { baseline, journal } => self.restore(baseline, journal),
             InputKind::ImageMap { map } => self.set_image_map(map),
-            InputKind::Settings { settings } => self.presets = t3code_nvim_model::snooze::presets_from_settings(&settings),
+            InputKind::Settings { settings } => {
+                self.presets = t3code_nvim_model::snooze::presets_from_settings(&settings)
+            }
             InputKind::EnvsFailed { error } => self.envs_failed(error),
             InputKind::TermSessions { keys } => self.term_sessions(keys),
             InputKind::Stop { graceful } => self.shutdown(graceful),
@@ -313,4 +315,3 @@ impl<Tz: TimeZone> Hub<Tz> {
         }
     }
 }
-

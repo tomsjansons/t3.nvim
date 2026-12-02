@@ -102,7 +102,11 @@ pub fn parse_event(line: &str) -> Option<ZEvent> {
     let client = || v.get("client_id").and_then(Value::as_u64);
     Some(match v.get("event")?.as_str()? {
         "initial_state" => ZEvent::Initial {
-            panes: v.get("panes").and_then(Value::as_array).map(|a| a.iter().filter_map(pane_info).collect()).unwrap_or_default(),
+            panes: v
+                .get("panes")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(pane_info).collect())
+                .unwrap_or_default(),
             clients: v
                 .get("clients")
                 .and_then(Value::as_array)
@@ -117,9 +121,11 @@ pub fn parse_event(line: &str) -> Option<ZEvent> {
                 .unwrap_or_default(),
         },
         "tab_focused" => ZEvent::TabFocused { client: client()?, tab: u32_of(v.get("tab_id"))? },
-        "pane_focused" => {
-            ZEvent::PaneFocused { client: client()?, pane: v.get("pane_id").and_then(terminal_id), tab: u32_of(v.get("tab_id")) }
-        }
+        "pane_focused" => ZEvent::PaneFocused {
+            client: client()?,
+            pane: v.get("pane_id").and_then(terminal_id),
+            tab: u32_of(v.get("tab_id")),
+        },
         "pane_closed" => ZEvent::PaneClosed { pane: v.get("pane_id").and_then(terminal_id) },
         "client_attached" => ZEvent::ClientAttached { client: client()? },
         "client_detached" => ZEvent::ClientDetached { client: client()? },
@@ -130,7 +136,13 @@ pub fn parse_event(line: &str) -> Option<ZEvent> {
 /// `zellij action list-panes -a -j` output: its terminal panes.
 pub fn parse_list_panes(text: &str) -> Option<Vec<PaneInfo>> {
     let v: Value = serde_json::from_str(text.trim()).ok()?;
-    Some(v.as_array()?.iter().filter(|p| p.get("exited").and_then(Value::as_bool) != Some(true)).filter_map(pane_info).collect())
+    Some(
+        v.as_array()?
+            .iter()
+            .filter(|p| p.get("exited").and_then(Value::as_bool) != Some(true))
+            .filter_map(pane_info)
+            .collect(),
+    )
 }
 
 /// `zellij run` output: the new pane's id (`terminal_<n>`).
@@ -159,19 +171,27 @@ mod tests {
             Some(ZEvent::TabFocused { client: 1, tab: 1 })
         );
         assert_eq!(
-            parse_event(r#"{"event":"pane_focused","client_id":1,"pane_id":"terminal_5","tab_id":1,"previous_pane_id":"terminal_0"}"#),
+            parse_event(
+                r#"{"event":"pane_focused","client_id":1,"pane_id":"terminal_5","tab_id":1,"previous_pane_id":"terminal_0"}"#
+            ),
             Some(ZEvent::PaneFocused { client: 1, pane: Some(5), tab: Some(1) })
         );
         assert_eq!(
             parse_event(r#"{"event":"pane_focused","client_id":1,"pane_id":"plugin_2","tab_id":1}"#),
             Some(ZEvent::PaneFocused { client: 1, pane: None, tab: Some(1) })
         );
-        assert_eq!(parse_event(r#"{"event":"pane_closed","pane_id":"terminal_4","tab_id":1}"#), Some(ZEvent::PaneClosed { pane: Some(4) }));
+        assert_eq!(
+            parse_event(r#"{"event":"pane_closed","pane_id":"terminal_4","tab_id":1}"#),
+            Some(ZEvent::PaneClosed { pane: Some(4) })
+        );
         assert_eq!(
             parse_event(r#"{"event":"client_attached","client_id":21,"is_web_client":false}"#),
             Some(ZEvent::ClientAttached { client: 21 })
         );
-        assert_eq!(parse_event(r#"{"event":"client_detached","client_id":21}"#), Some(ZEvent::ClientDetached { client: 21 }));
+        assert_eq!(
+            parse_event(r#"{"event":"client_detached","client_id":21}"#),
+            Some(ZEvent::ClientDetached { client: 21 })
+        );
     }
 
     #[test]
@@ -189,7 +209,16 @@ mod tests {
                     {"id":4,"is_plugin":false,"title":"y [abcd1235]","tab_id":1,"attention":{"status":"NeedsYou","ignore_output":false}}]"#;
         let p = parse_list_panes(j).unwrap();
         assert_eq!(p[0], PaneInfo { id: 0, tab: 0, title: "main".into(), ..Default::default() });
-        assert_eq!(p[1], PaneInfo { id: 4, tab: 1, title: "y [abcd1235]".into(), status: "NeedsYou".into(), ignore_output: Some(false) });
+        assert_eq!(
+            p[1],
+            PaneInfo {
+                id: 4,
+                tab: 1,
+                title: "y [abcd1235]".into(),
+                status: "NeedsYou".into(),
+                ignore_output: Some(false)
+            }
+        );
         assert_eq!(p.len(), 2);
         assert_eq!(parse_list_panes(""), None);
         assert_eq!(parse_created("terminal_12\n"), Some(12));

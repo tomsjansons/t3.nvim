@@ -42,7 +42,9 @@ local function wrap(text, width, indent)
       table.insert(out, indent .. line)
     end
   end
-  while #out > 0 and out[#out] == "" do table.remove(out) end
+  while #out > 0 and out[#out] == "" do
+    table.remove(out)
+  end
   return out
 end
 
@@ -74,15 +76,13 @@ local function win_opts(w)
   vim.wo[w].conceallevel = 2
 end
 
-local function close(w) if w and api.nvim_win_is_valid(w) then api.nvim_win_close(w, true) end end
-
-local function map(buf, modes, lhs, fn)
-  vim.keymap.set(modes, lhs, fn, { buffer = buf, nowait = true, silent = true })
+local function close(w)
+  if w and api.nvim_win_is_valid(w) then api.nvim_win_close(w, true) end
 end
 
-local function width_for()
-  return math.max(40, math.min(96, vim.o.columns - 8))
-end
+local function map(buf, modes, lhs, fn) vim.keymap.set(modes, lhs, fn, { buffer = buf, nowait = true, silent = true }) end
+
+local function width_for() return math.max(40, math.min(96, vim.o.columns - 8)) end
 
 local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
 
@@ -99,12 +99,16 @@ local function form(req, on_done)
   for i, q in ipairs(qs) do
     table.insert(lines, "## " .. i .. ". " .. (q.header or "Question") .. (multi(q) and "  (pick any)" or ""))
     table.insert(lines, "")
-    for _, l in ipairs(wrap(q.question or "", W - 4)) do table.insert(lines, l) end
+    for _, l in ipairs(wrap(q.question or "", W - 4)) do
+      table.insert(lines, l)
+    end
     table.insert(lines, "")
     for _, o in ipairs(q.options or {}) do
       table.insert(lines, "- [ ] " .. (o.label or ""))
       if o.description and o.description ~= "" then
-        for _, l in ipairs(wrap(o.description, W - 4, "      ")) do table.insert(lines, l) end
+        for _, l in ipairs(wrap(o.description, W - 4, "      ")) do
+          table.insert(lines, l)
+        end
       end
     end
     table.insert(lines, (#(q.options or {}) > 0 and "- [ ] " or "") .. "Other: ")
@@ -116,11 +120,16 @@ local function form(req, on_done)
   vim.bo[buf].modified = false
   local H = math.max(10, vim.o.lines - 6)
   local win = api.nvim_open_win(buf, true, {
-    relative = "editor", width = W, height = math.min(H, #lines + 4),
+    relative = "editor",
+    width = W,
+    height = math.min(H, #lines + 4),
     row = math.max(0, math.floor((vim.o.lines - math.min(H, #lines + 4)) / 2) - 1),
     col = math.floor((vim.o.columns - W) / 2),
-    border = "rounded", style = "minimal", zindex = 50,
-    title = " answer ", title_pos = "left",
+    border = "rounded",
+    style = "minimal",
+    zindex = 50,
+    title = " answer ",
+    title_pos = "left",
     footer = " <Space>/x tick · <Tab> next option · ]] [[ question · type after Other: · :w send (:w! even if blank) · :q cancel ",
     footer_pos = "right",
   })
@@ -180,42 +189,61 @@ local function form(req, on_done)
   end
 
   local finished = false
-  api.nvim_create_autocmd("BufWriteCmd", { buffer = buf, callback = function()
-    local answers, missing = parse()
-    if #missing > 0 and vim.v.cmdbang == 0 then
-      vim.notify("t3: no answer yet for question " .. table.concat(missing, ", ") .. " (:w! sends anyway)", vim.log.levels.WARN)
-      -- go to the first one that's missing
-      for _, s in ipairs(sections(api.nvim_buf_get_lines(buf, 0, -1, false))) do
-        if s.idx == missing[1] then
-          api.nvim_win_set_cursor(win, { s.first, 0 })
-          vim.cmd("normal! zt")
-          break
+  api.nvim_create_autocmd("BufWriteCmd", {
+    buffer = buf,
+    callback = function()
+      local answers, missing = parse()
+      if #missing > 0 and vim.v.cmdbang == 0 then
+        vim.notify(
+          "t3: no answer yet for question " .. table.concat(missing, ", ") .. " (:w! sends anyway)",
+          vim.log.levels.WARN
+        )
+        -- go to the first one that's missing
+        for _, s in ipairs(sections(api.nvim_buf_get_lines(buf, 0, -1, false))) do
+          if s.idx == missing[1] then
+            api.nvim_win_set_cursor(win, { s.first, 0 })
+            vim.cmd("normal! zt")
+            break
+          end
         end
+        return
       end
-      return
-    end
-    finished = true
-    vim.bo[buf].modified = false
-    vim.cmd("stopinsert")
-    close(win)
-    on_done(answers)
-  end })
-  api.nvim_create_autocmd("BufWipeout", { buffer = buf, once = true, callback = function()
-    if not finished then finished = true; vim.schedule(function() on_done(nil) end) end
-  end })
+      finished = true
+      vim.bo[buf].modified = false
+      vim.cmd("stopinsert")
+      close(win)
+      on_done(answers)
+    end,
+  })
+  api.nvim_create_autocmd("BufWipeout", {
+    buffer = buf,
+    once = true,
+    callback = function()
+      if not finished then
+        finished = true
+        vim.schedule(function() on_done(nil) end)
+      end
+    end,
+  })
 
   local progress -- below
   local function toggle()
-    vim.schedule(function() if progress then progress() end end)
+    vim.schedule(function()
+      if progress then progress() end
+    end)
     local n = api.nvim_win_get_cursor(win)[1]
     local ls = api.nvim_buf_get_lines(buf, 0, -1, false)
     -- on a description line: the option above it
     local m = n
-    while m > 1 and not ls[m]:match("^%s*[-*] %[[ xX]%]") and ls[m]:match("^%s%s%s%s") do m = m - 1 end
+    while m > 1 and not ls[m]:match("^%s*[-*] %[[ xX]%]") and ls[m]:match("^%s%s%s%s") do
+      m = m - 1
+    end
     local box = ls[m]:match("^%s*[-*] %[([ xX])%]")
     if not box then return end
     local sec
-    for _, s in ipairs(sections(ls)) do if m >= s.first and m <= s.last then sec = s end end
+    for _, s in ipairs(sections(ls)) do
+      if m >= s.first and m <= s.last then sec = s end
+    end
     local q = sec and qs[sec.idx]
     local on = box == " "
     if on and q and not multi(q) then -- single choice: clear the others
@@ -268,7 +296,8 @@ local function form(req, on_done)
     local answers = parse()
     local n = vim.tbl_count(answers)
     api.nvim_win_set_config(win, {
-      title = " answer · " .. n .. "/" .. #qs .. " answered ", title_pos = "left",
+      title = " answer · " .. n .. "/" .. #qs .. " answered ",
+      title_pos = "left",
     })
   end
   api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, { buffer = buf, callback = progress })
@@ -319,7 +348,9 @@ function A.run(chat, requests, opts)
     return
   end
   run = { queue = vim.list_slice(requests, 1), ids = {}, secrets = secrets }
-  for _, r in ipairs(run.queue) do run.ids[r.request_id] = true end
+  for _, r in ipairs(run.queue) do
+    run.ids[r.request_id] = true
+  end
   A.active[k] = run
 
   local function step()
@@ -355,16 +386,24 @@ A.demo_requests = {
     request_id = "demo-1",
     questions = {
       {
-        id = "storage", header = "Storage",
+        id = "storage",
+        header = "Storage",
         question = "The daemon currently keeps snooze state only in memory, which means a restart loses every snooze you set from Neovim, while snoozes set from the phone survive because T3 itself stores them. Should t3z stop keeping its own copy and always read and write T3's snoozedUntil field, accepting one extra round trip per snooze, or keep a local cache that is reconciled on every poll? The second is faster but can briefly disagree with the phone.",
         options = {
-          { label = "Always use T3's field (Recommended)", description = "One source of truth; the phone and Neovim never disagree. Costs a request per snooze, which is fine at human speed." },
-          { label = "Local cache, reconciled on poll", description = "Instant in the UI; may show a stale snooze for up to one poll interval after a change elsewhere." },
+          {
+            label = "Always use T3's field (Recommended)",
+            description = "One source of truth; the phone and Neovim never disagree. Costs a request per snooze, which is fine at human speed.",
+          },
+          {
+            label = "Local cache, reconciled on poll",
+            description = "Instant in the UI; may show a stale snooze for up to one poll interval after a change elsewhere.",
+          },
           { label = "Leave it as it is", description = "Snoozes from Neovim are lost on restart." },
         },
       },
       {
-        id = "panes", header = "Notifier panes",
+        id = "panes",
+        header = "Notifier panes",
         question = "Which events should add a notifier pane to the inbox stack?",
         multiSelect = true,
         options = {
@@ -375,7 +414,8 @@ A.demo_requests = {
         },
       },
       {
-        id = "name", header = "Session name",
+        id = "name",
+        header = "Session name",
         question = "What should the terminal session prefix be? (Free text: there are no options, just Other.)",
         options = {},
       },
@@ -388,28 +428,94 @@ A.demo_long = {
   {
     request_id = "demo-long",
     questions = {
-      { id = "q1", header = "Scope", question = "Should this change cover only the Neovim client, or also the inbox pane's own question prompt?",
-        options = { { label = "Neovim only (Recommended)", description = "The inbox pane jumps to Neovim anyway." }, { label = "Both" } } },
-      { id = "q2", header = "Ticks", question = "Should ticking an option also move the cursor to the next question?",
-        options = { { label = "Yes" }, { label = "No" }, { label = "Only for single-choice questions" } } },
-      { id = "q3", header = "Migration", question = "There are existing drafts saved in the reply buffer while a question was pending. When a question UI opens on top of a reply you were halfway through writing, should the draft be kept exactly as it is, should t3z offer to append the draft text into the 'Other' answer, or should it ask you each time? Keeping it is the least surprising, but people sometimes start typing their answer in the reply out of habit and then have to copy it over by hand, which is exactly the awkwardness this work is meant to remove.",
+      {
+        id = "q1",
+        header = "Scope",
+        question = "Should this change cover only the Neovim client, or also the inbox pane's own question prompt?",
+        options = {
+          { label = "Neovim only (Recommended)", description = "The inbox pane jumps to Neovim anyway." },
+          { label = "Both" },
+        },
+      },
+      {
+        id = "q2",
+        header = "Ticks",
+        question = "Should ticking an option also move the cursor to the next question?",
+        options = { { label = "Yes" }, { label = "No" }, { label = "Only for single-choice questions" } },
+      },
+      {
+        id = "q3",
+        header = "Migration",
+        question = "There are existing drafts saved in the reply buffer while a question was pending. When a question UI opens on top of a reply you were halfway through writing, should the draft be kept exactly as it is, should t3z offer to append the draft text into the 'Other' answer, or should it ask you each time? Keeping it is the least surprising, but people sometimes start typing their answer in the reply out of habit and then have to copy it over by hand, which is exactly the awkwardness this work is meant to remove.",
         options = {
           { label = "Keep the draft untouched", description = "Nothing moves; you copy by hand if you need to." },
-          { label = "Offer to move it into Other", description = "A one-key prompt when a draft exists and Other is chosen." },
+          {
+            label = "Offer to move it into Other",
+            description = "A one-key prompt when a draft exists and Other is chosen.",
+          },
           { label = "Ask every time" },
-        } },
-      { id = "q4", header = "Events", question = "Which thread events should ring the terminal bell?", multiSelect = true,
-        options = { { label = "Questions" }, { label = "Failures" }, { label = "Done" }, { label = "Rate limited" }, { label = "Permission requests" } } },
-      { id = "q5", header = "Confirm", question = "Send answers immediately on :w, or show a summary to confirm first?",
-        options = { { label = "Immediately" }, { label = "Summary first" } } },
-      { id = "q6", header = "Prefix", question = "What prefix should terminal sessions use instead of t3@? (free text)", options = {} },
-      { id = "q7", header = "Wrap width", question = "How wide should the question float be at most?",
-        options = { { label = "80 columns" }, { label = "96 columns (current)" }, { label = "120 columns" }, { label = "Full width minus margins" } } },
-      { id = "q8", header = "Timeouts", question = "If a question goes unanswered for a long time the agent may time out on T3's side. Should the inbox escalate (bell again, move to the top) after some delay? If yes, say how long in Other.",
-        options = { { label = "No escalation" }, { label = "After 10 minutes" }, { label = "After 1 hour" } } },
-      { id = "q9", header = "Languages", question = "Which languages should the test fixtures for the question parser include?", multiSelect = true,
-        options = { { label = "English" }, { label = "Latvian", description = "Diacritics: ā, č, ē, ģ, ī, ķ, ļ, ņ, š, ū, ž." }, { label = "Japanese", description = "Double-width characters, to check wrapping." }, { label = "Emoji" } } },
-      { id = "q10", header = "Notes", question = "Anything else the agent should know before it starts? (free text, multi-line is fine)", options = {} },
+        },
+      },
+      {
+        id = "q4",
+        header = "Events",
+        question = "Which thread events should ring the terminal bell?",
+        multiSelect = true,
+        options = {
+          { label = "Questions" },
+          { label = "Failures" },
+          { label = "Done" },
+          { label = "Rate limited" },
+          { label = "Permission requests" },
+        },
+      },
+      {
+        id = "q5",
+        header = "Confirm",
+        question = "Send answers immediately on :w, or show a summary to confirm first?",
+        options = { { label = "Immediately" }, { label = "Summary first" } },
+      },
+      {
+        id = "q6",
+        header = "Prefix",
+        question = "What prefix should terminal sessions use instead of t3@? (free text)",
+        options = {},
+      },
+      {
+        id = "q7",
+        header = "Wrap width",
+        question = "How wide should the question float be at most?",
+        options = {
+          { label = "80 columns" },
+          { label = "96 columns (current)" },
+          { label = "120 columns" },
+          { label = "Full width minus margins" },
+        },
+      },
+      {
+        id = "q8",
+        header = "Timeouts",
+        question = "If a question goes unanswered for a long time the agent may time out on T3's side. Should the inbox escalate (bell again, move to the top) after some delay? If yes, say how long in Other.",
+        options = { { label = "No escalation" }, { label = "After 10 minutes" }, { label = "After 1 hour" } },
+      },
+      {
+        id = "q9",
+        header = "Languages",
+        question = "Which languages should the test fixtures for the question parser include?",
+        multiSelect = true,
+        options = {
+          { label = "English" },
+          { label = "Latvian", description = "Diacritics: ā, č, ē, ģ, ī, ķ, ļ, ņ, š, ū, ž." },
+          { label = "Japanese", description = "Double-width characters, to check wrapping." },
+          { label = "Emoji" },
+        },
+      },
+      {
+        id = "q10",
+        header = "Notes",
+        question = "Anything else the agent should know before it starts? (free text, multi-line is fine)",
+        options = {},
+      },
     },
   },
 }

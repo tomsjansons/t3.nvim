@@ -59,12 +59,23 @@ pub trait T3ApiExt: T3Api {
     /// An older linked server lacks `allProjects`, and the odd thread it returns doesn't decode
     /// here. Then this asks project by project, newest first, splitting any page that fails
     /// until the thread that breaks it is isolated and skipped.
-    fn thread_list(&self, env: Option<&str>, settled: Option<bool>, limit: i64, projects: Option<Vec<String>>) -> R<ThreadList> {
+    fn thread_list(
+        &self,
+        env: Option<&str>,
+        settled: Option<bool>,
+        limit: i64,
+        projects: Option<Vec<String>>,
+    ) -> R<ThreadList> {
         match self.tool(
             "t3_thread_list",
             json!({"environmentId": env, "allProjects": true, "settled": settled, "limit": limit}),
         ) {
-            Ok(d) => return Ok(ThreadList { threads: d.arr("threads").into_iter().map(obj).collect(), ..Default::default() }),
+            Ok(d) => {
+                return Ok(ThreadList {
+                    threads: d.arr("threads").into_iter().map(obj).collect(),
+                    ..Default::default()
+                })
+            }
             Err(T3Error::VersionMismatch { .. }) => {}
             Err(e) => return Err(e),
         }
@@ -119,7 +130,13 @@ fn legacy_page<A: T3Api + ?Sized>(
 impl T3 {
     /// [`T3ApiExt::thread_list`], remembering in [`T3::legacy`] and [`T3::skipped`] which
     /// environments run an older server and how many of their threads were unreadable.
-    pub fn threads(&self, env: Option<&str>, settled: Option<bool>, limit: i64, projects: Option<Vec<String>>) -> R<Vec<Obj>> {
+    pub fn threads(
+        &self,
+        env: Option<&str>,
+        settled: Option<bool>,
+        limit: i64,
+        projects: Option<Vec<String>>,
+    ) -> R<Vec<Obj>> {
         let l = self.thread_list(env, settled, limit, projects)?;
         if let (Some(e), true) = (env, l.legacy) {
             self.legacy.lock().unwrap_or_else(|p| p.into_inner()).insert(e.to_string());

@@ -66,7 +66,12 @@ pub(crate) enum Then {
     /// `questions`: the list came back; read each request in turn.
     QuestionsList { key: ThreadKey },
     /// `questions`: one request read; more to go.
-    QuestionsRead { key: ThreadKey, current: String, rest: Vec<String>, done: Vec<t3code_nvim_proto::event::PendingRequest> },
+    QuestionsRead {
+        key: ThreadKey,
+        current: String,
+        rest: Vec<String>,
+        done: Vec<t3code_nvim_proto::event::PendingRequest>,
+    },
     /// `answer`: as `Ack` (bump, "answered"); a failure forgets the key's read-ahead requests.
     Answered { key: ThreadKey },
     /// `projects`: pages so far.
@@ -79,7 +84,13 @@ pub(crate) enum Then {
     CompleteRow { key: ThreadKey, what: t3code_nvim_proto::request::CompleteWhat },
     /// settle / unsettle / snooze / unsnooze: answer `{}`, show the row changed at once, fetch
     /// the list again. A settle's journal entry (`journaled`) is taken back if it fails.
-    Organized { key: ThreadKey, action: String, until: Option<String>, info: String, journaled: Option<chrono::DateTime<chrono::Utc>> },
+    Organized {
+        key: ThreadKey,
+        action: String,
+        until: Option<String>,
+        info: String,
+        journaled: Option<chrono::DateTime<chrono::Utc>>,
+    },
 }
 
 /// What a correlation id was for.
@@ -120,14 +131,28 @@ impl Call {
     fn is_op(&self) -> bool {
         matches!(
             self,
-            Call::SendFiles { .. } | Call::LaunchFiles { .. } | Call::Fetch { .. } | Call::Login { .. } | Call::Term { .. } | Call::Complete { .. } | Call::Secret { .. }
+            Call::SendFiles { .. }
+                | Call::LaunchFiles { .. }
+                | Call::Fetch { .. }
+                | Call::Login { .. }
+                | Call::Term { .. }
+                | Call::Complete { .. }
+                | Call::Secret { .. }
         )
     }
 }
 
 impl<Tz: TimeZone> Hub<Tz> {
     /// Emit a T3 call and remember what it was for.
-    pub(crate) fn call_t3(&mut self, env: &str, tool: &str, args: Value, timeout: Duration, lane: Lane, call: Call) -> Corr {
+    pub(crate) fn call_t3(
+        &mut self,
+        env: &str,
+        tool: &str,
+        args: Value,
+        timeout: Duration,
+        lane: Lane,
+        call: Call,
+    ) -> Corr {
         let corr = self.corr();
         if self.timers.shutting_down && !matches!(call, Call::Request { .. }) {
             return corr; // no new polls once shutting down; this id is never answered
@@ -151,7 +176,15 @@ impl<Tz: TimeZone> Hub<Tz> {
     }
 
     /// A request's T3 call, on the interactive lane.
-    pub(crate) fn request_call(&mut self, reply: Reply, env: &str, tool: &str, args: Value, timeout: Duration, then: Then) {
+    pub(crate) fn request_call(
+        &mut self,
+        reply: Reply,
+        env: &str,
+        tool: &str,
+        args: Value,
+        timeout: Duration,
+        then: Then,
+    ) {
         let call = Call::Request { reply, tool: tool.to_string(), then };
         self.call_t3(env, tool, args, timeout, Lane::Interactive, call);
     }
@@ -170,7 +203,13 @@ impl<Tz: TimeZone> Hub<Tz> {
             Call::Cwd { env, thread, at } => self.cwd_result(&env, thread, at, result),
             Call::Request { reply, tool, then } => self.request_result(reply, tool, then, result),
             Call::Questions { key, gen, step } => self.questions_result(key, gen, step, result),
-            Call::SendFiles { .. } | Call::LaunchFiles { .. } | Call::Fetch { .. } | Call::Login { .. } | Call::Term { .. } | Call::Complete { .. } | Call::Secret { .. } => {
+            Call::SendFiles { .. }
+            | Call::LaunchFiles { .. }
+            | Call::Fetch { .. }
+            | Call::Login { .. }
+            | Call::Term { .. }
+            | Call::Complete { .. }
+            | Call::Secret { .. } => {
                 unreachable!("checked above")
             }
         }
@@ -197,7 +236,10 @@ impl<Tz: TimeZone> Hub<Tz> {
                     // `{"threadId", "note"}` (see Op::LaunchWithFiles)
                     let v: Value = serde_json::from_str(&out).unwrap_or(Value::Null);
                     let tid = v.get("threadId").and_then(Value::as_str).unwrap_or(&out).to_string();
-                    let note = v.get("note").and_then(Value::as_str).map(String::from)
+                    let note = v
+                        .get("note")
+                        .and_then(Value::as_str)
+                        .map(String::from)
                         .unwrap_or_else(|| format!("started with {} file(s)", files.len()));
                     self.launched(reply, env, tid, Some((message, files, note)))
                 }
@@ -241,7 +283,8 @@ impl<Tz: TimeZone> Hub<Tz> {
     /// request) recovers.
     pub(crate) fn expire_calls(&mut self) {
         let now = self.now;
-        let mut overdue: Vec<(Corr, bool)> = self.calls.iter().filter(|(_, f)| f.due <= now).map(|(c, f)| (*c, f.call.is_op())).collect();
+        let mut overdue: Vec<(Corr, bool)> =
+            self.calls.iter().filter(|(_, f)| f.due <= now).map(|(c, f)| (*c, f.call.is_op())).collect();
         overdue.sort();
         for (corr, is_op) in overdue {
             let e = ErrorInfo::new(t3code_nvim_proto::ErrorKind::Transport, "timed out");
@@ -264,6 +307,9 @@ impl<Tz: TimeZone> Hub<Tz> {
     #[doc(hidden)]
     pub fn follower_reads_in_flight(&self, key: &ThreadKey) -> usize {
         let Some(gen) = self.follows.get(key).map(|f| f.gen) else { return 0 };
-        self.calls.values().filter(|f| matches!(&f.call, Call::FollowRead { key: k, gen: g, .. } if k == key && *g == gen)).count()
+        self.calls
+            .values()
+            .filter(|f| matches!(&f.call, Call::FollowRead { key: k, gen: g, .. } if k == key && *g == gen))
+            .count()
     }
 }

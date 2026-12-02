@@ -235,8 +235,11 @@ pub fn resolve<Tz: TimeZone>(p: &Preset, now: &DateTime<Tz>) -> Option<Resolved>
         return None;
     }
     let same_day = until.naive_local().date() == local_now.date();
-    let when_label =
-        if same_style || same_day { fmt_time(&until) } else { format!("{} {}", until.naive_local().format("%a"), fmt_time(&until)) };
+    let when_label = if same_style || same_day {
+        fmt_time(&until)
+    } else {
+        format!("{} {}", until.naive_local().format("%a"), fmt_time(&until))
+    };
     Some(Resolved { id: p.id(), label, when_label, until: until.with_timezone(&Utc) })
 }
 
@@ -414,7 +417,7 @@ mod tests {
         let sat = riga("2026-10-24 12:00");
         let overlap = resolve(&at(Day::Tomorrow, "03:30"), &sat).unwrap();
         assert_eq!(overlap.until.to_rfc3339(), "2026-10-25T00:30:00+00:00"); // the earlier 03:30 (EEST)
-        // `after` is plain elapsed time
+                                                                             // `after` is plain elapsed time
         let hour = resolve(&Preset::After { minutes: 60 }, &riga("2026-03-29 02:30")).unwrap();
         assert_eq!(hour.until.with_timezone(&chrono_tz::Europe::Riga).naive_local().to_string(), "2026-03-29 04:30:00");
     }
@@ -441,8 +444,15 @@ mod tests {
 
     fn arb_preset() -> impl Strategy<Value = Preset> {
         let day = prop_oneof![
-            Just(Day::Today), Just(Day::Tomorrow), Just(Day::Monday), Just(Day::Tuesday), Just(Day::Wednesday),
-            Just(Day::Thursday), Just(Day::Friday), Just(Day::Saturday), Just(Day::Sunday)
+            Just(Day::Today),
+            Just(Day::Tomorrow),
+            Just(Day::Monday),
+            Just(Day::Tuesday),
+            Just(Day::Wednesday),
+            Just(Day::Thursday),
+            Just(Day::Friday),
+            Just(Day::Saturday),
+            Just(Day::Sunday)
         ];
         prop_oneof![
             (1u32..=MAX_MINUTES).prop_map(|minutes| Preset::After { minutes }),
@@ -461,7 +471,9 @@ mod tests {
         let local = r.until.with_timezone(&now.timezone()).naive_local();
         let today = now.naive_local().date();
         match p {
-            Preset::After { minutes } => prop_assert_eq!(r.until, now.with_timezone(&Utc) + Duration::minutes(*minutes as i64)),
+            Preset::After { minutes } => {
+                prop_assert_eq!(r.until, now.with_timezone(&Utc) + Duration::minutes(*minutes as i64))
+            }
             Preset::At { day, time } => {
                 let hm = parse_hhmm(time).unwrap();
                 let wall = local.time();

@@ -133,13 +133,20 @@ fn prs(row: &Obj) -> Vec<(String, i64, Option<PrState>)> {
 /// PR observations from one row change: explicit states in the new row, plus PRs that left the
 /// open list while the link count held (merged or closed).
 pub fn pr_evidence(key: &ThreadKey, prev: Option<&Obj>, new: &Obj, now: DateTime<Utc>) -> Vec<PrEvidence> {
-    let ev = |repository: &str, number: i64, state| PrEvidence { key: key.clone(), repository: repository.into(), number, state, observed_at: now };
+    let ev = |repository: &str, number: i64, state| PrEvidence {
+        key: key.clone(),
+        repository: repository.into(),
+        number,
+        state,
+        observed_at: now,
+    };
     let now_prs = prs(new);
     let mut out: Vec<PrEvidence> = now_prs.iter().filter_map(|(r, n, s)| Some(ev(r, *n, (*s)?))).collect();
     let Some(prev) = prev else { return out };
     let unlinked = new.contains_key("pullRequestCount") && new.i("pullRequestCount") < prev.i("pullRequestCount");
     // T3 lists at most 5 open PRs; only trust a disappearance when the open count dropped too
-    let open_dropped = !new.contains_key("openPullRequestCount") || new.i("openPullRequestCount") < prev.i("openPullRequestCount");
+    let open_dropped =
+        !new.contains_key("openPullRequestCount") || new.i("openPullRequestCount") < prev.i("openPullRequestCount");
     if unlinked || !open_dropped {
         return out;
     }

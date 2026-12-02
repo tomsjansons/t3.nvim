@@ -61,7 +61,10 @@ impl TermConfig {
                     }
                     cfg.routes.routes.insert(k.clone(), names);
                 }
-                (_, other) => problems.push(format!("t3code-nvim.toml: term.{k} should be a list of backends, not a {}", other.type_str())),
+                (_, other) => problems.push(format!(
+                    "t3code-nvim.toml: term.{k} should be a list of backends, not a {}",
+                    other.type_str()
+                )),
             }
         }
         (cfg, problems)
@@ -84,7 +87,9 @@ mod tests {
 
     #[test]
     fn parses_term() {
-        let (c, p) = TermConfig::parse("inbox = []\n[term]\nprefix = \"t3nt-\"\ndevinator = [\"t3rpc\", \"ssh\"]\nbox = \"local\"\n");
+        let (c, p) = TermConfig::parse(
+            "inbox = []\n[term]\nprefix = \"t3nt-\"\ndevinator = [\"t3rpc\", \"ssh\"]\nbox = \"local\"\n",
+        );
         assert!(p.is_empty(), "{p:?}");
         assert_eq!(c.prefix, "t3nt-");
         let e = Env { id: "x".into(), label: "devinator".into(), local: false };

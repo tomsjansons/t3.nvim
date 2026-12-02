@@ -4,11 +4,8 @@ use serde_json::Value;
 
 /// Pending request ids from a `t3_pending_request` list result.
 pub fn request_ids(lst: &Obj) -> Vec<String> {
-    let v = ["requests", "requestIds", "pending"]
-        .iter()
-        .map(|k| lst.arr(k))
-        .find(|a| !a.is_empty())
-        .unwrap_or_default();
+    let v =
+        ["requests", "requestIds", "pending"].iter().map(|k| lst.arr(k)).find(|a| !a.is_empty()).unwrap_or_default();
     v.iter()
         .filter_map(|r| match r {
             Value::String(s) => Some(s.clone()),

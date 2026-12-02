@@ -298,7 +298,14 @@ impl<Tz: TimeZone> Hub<Tz> {
         self.call_t3(key.env(), "t3_thread_read", args, TIMEOUT, Lane::Interactive, call);
     }
 
-    pub(crate) fn more_result(&mut self, reply: Reply, key: ThreadKey, after: i64, before: i64, result: Result<Obj, ErrorInfo>) {
+    pub(crate) fn more_result(
+        &mut self,
+        reply: Reply,
+        key: ThreadKey,
+        after: i64,
+        before: i64,
+        result: Result<Obj, ErrorInfo>,
+    ) {
         let d = match result {
             Ok(d) => d,
             // a server that wasn't known to take -1 and doesn't: go on from 0 (as the follower does)
@@ -308,7 +315,8 @@ impl<Tz: TimeZone> Hub<Tz> {
             Err(e) => return self.reply_err(&reply, e.to_proto()),
         };
         let env = self.env_of(key.env());
-        let mut read: Vec<Value> = d.arr("items").into_iter().filter(|it| it.i("position") < before && it.i("position") > after).collect();
+        let mut read: Vec<Value> =
+            d.arr("items").into_iter().filter(|it| it.i("position") < before && it.i("position") > after).collect();
         read.sort_by_key(|it| it.i("position"));
         // newest first, while the reply stays well under a frame; the rest is the next page's
         let (mut items, mut size, mut cut) = (vec![], 0, false);
@@ -361,7 +369,15 @@ impl<Tz: TimeZone> Hub<Tz> {
         }
     }
 
-    pub(crate) fn follow_result(&mut self, corr: Corr, key: ThreadKey, gen: u64, req: ReadRequest, lane: Lane, result: Result<Obj, ErrorInfo>) {
+    pub(crate) fn follow_result(
+        &mut self,
+        corr: Corr,
+        key: ThreadKey,
+        gen: u64,
+        req: ReadRequest,
+        lane: Lane,
+        result: Result<Obj, ErrorInfo>,
+    ) {
         let now = self.now;
         let Some(fl) = self.follows.get_mut(&key) else { return }; // stopped since
         if fl.gen != gen || fl.outstanding != Some(corr) {
@@ -406,7 +422,8 @@ impl<Tz: TimeZone> Hub<Tz> {
                 let say = fl.errors == 1 || fl.errors % ERROR_EVERY == 0;
                 let subs: Vec<ClientId> = fl.subs.iter().copied().collect();
                 if say {
-                    let e = result.err().unwrap_or_else(|| ErrorInfo::new(t3code_nvim_proto::ErrorKind::T3, "read failed"));
+                    let e =
+                        result.err().unwrap_or_else(|| ErrorInfo::new(t3code_nvim_proto::ErrorKind::T3, "read failed"));
                     let seq = self.seq(&key);
                     let ev = Event::error(Some((key.clone(), seq)), &e.to_proto());
                     for c in subs {
@@ -426,7 +443,8 @@ impl<Tz: TimeZone> Hub<Tz> {
         fl.first = false;
         fl.gone = true;
         let machine = if fl.env.local { String::new() } else { format!(" on {}", fl.env.label) };
-        let msg = format!("this thread is gone: T3{machine} no longer has it (deleted?). The chat stopped following it.");
+        let msg =
+            format!("this thread is gone: T3{machine} no longer has it (deleted?). The chat stopped following it.");
         let seq = self.seq(key);
         let e = ProtoError::new(t3code_nvim_proto::ErrorKind::NotFound, msg);
         self.push(key, Stored::Ev(Event::error(Some((key.clone(), seq)), &e)));
@@ -452,7 +470,10 @@ impl<Tz: TimeZone> Hub<Tz> {
                 if !initial {
                     let seq = self.seq(key);
                     let label = new.style().label.to_string();
-                    self.push(key, Stored::Ev(Event::Transition(Transition { key: key.clone(), seq, state: new, label })));
+                    self.push(
+                        key,
+                        Stored::Ev(Event::Transition(Transition { key: key.clone(), seq, state: new, label })),
+                    );
                 }
             }
             ThreadEvent::State { state, detail, title } => {
@@ -596,7 +617,12 @@ pub(crate) fn read_args(key: &ThreadKey, after: i64, limit: i64) -> Value {
 
 /// Keep `open` to the secret cards the transcript shows unanswered: one shown as an open ask is
 /// added; once it shows final (answered, declined, cancelled with its run) it goes.
-pub(crate) fn track_secret(open: &mut BTreeMap<String, SecretAsk>, key: &ThreadKey, item: &serde_json::Value, phase: Phase) {
+pub(crate) fn track_secret(
+    open: &mut BTreeMap<String, SecretAsk>,
+    key: &ThreadKey,
+    item: &serde_json::Value,
+    phase: Phase,
+) {
     if item.st("type") != "secret_request" {
         return;
     }

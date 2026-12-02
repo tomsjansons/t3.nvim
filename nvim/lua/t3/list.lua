@@ -16,16 +16,37 @@ local L = {}
 --- State order (t3code_nvim_model::State::ALL) and group labels; running and waiting share WORKING.
 L.ORDER = { needs_you = 1, limited = 2, failed = 3, done = 4, running = 5, waiting = 6, idle = 7, settled = 8 }
 L.GROUP = {
-  needs_you = "NEEDS YOU", limited = "LIMITED", failed = "FAILED", done = "DONE",
-  running = "WORKING", waiting = "WORKING", idle = "IDLE", settled = "SETTLED",
+  needs_you = "NEEDS YOU",
+  limited = "LIMITED",
+  failed = "FAILED",
+  done = "DONE",
+  running = "WORKING",
+  waiting = "WORKING",
+  idle = "IDLE",
+  settled = "SETTLED",
 }
 L.DRAFT_GLYPH = "✎"
 L.UNSENT_MARK = "✎ " -- before a thread's meta when its reply holds unsent text
-L.GLYPH = { needs_you = "◆", limited = "!", failed = "✗", done = "✓", running = "●", waiting = "◌", idle = "○", settled = "·" }
+L.GLYPH = {
+  needs_you = "◆",
+  limited = "!",
+  failed = "✗",
+  done = "✓",
+  running = "●",
+  waiting = "◌",
+  idle = "○",
+  settled = "·",
+}
 --- Highlight per state (headers, and the glyph of a thread open in the app).
 L.HL = {
-  needs_you = "T3NeedsYou", limited = "T3Limited", failed = "T3Failed", done = "T3Done",
-  running = "T3Working", waiting = "T3Working", idle = "T3Idle", settled = "T3Settled",
+  needs_you = "T3NeedsYou",
+  limited = "T3Limited",
+  failed = "T3Failed",
+  done = "T3Done",
+  running = "T3Working",
+  waiting = "T3Working",
+  idle = "T3Idle",
+  settled = "T3Settled",
 }
 
 local function state_of(row)
@@ -86,7 +107,9 @@ end
 --- rows (key -> row) in list order: state order, newest first, then by key.
 function L.sorted(rows)
   local out = {}
-  for k, r in pairs(rows) do out[#out + 1] = { key = k, row = r, t = L.parse_iso(r.updatedAt) or math.huge } end
+  for k, r in pairs(rows) do
+    out[#out + 1] = { key = k, row = r, t = L.parse_iso(r.updatedAt) or math.huge }
+  end
   table.sort(out, function(a, b)
     local sa, sb = L.ORDER[state_of(a.row)], L.ORDER[state_of(b.row)]
     if sa ~= sb then return sa < sb end
@@ -157,7 +180,11 @@ function L.render(st)
     end
     local snoozed = L.is_snoozed(r, st.now)
     local mark = st.unsent and st.unsent[e.key] and L.UNSENT_MARK or ""
-    local meta = mark .. (snoozed and "zz " or "") .. L.fit(where_of(r), math.max(8, math.floor(width / 3))) .. " · " .. L.ago(r.updatedAt, st.now)
+    local meta = mark
+      .. (snoozed and "zz " or "")
+      .. L.fit(where_of(r), math.max(8, math.floor(width / 3)))
+      .. " · "
+      .. L.ago(r.updatedAt, st.now)
     local glyph = L.GLYPH[state]
     local line = row_line(glyph, r.title ~= nil and r.title ~= vim.NIL and r.title or "untitled", meta)
     lines[#lines + 1] = line
@@ -171,14 +198,15 @@ function L.render(st)
     hls[#hls + 1] = { 2, 0, -1, "T3Dim" }
   end
   local footer = {}
-  if st.need_login then
-    footer[#footer + 1] = { " not signed in — :T3Login", "T3Failed" }
-  end
+  if st.need_login then footer[#footer + 1] = { " not signed in — :T3Login", "T3Failed" } end
   for _, e in ipairs(st.envs or {}) do
     if e.error and e.error ~= vim.NIL then
       footer[#footer + 1] = { L.fit(" ✗ " .. e.label .. ": " .. e.error, width), "T3Failed" }
     elseif (tonumber(e.skipped) or 0) > 0 then
-      footer[#footer + 1] = { L.fit(" ! " .. e.label .. ": " .. e.skipped .. " threads unreadable (old T3), run `t3 update` there", width), "T3Limited" }
+      footer[#footer + 1] = {
+        L.fit(" ! " .. e.label .. ": " .. e.skipped .. " threads unreadable (old T3), run `t3 update` there", width),
+        "T3Limited",
+      }
     elseif e.loading then
       footer[#footer + 1] = { L.fit(" … " .. e.label .. ": loading", width), "T3Dim" }
     end
@@ -193,9 +221,16 @@ local ns = vim.api.nvim_create_namespace("t3.list")
 
 local function define_highlights()
   for group, link in pairs({
-    T3NeedsYou = "DiagnosticWarn", T3Limited = "DiagnosticWarn", T3Failed = "DiagnosticError",
-    T3Done = "DiagnosticOk", T3Working = "DiagnosticInfo", T3Idle = "Comment", T3Settled = "Comment",
-    T3Meta = "Comment", T3Dim = "Comment", T3Draft = "Special",
+    T3NeedsYou = "DiagnosticWarn",
+    T3Limited = "DiagnosticWarn",
+    T3Failed = "DiagnosticError",
+    T3Done = "DiagnosticOk",
+    T3Working = "DiagnosticInfo",
+    T3Idle = "Comment",
+    T3Settled = "Comment",
+    T3Meta = "Comment",
+    T3Dim = "Comment",
+    T3Draft = "Special",
     -- the selected row: CursorLine is too faint in many colorschemes
     T3Cursor = "Visual",
   }) do
@@ -204,12 +239,12 @@ local function define_highlights()
 end
 
 --- The list's state (one list per Neovim).
-L.rows = {}       -- key -> row
-L.envs = {}       -- the last `envs`
+L.rows = {} -- key -> row
+L.envs = {} -- the last `envs`
 L.show_all = false
 L.need_login = false
-L.keys = {}       -- line -> key, as drawn
-L.ctx = nil       -- the app: { client(), open(key, opts), preview(key), open_keys(), shown() (the key in its chat window), draft(env, project), drafts(), discard(key) }
+L.keys = {} -- line -> key, as drawn
+L.ctx = nil -- the app: { client(), open(key, opts), preview(key), open_keys(), shown() (the key in its chat window), draft(env, project), drafts(), discard(key) }
 L.preview_ms = 250
 L.tick_ms = 30000 -- redraw this often while shown: ages, snoozes that end
 
@@ -221,13 +256,13 @@ L.now = function() return os.time() end
 
 local function valid(b) return b and vim.api.nvim_buf_is_valid(b) end
 
-local function wins()
-  return valid(L.buf) and vim.fn.win_findbuf(L.buf) or {}
-end
+local function wins() return valid(L.buf) and vim.fn.win_findbuf(L.buf) or {} end
 
 --- The line a key is drawn on.
 function L.line_of(key)
-  for line, k in pairs(L.keys) do if k == key then return line end end
+  for line, k in pairs(L.keys) do
+    if k == key then return line end
+  end
 end
 
 --- Redraw. In a list window you are not in, the cursor goes to the thread the app shows (it
@@ -248,9 +283,18 @@ function L.redraw()
   local multi = #L.envs > 1
   local drafts = L.ctx and L.ctx.drafts and L.ctx.drafts() or nil
   local ok, unsent = pcall(function() return require("t3.unsent").keys() end)
-  local out = L.render({ rows = L.rows, now = L.now(), width = width, multi = multi, open = open,
-                         unsent = ok and unsent or nil,
-                         envs = L.envs, need_login = L.need_login, show_all = L.show_all, drafts = drafts })
+  local out = L.render({
+    rows = L.rows,
+    now = L.now(),
+    width = width,
+    multi = multi,
+    open = open,
+    unsent = ok and unsent or nil,
+    envs = L.envs,
+    need_login = L.need_login,
+    show_all = L.show_all,
+    drafts = drafts,
+  })
   -- row order before, to find where a removed key's neighbour is
   local old_keys = L.keys
   L.keys = out.keys
@@ -261,11 +305,15 @@ function L.redraw()
   vim.api.nvim_buf_clear_namespace(L.buf, ns, 0, -1)
   for _, h in ipairs(out.hls) do
     pcall(vim.api.nvim_buf_set_extmark, L.buf, ns, h[1] - 1, h[2], {
-      end_col = h[3] >= 0 and h[3] or #out.lines[h[1]], hl_group = h[4], strict = false,
+      end_col = h[3] >= 0 and h[3] or #out.lines[h[1]],
+      hl_group = h[4],
+      strict = false,
     })
   end
   local virt = {}
-  for _, f in ipairs(out.footer) do virt[#virt + 1] = { { f[1], f[2] } } end
+  for _, f in ipairs(out.footer) do
+    virt[#virt + 1] = { { f[1], f[2] } }
+  end
   vim.api.nvim_buf_set_extmark(L.buf, ns, #out.lines - 1, 0, { virt_lines = virt })
   local shown = L.ctx and L.ctx.shown and L.ctx.shown() or nil
   local cur_win = vim.api.nvim_get_current_win()
@@ -280,7 +328,9 @@ function L.redraw()
     if not line then
       -- its thread went: the row that is now nearest where it was (by row index)
       local idx = 0
-      for l = 1, b.line do if old_keys[l] then idx = idx + 1 end end
+      for l = 1, b.line do
+        if old_keys[l] then idx = idx + 1 end
+      end
       line = L.nth_row(math.max(1, idx))
     end
     if line then
@@ -294,7 +344,9 @@ end
 --- The line of the n-th row (or the last one).
 function L.nth_row(n)
   local lines = {}
-  for line in pairs(L.keys) do lines[#lines + 1] = line end
+  for line in pairs(L.keys) do
+    lines[#lines + 1] = line
+  end
   table.sort(lines)
   return lines[math.min(n, #lines)]
 end
@@ -319,7 +371,9 @@ function L.move(n)
   local step = n < 0 and -1 or 1
   for _ = 1, math.abs(n) do
     local l = line + step
-    while l >= 1 and l <= last and not L.keys[l] do l = l + step end
+    while l >= 1 and l <= last and not L.keys[l] do
+      l = l + step
+    end
     if l < 1 or l > last then break end
     line = l
   end
@@ -338,8 +392,12 @@ function L.on_cursor()
   if not L.keys[line] then
     local last = vim.api.nvim_buf_line_count(L.buf)
     local down, up = line + 1, line - 1
-    while down <= last and not L.keys[down] do down = down + 1 end
-    while up >= 1 and not L.keys[up] do up = up - 1 end
+    while down <= last and not L.keys[down] do
+      down = down + 1
+    end
+    while up >= 1 and not L.keys[up] do
+      up = up - 1
+    end
     local to = (down <= last and down) or (up >= 1 and up) or nil
     if not to then return end
     vim.api.nvim_win_set_cursor(w, { to, 0 })
@@ -350,9 +408,13 @@ function L.on_cursor()
   L.last_key = key
   if preview_timer then preview_timer:stop() end
   preview_timer = preview_timer or vim.uv.new_timer()
-  preview_timer:start(L.preview_ms, 0, vim.schedule_wrap(function()
-    if L.current_key() == key and L.ctx and L.ctx.preview then L.ctx.preview(key) end
-  end))
+  preview_timer:start(
+    L.preview_ms,
+    0,
+    vim.schedule_wrap(function()
+      if L.current_key() == key and L.ctx and L.ctx.preview then L.ctx.preview(key) end
+    end)
+  )
 end
 
 -- ── events ──────────────────────────────────────────────────────────────────
@@ -369,7 +431,9 @@ function L.on_threads(p)
       local k = L.key_of(r)
       if k then L.rows[k] = r end
     end
-    for _, k in ipairs(p.remove or {}) do L.rows[k] = nil end
+    for _, k in ipairs(p.remove or {}) do
+      L.rows[k] = nil
+    end
   end
   L.need_login = false
   L.redraw()
@@ -408,8 +472,12 @@ function L.attach(c)
   if L.attached == c then return end
   L.attached = c
   c:hold("list", true)
-  c:on("threads", function(p) if L.attached == c then L.on_threads(p) end end)
-  c:on("envs", function(p) if L.attached == c then L.on_envs(p) end end)
+  c:on("threads", function(p)
+    if L.attached == c then L.on_threads(p) end
+  end)
+  c:on("envs", function(p)
+    if L.attached == c then L.on_envs(p) end
+  end)
   c:on("error", function(p)
     if L.attached == c and p.key == nil and p.code == "need_login" then
       L.need_login = true
@@ -435,7 +503,10 @@ local function with_row(fn)
   return function()
     local row, key = L.current_row()
     if L.is_draft(key) then
-      return vim.notify("t3: that's a draft: <CR> to write it (:w starts the thread), d to discard it", vim.log.levels.WARN)
+      return vim.notify(
+        "t3: that's a draft: <CR> to write it (:w starts the thread), d to discard it",
+        vim.log.levels.WARN
+      )
     end
     if not row then return vim.notify("t3: no thread here", vim.log.levels.WARN) end
     fn(row, key)
@@ -510,7 +581,11 @@ end
 
 L.actions.web = with_row(function(row)
   local url = L.url_of(row.link)
-  if url then vim.ui.open(url) else vim.notify("t3: no web link for this thread", vim.log.levels.WARN) end
+  if url then
+    vim.ui.open(url)
+  else
+    vim.notify("t3: no web link for this thread", vim.log.levels.WARN)
+  end
 end)
 
 L.actions.answer = with_row(function(_, key) client():request("questions", { key = key }, report("questions")) end)
@@ -530,12 +605,16 @@ L.actions.term = with_row(function(_, key) require("t3.term").open(client(), key
 L.actions.new = function()
   local reachable, items = {}, {}
   for _, e in ipairs(L.envs) do
-    local bad = (e.error ~= nil and e.error ~= vim.NIL) and ("unreachable: " .. e.error) or (e.loading and "loading" or nil)
+    local bad = (e.error ~= nil and e.error ~= vim.NIL) and ("unreachable: " .. e.error)
+      or (e.loading and "loading" or nil)
     if not bad then reachable[#reachable + 1] = e end
     items[#items + 1] = { env = e, bad = bad }
   end
   if #reachable == 0 then
-    return vim.notify("t3: no machine can be reached" .. (#L.envs == 0 and " (no machines known yet)" or ""), vim.log.levels.ERROR)
+    return vim.notify(
+      "t3: no machine can be reached" .. (#L.envs == 0 and " (no machines known yet)" or ""),
+      vim.log.levels.ERROR
+    )
   end
   local function pick_project(env)
     client():request("projects", { env = env.id }, function(err, res)
@@ -556,7 +635,9 @@ L.actions.new = function()
     end)
   end
   local by_id, recents = {}, {}
-  for _, e in ipairs(reachable) do by_id[e.id] = e end
+  for _, e in ipairs(reachable) do
+    by_id[e.id] = e
+  end
   for _, r in ipairs(require("t3.recent").load()) do
     local env = by_id[r.env]
     if env then
@@ -570,7 +651,10 @@ L.actions.new = function()
       prompt = #recents > 0 and "New thread" or "Machine",
       format_item = function(it)
         if it.project then
-          return "↺ " .. (it.project.title or it.project.id) .. " · " .. it.env.label
+          return "↺ "
+            .. (it.project.title or it.project.id)
+            .. " · "
+            .. it.env.label
             .. (it.project.workspaceRoot and ("  " .. it.project.workspaceRoot) or "")
         end
         return it.env.label .. (it.env["local"] and " (this machine)" or "") .. (it.bad and ("  — " .. it.bad) or "")
@@ -613,10 +697,15 @@ L.actions.help = function()
   vim.bo[buf].modifiable = false
   vim.bo[buf].bufhidden = "wipe"
   local w = 0
-  for _, l in ipairs(L.HELP) do w = math.max(w, vim.fn.strdisplaywidth(l)) end
+  for _, l in ipairs(L.HELP) do
+    w = math.max(w, vim.fn.strdisplaywidth(l))
+  end
   local win = vim.api.nvim_open_win(buf, true, {
-    relative = "editor", style = "minimal", border = "rounded",
-    width = w + 2, height = #L.HELP,
+    relative = "editor",
+    style = "minimal",
+    border = "rounded",
+    width = w + 2,
+    height = #L.HELP,
     row = math.max(0, math.floor((vim.o.lines - #L.HELP) / 2) - 1),
     col = math.max(0, math.floor((vim.o.columns - w) / 2)),
   })
@@ -624,14 +713,27 @@ L.actions.help = function()
   for _, k in ipairs({ "q", "<Esc>", "g?" }) do
     vim.keymap.set("n", k, function() pcall(vim.api.nvim_win_close, win, true) end, { buffer = buf, nowait = true })
   end
-  vim.api.nvim_create_autocmd("WinLeave", { buffer = buf, once = true, callback = function()
-    pcall(vim.api.nvim_win_close, win, true)
-  end })
+  vim.api.nvim_create_autocmd(
+    "WinLeave",
+    { buffer = buf, once = true, callback = function() pcall(vim.api.nvim_win_close, win, true) end }
+  )
 end
 
 L.KEYS = {
-  ["<CR>"] = "open", l = "open", S = "settle", z = "snooze", a = "toggle_all", N = "new", o = "web",
-  A = "answer", ["<C-s>"] = "stop", r = "retitle", t = "term", R = "refetch", ["g?"] = "help", d = "discard",
+  ["<CR>"] = "open",
+  l = "open",
+  S = "settle",
+  z = "snooze",
+  a = "toggle_all",
+  N = "new",
+  o = "web",
+  A = "answer",
+  ["<C-s>"] = "stop",
+  r = "retitle",
+  t = "term",
+  R = "refetch",
+  ["g?"] = "help",
+  d = "discard",
 }
 
 --- The list buffer (made once).
@@ -648,7 +750,12 @@ function L.buffer()
   vim.bo[buf].modifiable = false
   local o = { buffer = buf, nowait = true, silent = true }
   for lhs, action in pairs(L.KEYS) do
-    vim.keymap.set("n", lhs, function() L.actions[action]() end, vim.tbl_extend("force", o, { desc = "T3: " .. action }))
+    vim.keymap.set(
+      "n",
+      lhs,
+      function() L.actions[action]() end,
+      vim.tbl_extend("force", o, { desc = "T3: " .. action })
+    )
   end
   for lhs, d in pairs({ j = 1, k = -1, ["<Down>"] = 1, ["<Up>"] = -1, ["<C-n>"] = 1, ["<C-p>"] = -1 }) do
     vim.keymap.set("n", lhs, function() L.move(d * vim.v.count1) end, o)
@@ -656,12 +763,21 @@ function L.buffer()
   local g = vim.api.nvim_create_augroup("t3.list", { clear = true })
   vim.api.nvim_create_autocmd("CursorMoved", { group = g, buffer = buf, callback = L.on_cursor })
   vim.api.nvim_create_autocmd("BufWinEnter", { group = g, buffer = buf, callback = L.start_ticking })
-  vim.api.nvim_create_autocmd("BufWinLeave", { group = g, buffer = buf, callback = function()
-    vim.schedule(function() if #wins() == 0 then L.stop_ticking() end end)
-  end })
-  vim.api.nvim_create_autocmd({ "WinResized", "VimResized" }, { group = g, callback = function()
-    if #wins() > 0 then L.redraw() end
-  end })
+  vim.api.nvim_create_autocmd("BufWinLeave", {
+    group = g,
+    buffer = buf,
+    callback = function()
+      vim.schedule(function()
+        if #wins() == 0 then L.stop_ticking() end
+      end)
+    end,
+  })
+  vim.api.nvim_create_autocmd({ "WinResized", "VimResized" }, {
+    group = g,
+    callback = function()
+      if #wins() > 0 then L.redraw() end
+    end,
+  })
   L.redraw()
   return buf
 end
@@ -673,10 +789,14 @@ local tick
 function L.start_ticking()
   if tick then return end
   tick = vim.uv.new_timer()
-  tick:start(L.tick_ms, L.tick_ms, vim.schedule_wrap(function()
-    if #wins() == 0 then return L.stop_ticking() end
-    L.redraw()
-  end))
+  tick:start(
+    L.tick_ms,
+    L.tick_ms,
+    vim.schedule_wrap(function()
+      if #wins() == 0 then return L.stop_ticking() end
+      L.redraw()
+    end)
+  )
 end
 
 function L.stop_ticking()
@@ -693,8 +813,17 @@ function L.ticking() return tick ~= nil end
 --- The list window's options.
 function L.setup_win(win)
   L.start_ticking()
-  for opt, v in pairs({ cursorline = true, winfixwidth = true, number = false, relativenumber = false,
-                         signcolumn = "no", wrap = false, list = false, foldenable = false, spell = false }) do
+  for opt, v in pairs({
+    cursorline = true,
+    winfixwidth = true,
+    number = false,
+    relativenumber = false,
+    signcolumn = "no",
+    wrap = false,
+    list = false,
+    foldenable = false,
+    spell = false,
+  }) do
     vim.wo[win][opt] = v
   end
   vim.wo[win].winhighlight = "CursorLine:T3Cursor"

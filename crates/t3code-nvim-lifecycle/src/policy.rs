@@ -114,7 +114,9 @@ impl LifecyclePolicy for DefaultPolicy {
         use Resource::*;
         use Verb::*;
         let want: Vec<(Resource, Verb)> = match ev {
-            LifecycleEvent::Settled { cause, .. } => vec![(TermSession, self.settle_verb(*cause)), (NotifierPane, Close)],
+            LifecycleEvent::Settled { cause, .. } => {
+                vec![(TermSession, self.settle_verb(*cause)), (NotifierPane, Close)]
+            }
             LifecycleEvent::Archived | LifecycleEvent::Gone => vec![(TermSession, Kill), (NotifierPane, Kill)],
             _ => vec![],
         };

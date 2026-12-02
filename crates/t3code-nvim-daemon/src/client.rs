@@ -8,6 +8,7 @@
 //!    in case the first one lost the lock to a daemon that was just exiting);
 //! 2. `hello`; on a `version` error send `shutdown{graceful}`, wait for the old daemon to
 //!    hang up, and start over once (a fresh daemon of this build comes up).
+use serde_json::Value;
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
@@ -17,7 +18,6 @@ use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
-use serde_json::Value;
 use t3code_nvim_model::ThreadKey;
 use t3code_nvim_proto::request::{Role, Shutdown, Zellij};
 use t3code_nvim_proto::response::Welcome;
@@ -67,7 +67,10 @@ pub fn daemon_program() -> io::Result<PathBuf> {
             return Ok(p);
         }
     }
-    Err(io::Error::new(io::ErrorKind::NotFound, format!("{} was replaced and no t3code-nvim is on PATH", exe.display())))
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        format!("{} was replaced and no t3code-nvim is on PATH", exe.display()),
+    ))
 }
 
 /// What to connect to and how to introduce ourselves.
@@ -144,7 +147,9 @@ impl std::fmt::Display for ClientError {
             ClientError::Proto(e) => write!(f, "{} ({})", e.message, e.kind.as_str()),
             ClientError::Timeout => f.write_str("no answer from the daemon"),
             ClientError::Closed => f.write_str("the daemon hung up"),
-            ClientError::Outdated { daemon, .. } => write!(f, "t3code-nvim was updated (the daemon runs {daemon}); restart this client"),
+            ClientError::Outdated { daemon, .. } => {
+                write!(f, "t3code-nvim was updated (the daemon runs {daemon}); restart this client")
+            }
         }
     }
 }
@@ -356,7 +361,12 @@ fn spawn(cmd: &SpawnCmd) -> io::Result<()> {
     for (k, _) in std::env::vars_os().filter(|(k, _)| zellij(k)) {
         c.env_remove(k);
     }
-    c.args(&cmd.args).envs(cmd.env.iter().filter(|(k, _)| !zellij(k)).map(|(k, v)| (k, v))).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
+    c.args(&cmd.args)
+        .envs(cmd.env.iter().filter(|(k, _)| !zellij(k)).map(|(k, v)| (k, v)))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
     let mut child = c.spawn()?;
     std::thread::spawn(move || drop(child.wait()));
     Ok(())

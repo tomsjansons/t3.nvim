@@ -122,7 +122,9 @@ impl Rpc {
                 Err(ureq::Error::Status(401 | 403, _)) => {
                     return Err(RpcError::Unauthorized("T3 refused t3code-nvim's session (expired or revoked?)".into()))
                 }
-                Err(ureq::Error::Status(code, _)) => return Err(RpcError::Transport(format!("websocket ticket: HTTP {code}"))),
+                Err(ureq::Error::Status(code, _)) => {
+                    return Err(RpcError::Transport(format!("websocket ticket: HTTP {code}")))
+                }
                 Err(e) => return Err(RpcError::Transport(format!("T3 is not reachable at {}: {e}", self.origin))),
             }
         }
@@ -144,16 +146,24 @@ fn connect(host: &str, ticket: &str, deadline: Instant) -> R<WebSocket<TcpStream
         .map_err(|e| RpcError::Transport(format!("{host}: {e}")))?
         .next()
         .ok_or_else(|| RpcError::Transport(format!("{host}: no address")))?;
-    let stream = TcpStream::connect_timeout(&addr, left(deadline)?).map_err(|e| RpcError::Transport(format!("connecting to {host}: {e}")))?;
+    let stream = TcpStream::connect_timeout(&addr, left(deadline)?)
+        .map_err(|e| RpcError::Transport(format!("connecting to {host}: {e}")))?;
     let t = Some(left(deadline)?);
-    stream.set_read_timeout(t).and_then(|()| stream.set_write_timeout(t)).map_err(|e| RpcError::Transport(e.to_string()))?;
+    stream
+        .set_read_timeout(t)
+        .and_then(|()| stream.set_write_timeout(t))
+        .map_err(|e| RpcError::Transport(e.to_string()))?;
     let url = format!("ws://{host}/ws?orchestrationProtocol=2&wsTicket={ticket}&clientSurface=cli&clientDeviceType=desktop&clientOs=linux");
     let req = url.into_client_request().map_err(|e| RpcError::Protocol(format!("websocket request: {e}")))?;
     let (ws, _) = tungstenite::client(req, stream).map_err(|e| match e {
-        tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r)) if matches!(r.status().as_u16(), 401 | 403) => {
+        tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r))
+            if matches!(r.status().as_u16(), 401 | 403) =>
+        {
             RpcError::Unauthorized("T3 refused t3code-nvim's session (expired or revoked?)".into())
         }
-        tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r)) => RpcError::Transport(format!("websocket: HTTP {}", r.status())),
+        tungstenite::HandshakeError::Failure(tungstenite::Error::Http(r)) => {
+            RpcError::Transport(format!("websocket: HTTP {}", r.status()))
+        }
         other => RpcError::Transport(format!("websocket: {other}")),
     })?;
     Ok(ws)
@@ -177,7 +187,8 @@ fn wait_exit(ws: &mut WebSocket<TcpStream>, deadline: Instant) -> R<Value> {
             }
             Err(e) => return Err(RpcError::Transport(format!("websocket: {e}"))),
         };
-        let v: Value = serde_json::from_str(text.as_str()).map_err(|e| RpcError::Protocol(format!("bad frame: {e}")))?;
+        let v: Value =
+            serde_json::from_str(text.as_str()).map_err(|e| RpcError::Protocol(format!("bad frame: {e}")))?;
         let batch = match v {
             Value::Array(a) => a,
             one => vec![one],
@@ -190,7 +201,9 @@ fn wait_exit(ws: &mut WebSocket<TcpStream>, deadline: Instant) -> R<Value> {
                     send(ws, &json!({"_tag": "Ack", "requestId": rid}))?;
                 }
                 "Defect" => return Err(RpcError::Protocol(format!("T3: {}", short(&m["defect"])))),
-                "ClientProtocolError" => return Err(RpcError::Protocol(format!("T3 refused the message: {}", short(&m["error"])))),
+                "ClientProtocolError" => {
+                    return Err(RpcError::Protocol(format!("T3 refused the message: {}", short(&m["error"]))))
+                }
                 _ => {}
             }
         }
@@ -219,7 +232,11 @@ pub fn exit_of(exit: &Value) -> R<Value> {
                 return Err(failure(err));
             }
             if let Some(d) = causes.iter().find(|c| c["_tag"] == "Die") {
-                return Err(RpcError::Failed { tag: "Die".into(), reason: None, message: format!("T3 failed: {}", short(&d["defect"])) });
+                return Err(RpcError::Failed {
+                    tag: "Die".into(),
+                    reason: None,
+                    message: format!("T3 failed: {}", short(&d["defect"])),
+                });
             }
             Err(RpcError::Transport("T3 interrupted the call".into()))
         }
@@ -235,7 +252,9 @@ fn failure(err: &Value) -> RpcError {
         return RpcError::Unauthorized(message.unwrap_or_else(|| "T3 refused t3code-nvim's session".into()));
     }
     let reason = err.get("reason").and_then(Value::as_str).map(String::from);
-    let message = message.or_else(|| reason.as_deref().and_then(secrets::reason_message).map(String::from)).unwrap_or_else(|| tag.clone());
+    let message = message
+        .or_else(|| reason.as_deref().and_then(secrets::reason_message).map(String::from))
+        .unwrap_or_else(|| tag.clone());
     RpcError::Failed { tag, reason, message }
 }
 
@@ -287,9 +306,14 @@ pub fn issue_token(cli: &std::path::Path) -> Result<String, String> {
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         let err = err.trim();
-        return Err(format!("`t3 auth session issue` failed ({}){}", out.status, if err.is_empty() { String::new() } else { format!(": {err}") }));
+        return Err(format!(
+            "`t3 auth session issue` failed ({}){}",
+            out.status,
+            if err.is_empty() { String::new() } else { format!(": {err}") }
+        ));
     }
-    let tok = String::from_utf8_lossy(&out.stdout).lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("").to_string();
+    let tok =
+        String::from_utf8_lossy(&out.stdout).lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("").to_string();
     if tok.is_empty() || tok.contains(char::is_whitespace) {
         return Err("`t3 auth session issue` printed no token".into());
     }

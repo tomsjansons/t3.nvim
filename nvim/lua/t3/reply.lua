@@ -36,8 +36,22 @@ function R.add_attachment(chat, path, name)
   if win ~= -1 then vim.api.nvim_win_set_cursor(win, { row, col + #tag }) end
 end
 
-local IMAGE_EXT = { png = true, jpg = true, jpeg = true, webp = true, gif = true, bmp = true, tif = true,
-  tiff = true, avif = true, heic = true, heif = true, jxl = true, svg = true, ico = true }
+local IMAGE_EXT = {
+  png = true,
+  jpg = true,
+  jpeg = true,
+  webp = true,
+  gif = true,
+  bmp = true,
+  tif = true,
+  tiff = true,
+  avif = true,
+  heic = true,
+  heif = true,
+  jxl = true,
+  svg = true,
+  ico = true,
+}
 
 -- The clipboard tool: wl-paste on Wayland, xclip on X11 (nil if neither is there).
 local function clip()
@@ -113,7 +127,9 @@ function R.paste_image(chat)
     vim.fn.delete(path)
   end
   local files = copied_files(c, types)
-  for _, f in ipairs(files) do R.add_attachment(chat, f) end
+  for _, f in ipairs(files) do
+    R.add_attachment(chat, f)
+  end
   if #files > 0 then return true end
   if mime then return nil, "couldn't read the clipboard image (" .. mime .. ")" end
   return false

@@ -127,7 +127,9 @@ impl T3 {
                     s.sid = None;
                     if code == 401 {
                         // expired (30 days) or revoked
-                        return Err(T3Error::NeedLogin("T3 sign-in expired or revoked: run `t3code-nvim login`".into()));
+                        return Err(T3Error::NeedLogin(
+                            "T3 sign-in expired or revoked: run `t3code-nvim login`".into(),
+                        ));
                     }
                     if attempt == 2 {
                         return Err(T3Error::Transport(format!("{tool}: HTTP {code}")));
