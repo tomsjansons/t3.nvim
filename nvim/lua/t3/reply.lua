@@ -1,31 +1,39 @@
 -- The reply buffer: a normal buffer (acwrite) under the transcript; :w sends it.
 --
--- Attachments live in the reply as markdown image lines: ![name](path). Visible, deletable,
--- movable like any text; on :w they're taken out of the message and sent as files
--- (`send{files = {{path, name}}}`). A message that is just one of t3code-nvim's own commands
+-- Attachments live in the reply as markdown image tags: ![name](path), on their own line or
+-- inline. Visible, deletable, movable like any text; on :w they're taken out of the message and
+-- sent as files (`send{files = {{path, name}}}`). A message that is just one of t3code-nvim's own commands
 -- (`/answer`, `/stop`, … t3.complete.LOCAL) runs it; any other `/name` (a skill or the
 -- provider's slash command) is sent to the agent like any message. Completion (`/`, `@path`,
 -- `$skill`) is t3.complete.
 local proto = require("t3.proto")
 local unsent = require("t3.unsent")
-local IMG_LINE = require("t3.chat").IMG_LINE
 
 local R = {}
 
---- Put an attachment line at the cursor (or the end), leaving an empty line to type on.
+--- Put an attachment tag right at the cursor (or the end of the reply), inline, with the cursor
+--- just after it: at the insert position in insert mode, after the character under the cursor
+--- otherwise.
 function R.add_attachment(chat, path, name)
   name = name or vim.fn.fnamemodify(path, ":t")
-  local win = vim.fn.bufwinid(chat.ibuf)
-  local row = win ~= -1 and vim.api.nvim_win_get_cursor(win)[1] or vim.api.nvim_buf_line_count(chat.ibuf)
-  local cur = vim.api.nvim_buf_get_lines(chat.ibuf, row - 1, row, false)[1] or ""
-  local line = "![" .. name .. "](" .. path .. ")"
-  if cur == "" then -- fill an empty line, then leave an empty one below for typing
-    vim.api.nvim_buf_set_lines(chat.ibuf, row - 1, row, false, { line, "" })
+  local tag = "![" .. name .. "](" .. path .. ")"
+  local buf = chat.ibuf
+  local win = vim.fn.bufwinid(buf)
+  local row, col
+  if win ~= -1 then
+    row, col = unpack(vim.api.nvim_win_get_cursor(win))
+    local cur = vim.api.nvim_buf_get_lines(buf, row - 1, row, false)[1] or ""
+    local insert = win == vim.api.nvim_get_current_win() and vim.api.nvim_get_mode().mode:sub(1, 1) == "i"
+    if not insert and #cur > 0 then
+      col = col + #(vim.fn.matchstr(cur:sub(col + 1), ".")) -- after the (multibyte) char under the cursor
+    end
+    col = math.min(col, #cur)
   else
-    vim.api.nvim_buf_set_lines(chat.ibuf, row, row, false, { line, "" })
-    row = row + 1
+    row = vim.api.nvim_buf_line_count(buf)
+    col = #(vim.api.nvim_buf_get_lines(buf, row - 1, row, false)[1] or "")
   end
-  if win ~= -1 then vim.api.nvim_win_set_cursor(win, { row + 1, 0 }) end
+  vim.api.nvim_buf_set_text(buf, row - 1, col, row - 1, col, { tag })
+  if win ~= -1 then vim.api.nvim_win_set_cursor(win, { row, col + #tag }) end
 end
 
 local IMAGE_EXT = { png = true, jpg = true, jpeg = true, webp = true, gif = true, bmp = true, tif = true,
@@ -111,16 +119,33 @@ function R.paste_image(chat)
   return false
 end
 
---- Split the reply into its text and its attachments (image lines naming readable files).
---- Returns text, files ({path, name?}).
+local IMG_TAG = "!%[([^%]]*)%]%(([^)]+)%)"
+
+--- Split the reply into its text and its attachments (image tags, on their own line or inline,
+--- naming readable files). Returns text, files ({path, name?}).
 function R.split(lines)
   local files, keep = {}, {}
   for _, l in ipairs(lines) do
-    local name, path = l:match(IMG_LINE)
-    if path and vim.fn.filereadable(vim.fn.expand(path)) == 1 then
-      table.insert(files, { path = vim.fn.expand(path), name = name ~= "" and name or nil })
-    else
+    local out, pos, took = {}, 1, false
+    while true do
+      local s, e, name, path = l:find(IMG_TAG, pos)
+      if not s then break end
+      local full = vim.fn.expand(path)
+      if vim.fn.filereadable(full) == 1 then
+        table.insert(files, { path = full, name = name ~= "" and name or nil })
+        table.insert(out, l:sub(pos, s - 1))
+        took = true
+      else
+        table.insert(out, l:sub(pos, e))
+      end
+      pos = e + 1
+    end
+    table.insert(out, l:sub(pos))
+    local rest = table.concat(out)
+    if not took then
       table.insert(keep, l)
+    elseif rest:match("%S") then -- the text around an inline tag stays, without a doubled space
+      table.insert(keep, (rest:gsub("(%S) +(%S)", function(a, b) return a .. " " .. b end):gsub("%s+$", "")))
     end
   end
   return vim.trim(table.concat(keep, "\n")), files
@@ -174,7 +199,7 @@ function R.setup_win(win)
 end
 
 --- An acwrite markdown buffer whose :w calls on_write, with Ctrl+V pasting a clipboard
---- image as an attachment line (`holder.ibuf` is the buffer). Shared by replies and the new
+--- image as an attachment tag (`holder.ibuf` is the buffer). Shared by replies and the new
 --- thread's draft.
 function R.make_buffer(holder, name, on_write)
   local buf = vim.api.nvim_create_buf(false, false)

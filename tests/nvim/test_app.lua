@@ -408,9 +408,9 @@ T.test("n with one reachable machine skips the machine picker; :w launches, then
   vim.api.nvim_buf_set_lines(draft, 0, -1, false, { "fix the bug" })
   -- :T3Attach works in a draft too
   vim.cmd("stopinsert")
-  vim.api.nvim_win_set_cursor(app.reply_win, { 1, 0 })
+  vim.api.nvim_win_set_cursor(app.reply_win, { 1, 10 })
   vim.cmd("T3Attach " .. img)
-  T.eq(T.lines(draft), { "fix the bug", "![shot.png](" .. img .. ")", "" })
+  T.eq(T.lines(draft), { "fix the bug![shot.png](" .. img .. ")" })
   vim.cmd("write")
   T.wait(function() return T.notified(notes, "not started: timed out") end, "the failure")
   T.eq(vim.bo[draft].modified, true, "still unsent")
