@@ -16,3 +16,8 @@ title counts too):
 So when you write a commit message or a PR title for a feature, put `#minor` at the end of its
 subject line (`hub: read questions ahead #minor`); for a breaking change, `#major`. Leave both
 out for fixes and internal work. Don't edit the version in `Cargo.toml` or `pkg/arch/` by hand.
+
+## Before pushing
+
+Pull requests run `.github/workflows/ci.yml`; keep them green: `cargo fmt --all`,
+`stylua nvim tests` (StyLua 2.4.1), `cargo test --workspace`, `tests/nvim/run.sh`.
