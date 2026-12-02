@@ -109,13 +109,13 @@ function Fake:handle(c, line)
     if msg.params.version ~= self.version then
       err = { code = -32002, message = "daemon is t3code-nvim " .. self.version, data = { kind = "version" } }
     else
-      result = { version = self.version, protocol = require("t3.proto").PROTOCOL, pid = 1 }
+      result = { version = self.version, protocol = require("t3.proto").PROTOCOL, pid = self.pid or 1 }
     end
   elseif msg.method == "status" then
     result = {
       version = self.version,
       protocol = require("t3.proto").PROTOCOL,
-      pid = 1,
+      pid = self.pid or 1,
       clients = #self.conns,
       followed = 0,
       uptime_secs = 1,

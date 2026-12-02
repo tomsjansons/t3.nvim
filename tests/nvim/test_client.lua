@@ -227,7 +227,7 @@ T.test("reconnect after EOF: hello again, reopen with since = last seq", functio
   T.eq(s.c.state, "up")
 end)
 
-T.test("daemon restart while away: ENOENT, respawn, resume", function()
+T.test("daemon restart while away: ENOENT, respawn, replay from the start", function()
   local s = setup()
   local got = {}
   s.c:open("L:t", {}, function(m, p) table.insert(got, p.seq) end)
@@ -237,9 +237,10 @@ T.test("daemon restart while away: ENOENT, respawn, resume", function()
   s.fake:stop()
   T.wait(function() return #log_lines(s.log) > 0 end, "a spawn")
   local fake2 = Fake.start(s.sock)
+  fake2.pid = 2 -- another daemon: its seqs aren't the first one's, so no `since`
   table.insert(live, fake2)
   T.wait(function() return #fake2:got("thread.open") == 1 end, "the reopen", 8000)
-  T.eq(fake2:got("thread.open")[1].params.since, 9)
+  T.eq(fake2:got("thread.open")[1].params.since, nil)
 end)
 
 T.test("a connection-wide reset reopens every chat", function()

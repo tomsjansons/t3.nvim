@@ -495,6 +495,9 @@ function Client:hello()
   end
   self:send_now("hello", h, function(err, welcome)
     if not err then
+      -- seqs are per daemon: resume only on the one that sent them, else replay from the start
+      local prev = self.welcome
+      local same = type(prev) == "table" and type(welcome) == "table" and prev.pid ~= nil and prev.pid == welcome.pid
       self.greeted = true
       self.ever_up = true
       self.welcome = welcome
@@ -504,7 +507,7 @@ function Client:hello()
       self.gave_up = false
       self:set_state("up")
       for key, sub in pairs(self.subs) do
-        self:send_open(key, sub, true)
+        self:send_open(key, sub, same)
       end
       self:flush_queue()
       self:touch()
