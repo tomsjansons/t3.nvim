@@ -481,6 +481,7 @@ T.test("an unsent reply is kept on disk and comes back when the chat is made aga
   vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "half a thought", "" })
   vim.api.nvim_exec_autocmds("TextChanged", { buffer = chat.ibuf })
   T.wait(function() return vim.fn.filereadable(file) == 1 end, "the file")
+  T.eq(unsent.keys()["L:t1"], true, "the list marks it")
   -- what's typed right before the chat goes is saved too (as on quitting Neovim)
   vim.api.nvim_buf_set_lines(chat.ibuf, 0, -1, false, { "a whole thought" })
   vim.api.nvim_buf_delete(chat.tbuf, { force = true })
@@ -495,6 +496,7 @@ T.test("an unsent reply is kept on disk and comes back when the chat is made aga
   T.eq(vim.fn.filereadable(file), 1, "kept while the send is on its way")
   T.wait(function() return #fake:got("send") == 1 end, "the send")
   T.wait(function() return vim.fn.filereadable(file) == 0 end, "the file gone")
+  T.eq(unsent.keys()["L:t1"], nil, "no longer marked")
 end)
 
 T.test("an unsent reply whose send fails stays on disk", function()
