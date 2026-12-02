@@ -398,7 +398,7 @@ T.test("n with one reachable machine skips the machine picker; :w launches, then
     if launches == 1 then return nil, { code = -32005, message = "timed out", data = { kind = "transport" } } end
     return { key = "L:t-new" }
   end)
-  press("n")
+  press("N")
   T.wait(function() return vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()):match("t3%-new://L/p1$") end, "the draft")
   T.eq(prompts, { "Project on here" })
   T.eq(vim.api.nvim_get_current_win(), app.reply_win)
@@ -441,7 +441,7 @@ T.test("n with several machines: unreachable ones are listed with why and can't 
     table.insert(calls, { prompt = o.prompt, items = vim.tbl_map(o.format_item, items) })
     cb(items[table.remove(answers, 1)])
   end
-  press("n")
+  press("N")
   T.wait(function() return #calls == 3 end, "machine, machine again, project")
   T.eq(calls[1].items, { "here (this machine)", "box", "old  — unreachable: no route" })
   T.ok(T.notified(notes, "old can't be used now: unreachable: no route"), "why")
@@ -459,7 +459,7 @@ T.test("drafts: a new thread's text is listed under DRAFTS, kept on disk, reopen
   local fake = start_app({ row("a", "idle") })
   fake:on("projects", function() return { projects = { { id = "p1", title = "web" } } } end)
   vim.ui.select = function(items, _, cb) cb(items[1]) end
-  press("n")
+  press("N")
   T.wait(function() return vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()):match("t3%-new://L/p1$") end, "the draft")
   vim.cmd("stopinsert")
   local draft = vim.api.nvim_get_current_buf()
@@ -496,8 +496,8 @@ T.test("drafts: a new thread's text is listed under DRAFTS, kept on disk, reopen
   local d = app.drafts["t3-new://L/p1"]
   T.eq(T.lines(d.ibuf), { "refactor the parser", "carefully" })
   T.eq(d.request_id, saved.request_id)
-  -- n on the same project goes back to it
-  press("n")
+  -- N on the same project goes back to it
+  press("N")
   T.wait(function() return vim.api.nvim_get_current_buf() == d.ibuf end, "the same draft")
   vim.cmd("stopinsert")
   -- d discards it, after asking
@@ -526,7 +526,7 @@ T.test("n offers the last 3 machine + project pairs started, then the machines",
     table.insert(calls, { prompt = o.prompt, items = vim.tbl_map(o.format_item, items) })
     cb(items[2])
   end
-  press("n")
+  press("N")
   T.wait(function() return vim.api.nvim_buf_get_name(vim.api.nvim_get_current_buf()):match("t3%-new://far/p8$") end, "the draft")
   T.eq(#calls, 1, "straight to the draft")
   T.eq(calls[1].prompt, "New thread")
@@ -551,7 +551,7 @@ T.test("n with one reachable machine still shows the list when it has a recent p
     table.insert(calls, { prompt = o.prompt, items = vim.tbl_map(o.format_item, items) })
     cb(items[#items])
   end
-  press("n")
+  press("N")
   T.wait(function() return #calls == 2 end, "list, then projects")
   T.eq(calls[1].items, { "↺ web · here", "here (this machine)" })
   T.eq(calls[2].prompt, "Project on here")
@@ -701,14 +701,14 @@ T.test("need_login: the list says so, and :T3Login signs in", function()
   T.ok(not list.need_login, "cleared")
 end)
 
-T.test("machines still loading: shown in the footer, not offered for n", function()
+T.test("machines still loading: shown in the footer, not offered for N", function()
   local loading = { id = "far", label = "box", ["local"] = false, loading = true }
   local fake = start_app({ row("a", "idle") }, { LOCAL, loading })
   T.ok(vim.tbl_contains(vim.tbl_map(function(f) return f[1] end, list.footer), " … box: loading"), vim.inspect(list.footer))
   fake:on("projects", function() return { projects = { { id = "p1", title = "web" } } } end)
   local prompts = {}
   vim.ui.select = function(items, o, cb) table.insert(prompts, o.prompt); cb(nil) end
-  press("n")
+  press("N")
   T.wait(function() return #prompts == 1 end, "a prompt")
   T.eq(prompts, { "Project on here" }, "one machine usable: no machine picker")
 end)

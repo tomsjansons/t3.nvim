@@ -50,7 +50,7 @@ end
 
 local function blank_chat()
   if not (A.blank and vim.api.nvim_buf_is_valid(A.blank)) then
-    A.blank = scratch({ "", "  Pick a thread on the left (j/k, <CR>), or n for a new one. g? for help." }, "t3://none")
+    A.blank = scratch({ "", "  Pick a thread on the left (j/k, <CR>), or N for a new one. g? for help." }, "t3://none")
   end
   return A.blank
 end

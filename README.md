@@ -79,11 +79,11 @@ refuses to run inside the session it would kill.
 ### The list (`t3://threads`)
 
 Groups in T3's order: NEEDS YOU, LIMITED, FAILED, DONE, WORKING, IDLE (and SETTLED with `a`),
-under **DRAFTS**: new threads you started writing (`n`) but haven't sent yet, `✎ first line …
+under **DRAFTS**: new threads you started writing (`N`) but haven't sent yet, `✎ first line …
 machine/project · age`. A draft is kept on disk (`stdpath("state")/t3code-nvim/drafts`, or
 `vim.g.t3_drafts_dir`) as you type, so it survives closing Neovim; `<CR>` on it goes back to
 writing, `:w` starts the thread (and the draft goes), `d` discards it. One draft per machine and
-project: `n` on the same project opens it again.
+project: `N` on the same project opens it again.
 Rows read `◆ title … [machine/]project · 5m`, `zz` when snoozed. Machines that can't be read are
 listed at the bottom with the reason.
 
@@ -94,7 +94,7 @@ listed at the bottom with the reason.
 | `S` | settle / unsettle (if T3 refuses because it is running or has background work, you are offered Stop and settle) |
 | `z` | snooze: T3's own presets (your `snoozePresets`), Unsnooze, or Custom hours |
 | `a` | show all (settled, snoozed) |
-| `n` | new thread: machine (or one of the last 3 machine + project pairs started), project, then a reply buffer; `:w` starts it (until then it's under DRAFTS) |
+| `N` | new thread: machine (or one of the last 3 machine + project pairs started), project, then a reply buffer; `:w` starts it (until then it's under DRAFTS) |
 | `d` | discard the draft under the cursor |
 | `o` | open in the browser |
 | `A` | answer its questions |
