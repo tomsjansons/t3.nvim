@@ -117,6 +117,20 @@ T.test("rows group in state order, newest first, with headers and right-aligned 
   T.eq(out.footer[#out.footer][1], " g? help")
 end)
 
+T.test("a thread with an unsent reply is marked ✎", function()
+  local rows = { ["L:a"] = row("a", "done"), ["L:b"] = row("b", "idle", { extra = { snoozedUntil = iso(NOW + 3600) } }) }
+  local out = list.render({ rows = rows, now = NOW, width = 50, unsent = { ["L:a"] = true, ["L:b"] = true } })
+  T.match(out.lines[2], "^ ✓ title a +✎ proj · 1m$")
+  T.match(out.lines[5], "✎ zz proj · 1m$")
+  T.eq(vim.fn.strdisplaywidth(out.lines[2]), 49)
+  local marked = false
+  for _, h in ipairs(out.hls) do
+    if h[1] == 2 and h[4] == "T3Draft" and out.lines[2]:sub(h[2] + 1, h[3]) == list.UNSENT_MARK then marked = true end
+  end
+  T.ok(marked, "the mark is highlighted")
+  T.ok(not list.render({ rows = rows, now = NOW, width = 50 }).lines[2]:find("✎"), "none without unsent text")
+end)
+
 T.test("snoozed rows say zz, other machines prefix the project, settled rows have their group", function()
   local rows = {
     ["L:a"] = row("a", "done", { extra = { snoozedUntil = iso(NOW + 3600) } }),

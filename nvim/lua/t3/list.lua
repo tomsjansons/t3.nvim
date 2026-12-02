@@ -20,6 +20,7 @@ L.GROUP = {
   running = "WORKING", waiting = "WORKING", idle = "IDLE", settled = "SETTLED",
 }
 L.DRAFT_GLYPH = "✎"
+L.UNSENT_MARK = "✎ " -- before a thread's meta when its reply holds unsent text
 L.GLYPH = { needs_you = "◆", limited = "!", failed = "✗", done = "✓", running = "●", waiting = "◌", idle = "○", settled = "·" }
 --- Highlight per state (headers, and the glyph of a thread open in the app).
 L.HL = {
@@ -111,7 +112,8 @@ function L.fit(s, w)
 end
 
 --- The list's lines. state: { rows (key -> row), now, width, multi (several machines),
---- open (key -> true: followed in the app), envs, need_login, show_all, drafts ({key, title,
+--- open (key -> true: followed in the app), unsent (key -> true: a reply not sent yet), envs,
+--- need_login, show_all, drafts ({key, title,
 --- project, env_label, env_local, updatedAt}: new threads not started yet, listed first) }. Returns
 --- { lines, keys (line -> key), hls ({line, col_start, col_end, group}), footer ({text, hl}) }.
 function L.render(st)
@@ -154,13 +156,15 @@ function L.render(st)
       last = group
     end
     local snoozed = L.is_snoozed(r, st.now)
-    local meta = (snoozed and "zz " or "") .. L.fit(where_of(r), math.max(8, math.floor(width / 3))) .. " · " .. L.ago(r.updatedAt, st.now)
+    local mark = st.unsent and st.unsent[e.key] and L.UNSENT_MARK or ""
+    local meta = mark .. (snoozed and "zz " or "") .. L.fit(where_of(r), math.max(8, math.floor(width / 3))) .. " · " .. L.ago(r.updatedAt, st.now)
     local glyph = L.GLYPH[state]
     local line = row_line(glyph, r.title ~= nil and r.title ~= vim.NIL and r.title or "untitled", meta)
     lines[#lines + 1] = line
     keys[#lines] = e.key
     hls[#hls + 1] = { #lines, 1, 1 + #glyph, st.open and st.open[e.key] and L.HL[state] or "T3Dim" }
     hls[#hls + 1] = { #lines, #line - #meta, -1, "T3Meta" }
+    if mark ~= "" then hls[#hls + 1] = { #lines, #line - #meta, #line - #meta + #mark, "T3Draft" } end
   end
   if #lines == 0 then
     lines = { "", "  Nothing open. Press N to start a thread." }
@@ -243,7 +247,9 @@ function L.redraw()
   if L.ctx and L.ctx.open_keys then open = L.ctx.open_keys() end
   local multi = #L.envs > 1
   local drafts = L.ctx and L.ctx.drafts and L.ctx.drafts() or nil
+  local ok, unsent = pcall(function() return require("t3.unsent").keys() end)
   local out = L.render({ rows = L.rows, now = L.now(), width = width, multi = multi, open = open,
+                         unsent = ok and unsent or nil,
                          envs = L.envs, need_login = L.need_login, show_all = L.show_all, drafts = drafts })
   -- row order before, to find where a removed key's neighbour is
   local old_keys = L.keys

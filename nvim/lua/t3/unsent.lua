@@ -18,6 +18,36 @@ U.file_for = file_for
 
 local live = {} -- chat -> true (to save them all on exit)
 
+-- The keys with a reply on disk (for the list's marker): read from the directory once, then
+-- kept as files are written and removed here.
+local saved = nil -- { dir, keys (key -> true) }
+
+local function key_of_file(name)
+  local base = name:match("^(.*)%.json$")
+  return base and (base:gsub("%%(%x%x)", function(h) return string.char(tonumber(h, 16)) end))
+end
+
+local function saved_keys()
+  local dir = U.dir()
+  if saved and saved.dir == dir then return saved.keys end
+  saved = { dir = dir, keys = {} }
+  for name, kind in vim.fs.dir(dir) do
+    local key = kind == "file" and key_of_file(name)
+    if key then saved.keys[key] = true end
+  end
+  return saved.keys
+end
+
+local function mark(key, has)
+  local keys = saved_keys()
+  if (keys[key] or false) == has then return end
+  keys[key] = has or nil
+  vim.schedule(function() pcall(function() require("t3.list").redraw() end) end)
+end
+
+--- The thread keys with an unsent reply (key -> true).
+function U.keys() return saved_keys() end
+
 local function lines_of(chat)
   if not (chat.ibuf and vim.api.nvim_buf_is_valid(chat.ibuf)) then return nil end
   return vim.api.nvim_buf_get_lines(chat.ibuf, 0, -1, false)
@@ -33,11 +63,11 @@ function U.save(chat)
   local file = file_for(chat.key)
   if vim.trim(table.concat(lines, "\n")) == "" then
     os.remove(file)
-    return
+    return mark(chat.key, false)
   end
   vim.fn.mkdir(U.dir(), "p")
   local ok, json = pcall(vim.json.encode, { key = chat.key, updated = os.date("!%Y-%m-%dT%H:%M:%SZ"), lines = lines })
-  if ok then pcall(vim.fn.writefile, { json }, file) end
+  if ok and pcall(vim.fn.writefile, { json }, file) then mark(chat.key, true) end
 end
 
 local function save_soon(chat)

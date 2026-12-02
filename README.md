@@ -84,8 +84,8 @@ machine/project · age`. A draft is kept on disk (`stdpath("state")/t3code-nvim/
 `vim.g.t3_drafts_dir`) as you type, so it survives closing Neovim; `<CR>` on it goes back to
 writing, `:w` starts the thread (and the draft goes), `d` discards it. One draft per machine and
 project: `N` on the same project opens it again.
-Rows read `◆ title … [machine/]project · 5m`, `zz` when snoozed. Machines that can't be read are
-listed at the bottom with the reason.
+Rows read `◆ title … [machine/]project · 5m`, `zz` when snoozed, `✎` when the thread's reply
+holds text you haven't sent. Machines that can't be read are listed at the bottom with the reason.
 
 | key | |
 |---|---|
