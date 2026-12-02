@@ -1,5 +1,5 @@
 -- The machine + project pairs new threads were last started on, newest first, kept in
--- stdpath("state")/t3-recent.json so `n` can offer them before the machine picker.
+-- stdpath("state")/t3-recent.json so `N` can offer them before the machine picker.
 local R = {}
 
 R.MAX = 3

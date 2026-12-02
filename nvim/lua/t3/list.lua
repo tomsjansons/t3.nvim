@@ -163,7 +163,7 @@ function L.render(st)
     hls[#hls + 1] = { #lines, #line - #meta, -1, "T3Meta" }
   end
   if #lines == 0 then
-    lines = { "", "  Nothing open. Press n to start a thread." }
+    lines = { "", "  Nothing open. Press N to start a thread." }
     hls[#hls + 1] = { 2, 0, -1, "T3Dim" }
   end
   local footer = {}
@@ -590,7 +590,7 @@ L.HELP = {
   " S                settle / unsettle",
   " z                snooze (T3's presets)",
   " a                show all (settled, snoozed)",
-  " n                new thread (kept under DRAFTS until :w starts it)",
+  " N                new thread (kept under DRAFTS until :w starts it)",
   " d                discard the draft under the cursor",
   " o                open in the browser",
   " A                answer its questions",
@@ -624,7 +624,7 @@ L.actions.help = function()
 end
 
 L.KEYS = {
-  ["<CR>"] = "open", l = "open", S = "settle", z = "snooze", a = "toggle_all", n = "new", o = "web",
+  ["<CR>"] = "open", l = "open", S = "settle", z = "snooze", a = "toggle_all", N = "new", o = "web",
   A = "answer", ["<C-s>"] = "stop", r = "retitle", t = "term", R = "refetch", ["g?"] = "help", d = "discard",
 }
 
