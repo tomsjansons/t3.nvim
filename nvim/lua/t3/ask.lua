@@ -282,9 +282,14 @@ local function form(req, on_done)
   map(buf, "n", "<S-Tab>", function() jump(-1) end)
   map(buf, { "n", "i" }, "<C-s>", function() vim.cmd("write") end)
   jump(1)
+  return win
 end
 
 -- ── entry ─────────────────────────────────────────────────────────────────────
+
+--- The run per thread key whose form is open: { queue, ids (request ids asked or queued),
+--- secrets, win }.
+A.active = {}
 
 --- requests: the `questions` event's list ({request_id, questions = {{id, header, question,
 --- options = {{label, description}}, multiSelect}}}).
@@ -293,25 +298,54 @@ end
 function A.run(chat, requests, opts)
   opts = opts or {}
   local secrets = opts.secrets or {}
+  local k = chat and chat.key or "demo"
+  local run = A.active[k]
+  if run then
+    -- a form for this thread is open already (asked twice: a replay of its states, A again,
+    -- …): queue only what it doesn't have, and go back to it
+    for _, r in ipairs(requests) do
+      if not run.ids[r.request_id] then
+        run.ids[r.request_id] = true
+        table.insert(run.queue, r)
+      end
+    end
+    if #run.secrets == 0 then run.secrets = secrets end
+    if run.win and api.nvim_win_is_valid(run.win) then api.nvim_set_current_win(run.win) end
+    return
+  end
   if #requests == 0 then
     if #secrets > 0 then return require("t3.secret").run(chat, secrets) end
     vim.notify("t3: nothing to answer (permission approvals need :T3Open)", vim.log.levels.INFO)
     return
   end
-  requests = vim.list_slice(requests, 1)
-  local req = table.remove(requests, 1)
-  form(req, function(answers)
-    if not answers then return end -- cancelled: the question stays open, A answers it later
-    local payload = next(answers) and answers or vim.empty_dict()
-    if opts.send then
-      opts.send(req, payload)
-    else
-      chat.client:request("answer", { key = chat.key, request_id = req.request_id, answers = payload }, function(err)
-        if err then vim.notify("t3: " .. proto.message_for(err), vim.log.levels.ERROR) end
-      end)
+  run = { queue = vim.list_slice(requests, 1), ids = {}, secrets = secrets }
+  for _, r in ipairs(run.queue) do run.ids[r.request_id] = true end
+  A.active[k] = run
+
+  local function step()
+    local req = table.remove(run.queue, 1)
+    if not req then
+      A.active[k] = nil
+      if #run.secrets > 0 then require("t3.secret").run(chat, run.secrets) end
+      return
     end
-    if #requests > 0 or #secrets > 0 then vim.schedule(function() A.run(chat, requests, opts) end) end
-  end)
+    run.win = form(req, function(answers)
+      if not answers then -- cancelled: the question stays open, A answers it later
+        A.active[k] = nil
+        return
+      end
+      local payload = next(answers) and answers or vim.empty_dict()
+      if opts.send then
+        opts.send(req, payload)
+      else
+        chat.client:request("answer", { key = chat.key, request_id = req.request_id, answers = payload }, function(err)
+          if err then vim.notify("t3: " .. proto.message_for(err), vim.log.levels.ERROR) end
+        end)
+      end
+      vim.schedule(step)
+    end)
+  end
+  step()
 end
 
 -- ── demo ──────────────────────────────────────────────────────────────────────

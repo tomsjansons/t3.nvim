@@ -422,9 +422,9 @@ T.test("n with one reachable machine skips the machine picker; :w launches, then
   vim.api.nvim_buf_set_lines(draft, 0, -1, false, { "fix the bug" })
   -- :T3Attach works in a draft too
   vim.cmd("stopinsert")
-  vim.api.nvim_win_set_cursor(app.reply_win, { 1, 0 })
+  vim.api.nvim_win_set_cursor(app.reply_win, { 1, 10 })
   vim.cmd("T3Attach " .. img)
-  T.eq(T.lines(draft), { "fix the bug", "![shot.png](" .. img .. ")", "" })
+  T.eq(T.lines(draft), { "fix the bug![shot.png](" .. img .. ")" })
   vim.cmd("write")
   T.wait(function() return T.notified(notes, "not started: timed out") end, "the failure")
   T.eq(vim.bo[draft].modified, true, "still unsent")
@@ -691,6 +691,47 @@ T.test("the shown thread turning needs_you asks, unless you are typing in its re
   chat_mod.redraw_bars(chat)
   T.ok(not vim.wo[app.reply_win].winbar:find("question"), "the bar is back")
   vim.cmd("stopinsert")
+end)
+
+T.test("asked twice for the same request (a replay of its states): one form, gone once answered", function()
+  local fake = start_app({ row("a", "needs_you") })
+  local states = { "running", "needs_you", "running", "needs_you" }
+  fake:on("thread.open", function(p, conn)
+    vim.schedule(function()
+      for i, st in ipairs(states) do
+        conn:event("state", { key = p.key, seq = i, state = st, glyph = "", label = st })
+      end
+    end)
+  end)
+  fake:on("questions", function(p, c)
+    vim.schedule(function()
+      c:event("questions", { key = p.key, seq = 9, requests = { { request_id = "r1", questions = {
+        { id = "q1", question = "Which?", options = { { label = "This" }, { label = "That" } } } } } } })
+    end)
+  end)
+  local function forms()
+    return vim.tbl_filter(function(w)
+      return vim.api.nvim_buf_get_name(vim.api.nvim_win_get_buf(w)):match("^t3://answer%-form/") ~= nil
+    end, vim.api.nvim_list_wins())
+  end
+  app.open("L:a", { focus = "chat" })
+  T.wait(function() return #fake:got("questions") == 2 end, "asked twice")
+  T.wait(function() return #forms() == 1 end, "a form")
+  T.sleep(50)
+  T.eq(#forms(), 1, "only one")
+  local w = forms()[1]
+  local buf = vim.api.nvim_win_get_buf(w)
+  local ls = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  for i, l in ipairs(ls) do
+    if l == "- [ ] That" then vim.api.nvim_buf_set_lines(buf, i - 1, i, false, { "- [x] That" }) end
+  end
+  vim.api.nvim_set_current_win(w)
+  vim.cmd("write")
+  T.wait(function() return last(fake, "answer") end, "the answer")
+  T.eq(last(fake, "answer"), { key = "L:a", request_id = "r1", answers = { q1 = "That" } })
+  T.sleep(50)
+  T.eq(#forms(), 0, "no form left")
+  T.eq(#fake:got("answer"), 1)
 end)
 
 T.test("need_login: the list says so, and :T3Login signs in", function()
