@@ -23,7 +23,8 @@ use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use t3code_nvim_follow::{Config, Follower, Meta as FMeta, Next, Phase, ReadError, ReadRequest, ThreadEvent};
-use t3code_nvim_model::{Env, Get, Obj, ThreadKey};
+use t3code_nvim_model::children::roll_up;
+use t3code_nvim_model::{Env, Get, Obj, State, ThreadKey};
 use t3code_nvim_proto::event::{Item, ItemEvent, KeySeq, Meta, Reset, StateEvent, Transition};
 use t3code_nvim_proto::request::{ThreadMore, ThreadOpen};
 use t3code_nvim_proto::response::More;
@@ -450,6 +451,38 @@ impl<Tz: TimeZone> Hub<Tz> {
         self.push(key, Stored::Ev(Event::error(Some((key.clone(), seq)), &e)));
     }
 
+    /// Tell the chat the thread's state: its own, rolled up with its children's
+    /// (`t3code_nvim_model::children`).
+    fn push_state(&mut self, key: &ThreadKey, state: State, detail: String, title: String) {
+        let state = roll_up(state, self.child_busy(key));
+        let seq = self.seq(key);
+        let s = state.style();
+        let ev = StateEvent {
+            key: key.clone(),
+            seq,
+            state,
+            glyph: s.glyph.into(),
+            label: s.label.into(),
+            detail,
+            title: Some(title),
+        };
+        self.push(key, Stored::Ev(Event::State(ev)));
+    }
+
+    /// A child of a followed thread started or ended: its chat gets the state again, when the
+    /// rollup changes it.
+    pub(crate) fn follow_state_again(&mut self, key: &ThreadKey) {
+        let Some(fl) = self.follows.get(key) else { return };
+        let Some(own) = fl.f.state() else { return };
+        if roll_up(own, true) == own {
+            return;
+        }
+        let detail =
+            if own == State::Running { fl.f.running_label().unwrap_or_default().to_string() } else { String::new() };
+        let title = fl.f.thread().s("title").unwrap_or("untitled").to_string();
+        self.push_state(key, own, detail, title);
+    }
+
     fn follow_event(&mut self, key: &ThreadKey, ev: ThreadEvent) {
         match ev {
             ThreadEvent::Header(m) => {
@@ -476,20 +509,7 @@ impl<Tz: TimeZone> Hub<Tz> {
                     );
                 }
             }
-            ThreadEvent::State { state, detail, title } => {
-                let seq = self.seq(key);
-                let s = state.style();
-                let ev = StateEvent {
-                    key: key.clone(),
-                    seq,
-                    state,
-                    glyph: s.glyph.into(),
-                    label: s.label.into(),
-                    detail,
-                    title: Some(title),
-                };
-                self.push(key, Stored::Ev(Event::State(ev)));
-            }
+            ThreadEvent::State { state, detail, title } => self.push_state(key, state, detail, title),
             ThreadEvent::Settled => {
                 let Some(fl) = self.follows.get_mut(key) else { return };
                 fl.poll_settled = true;

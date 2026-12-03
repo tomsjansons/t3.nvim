@@ -28,8 +28,9 @@ use serde_json::{json, Value};
 use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
+use t3code_nvim_model::children::{busy_parents, roll_up};
 use t3code_nvim_model::{
-    needs_pending, needs_tail, norm, obj, set_state, set_tail, tail_state, Env, Get, Obj, ThreadKey,
+    needs_pending, needs_tail, norm, obj, set_state, set_tail, tail_state, Env, Get, Obj, State, ThreadKey,
 };
 use t3code_nvim_proto::event::{EnvStatus, Envs, Threads, ThreadsDelta};
 use t3code_nvim_proto::Event;
@@ -434,7 +435,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             r.insert("project".into(), p.and_then(|p| p.s("title")).unwrap_or("").into());
             r.insert("project_root".into(), p.and_then(|p| p.get("workspaceRoot").cloned()).unwrap_or(Value::Null));
         }
-        e.rows = j.rows.clone();
+        e.rows = std::mem::take(&mut j.rows);
         e.error = None;
         e.legacy = j.legacy;
         e.skipped = j.skipped;
@@ -443,21 +444,22 @@ impl<Tz: TimeZone> Hub<Tz> {
         e.next_at = if std::mem::take(&mut e.refetch) { now } else { now + every };
         let coverage = if j.skipped > 0 {
             Coverage::Partial
-        } else if j.all && !j.legacy && (j.rows.len() as i64) < limit {
+        } else if j.all && !j.legacy && (e.rows.len() as i64) < limit {
             Coverage::Exhaustive
         } else {
             Coverage::Filtered
         };
+        let others = self.roll_up_children(id);
+        let rows = self.env_mut(id).map(|e| e.rows.clone()).unwrap_or_default();
         // the tail cache keeps only what this listing still has
-        let keep: std::collections::HashSet<(String, String, String)> = j
-            .rows
+        let keep: std::collections::HashSet<(String, String, String)> = rows
             .iter()
             .map(|r| (id.to_string(), r.st("threadId").to_string(), r.st("updatedAt").to_string()))
             .collect();
         self.tails.retain(|k, _| k.0 != id || keep.contains(k));
         self.pending.retain(|k, _| k.0 != id || keep.contains(k));
-        self.lifecycle_listing(id, &j.rows, coverage, j.all);
-        for r in &j.rows {
+        self.lifecycle_listing(id, &rows, coverage, j.all);
+        for r in rows.iter().chain(&others) {
             if let Ok(k) = ThreadKey::of(r) {
                 self.observe_row(&k, r);
             }
@@ -467,6 +469,52 @@ impl<Tz: TimeZone> Hub<Tz> {
         self.envs_broadcast();
         self.fill_cwds(id);
         self.env_tick();
+    }
+
+    /// Recompute [`Hub::busy_parents`] from every machine's rows and roll each row's state up
+    /// with it (`t3code_nvim_model::children`). Returns the rows of other machines than `id`
+    /// whose state changed (a child here started or ended for a parent there), and refreshes
+    /// the state the chat shows for followed threads whose children started or ended.
+    fn roll_up_children(&mut self, id: &str) -> Vec<Obj> {
+        let before: HashMap<(String, String), String> = self
+            .envs
+            .iter()
+            .flat_map(|e| {
+                e.rows
+                    .iter()
+                    .map(move |r| ((e.env.id.clone(), r.st("threadId").to_string()), r.st("state").to_string()))
+            })
+            .collect();
+        for r in self.envs.iter_mut().flat_map(|e| e.rows.iter_mut()) {
+            set_state(r);
+        }
+        let busy = busy_parents(self.envs.iter().flat_map(|e| e.rows.iter()));
+        let mut others = vec![];
+        for e in self.envs.iter_mut() {
+            for r in e.rows.iter_mut() {
+                let at = (e.env.id.clone(), r.st("threadId").to_string());
+                let own = State::parse(r.st("state")).unwrap_or(State::Idle);
+                let state = roll_up(own, busy.contains(&at));
+                r.insert("state".into(), state.as_str().into());
+                if e.env.id != id && before.get(&at).map(String::as_str) != Some(state.as_str()) {
+                    others.push(r.clone());
+                }
+            }
+        }
+        let flipped: Vec<ThreadKey> = busy
+            .symmetric_difference(&self.busy_parents)
+            .filter_map(|(env, tid)| ThreadKey::new(env, tid).ok())
+            .collect();
+        self.busy_parents = busy;
+        for key in flipped {
+            self.follow_state_again(&key);
+        }
+        others
+    }
+
+    /// Whether a child of the thread is busy.
+    pub(crate) fn child_busy(&self, key: &ThreadKey) -> bool {
+        self.busy_parents.contains(&(key.env().to_string(), key.thread().to_string()))
     }
 
     fn fetch_failed(&mut self, id: &str, err: ErrorInfo) {

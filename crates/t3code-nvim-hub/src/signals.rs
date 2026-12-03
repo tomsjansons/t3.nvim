@@ -80,7 +80,8 @@ impl<Tz: TimeZone> Hub<Tz> {
                 _ => drop(self.signals.last_at.insert(key.clone(), at)),
             }
         }
-        let state = State::parse(row.st("state")).unwrap_or_else(|| thread_state(row));
+        let own = State::parse(row.st("state")).unwrap_or_else(|| thread_state(row));
+        let state = t3code_nvim_model::children::roll_up(own, self.child_busy(key));
         let snap =
             Snapshot { state, run_id: row.s("latestRunId").map(String::from), title: row.s("title").map(String::from) };
         if self.signals.tracker.last(key) == Some(&snap) {
