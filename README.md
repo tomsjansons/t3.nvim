@@ -106,6 +106,10 @@ holds text you haven't sent. Machines that can't be read are listed at the botto
 
 States: ◆ needs you · ! limited · ✗ failed · ✓ done · ● working · ◌ waiting · ○ idle.
 
+◌ waiting: the turn ended but work it started goes on (background tasks, a thread it waits on,
+or a subagent or delegated thread still busy). Those child threads aren't listed; a finished
+parent shows them as waiting until the last one ends.
+
 ### Chat and reply
 
 - **Chat** (top): the transcript as read-only markdown (render-markdown etc. apply), following

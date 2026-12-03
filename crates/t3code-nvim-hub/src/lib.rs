@@ -183,6 +183,8 @@ pub struct Hub<Tz: TimeZone = Utc> {
     pub(crate) tails: HashMap<(String, String, String), Option<t3code_nvim_model::Tail>>,
     /// Open questions per `(env, thread, updatedAt)`, for rows the listing gives no count for.
     pub(crate) pending: HashMap<(String, String, String), i64>,
+    /// Threads with a busy child in the listings (`t3code_nvim_model::children`).
+    pub(crate) busy_parents: std::collections::HashSet<t3code_nvim_model::children::ThreadRef>,
     /// Where listed threads work (`crate::cwds`).
     pub(crate) cwds: cwds::Cwds,
     pub(crate) last_envs: Option<Vec<t3code_nvim_proto::event::EnvStatus>>,
@@ -218,6 +220,7 @@ impl<Tz: TimeZone> Hub<Tz> {
             envs: vec![],
             tails: HashMap::new(),
             pending: HashMap::new(),
+            busy_parents: Default::default(),
             cwds: Default::default(),
             last_envs: None,
             follows: BTreeMap::new(),

@@ -2393,3 +2393,113 @@ fn a_question_answered_elsewhere_is_read_again() {
     let eff = h.req_json(1, "questions", json!({"key": "L:t1"}));
     assert_eq!(the_questions(&eff), ["r-1", "r-2"]);
 }
+
+/// A child row: a subagent of `parent` on the same machine.
+fn subagent(tid: &str, parent: &str, status: &str, secs: i64) -> t3code_nvim_model::Obj {
+    let mut r = row(tid, status, "c1", t0() + chrono::Duration::seconds(secs));
+    r.insert("relationshipToParent".into(), "subagent".into());
+    r.insert("parentThreadId".into(), parent.into());
+    r
+}
+
+fn set_row(h: &mut H, env: &str, r: t3code_nvim_model::Obj) {
+    let rows = h.t3.threads.entry(env.into()).or_default();
+    match rows.iter_mut().find(|x| x["threadId"] == r["threadId"]) {
+        Some(x) => *x = r,
+        None => rows.push(r),
+    }
+}
+
+/// The listed rows' states by thread, from a `list.sub`.
+fn listed(h: &mut H, client: u64) -> Vec<(String, String)> {
+    let evs = events_to(&h.req_json(client, "list.sub", json!({})), client);
+    evs.iter()
+        .flat_map(|e| match e {
+            Event::Threads(Threads::Full { full }) => full.clone(),
+            _ => vec![],
+        })
+        .map(|r| (r["threadId"].as_str().unwrap_or("").to_string(), r["state"].as_str().unwrap_or("").to_string()))
+        .collect()
+}
+
+/// A parent whose turn ended while its subagent works lists as waiting, raises no "reply ready"
+/// until the child is done, and the child stays hidden.
+#[test]
+fn a_parent_waits_for_its_busy_children() {
+    let mut h = H::new();
+    h.t3.threads.insert("L".into(), vec![row("p", "running", "r1", t0()), subagent("c", "p", "running", 0)]);
+    h.envs(vec![local()]);
+    assert_eq!(inbox(&h.serve()), ["track L:p", "signal L:p TurnStart"]);
+    h.connect(1, Role::Main);
+    assert_eq!(listed(&mut h, 1), [("p".to_string(), "running".to_string())]);
+
+    set_row(&mut h, "L", row("p", "completed", "r1", t0() + chrono::Duration::seconds(10)));
+    h.advance(3);
+    assert!(inbox(&h.serve()).is_empty(), "the parent still works through its child");
+    assert_eq!(listed(&mut h, 1), [("p".to_string(), "waiting".to_string())]);
+
+    set_row(&mut h, "L", subagent("c", "p", "completed", 20));
+    h.advance(3);
+    assert_eq!(inbox(&h.serve()), ["signal L:p TurnEnd(true)", "signal L:p NeedsYou(reply ready)"]);
+    assert_eq!(listed(&mut h, 1), [("p".to_string(), "done".to_string())]);
+}
+
+/// A failed parent stays failed, whatever its children do.
+#[test]
+fn a_failed_parent_is_not_rolled_up() {
+    let mut h = H::new();
+    h.t3.threads.insert("L".into(), vec![row("p", "failed", "r1", t0()), subagent("c", "p", "running", 0)]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    assert_eq!(listed(&mut h, 1), [("p".to_string(), "failed".to_string())]);
+}
+
+/// A `delegate_task` child on another machine names its parent in `delegatedFrom`.
+#[test]
+fn a_delegated_child_on_another_machine_holds_its_parent() {
+    let mut h = H::new();
+    h.t3.threads.insert("L".into(), vec![row("p", "completed", "r1", t0())]);
+    let mut c = row("c", "running", "c1", t0());
+    c.insert("delegatedFrom".into(), json!({"environmentId": "L", "threadId": "p", "title": "title p"}));
+    h.t3.threads.insert("R".into(), vec![c.clone()]);
+    h.envs(vec![local(), remote()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    let rows = listed(&mut h, 1);
+    assert!(rows.contains(&("p".to_string(), "waiting".to_string())), "{rows:?}");
+
+    c.insert("status".into(), "completed".into());
+    c.insert("updatedAt".into(), (t0() + chrono::Duration::seconds(30)).to_rfc3339().into());
+    set_row(&mut h, "R", c);
+    h.advance(120);
+    h.serve();
+    let rows = listed(&mut h, 1);
+    assert!(rows.contains(&("p".to_string(), "done".to_string())), "{rows:?}");
+}
+
+/// The open chat of a finished parent shows it working while a child starts, and done again
+/// when the child ends.
+#[test]
+fn an_open_parent_shows_its_children_working() {
+    let mut h = H::new();
+    h.t3.threads.insert("L".into(), vec![row("p", "completed", "r1", t0())]);
+    h.t3.items.insert(key("L", "p"), vec![item("a", 0, "assistant_message", "started a child")]);
+    h.envs(vec![local()]);
+    h.serve();
+    h.connect(1, Role::Main);
+    let states = |evs: &[Event]| -> Vec<State> {
+        evs.iter().filter_map(|e| if let Event::State(s) = e { Some(s.state) } else { None }).collect()
+    };
+    let mut eff = h.req_json(1, "thread.open", json!({"key": "L:p"}));
+    eff.extend(h.serve());
+    assert_eq!(states(&events_to(&eff, 1)), [State::Done]);
+
+    set_row(&mut h, "L", subagent("c", "p", "running", 5));
+    h.advance(3);
+    assert_eq!(states(&events_to(&h.serve(), 1)), [State::Waiting]);
+
+    set_row(&mut h, "L", subagent("c", "p", "completed", 10));
+    h.advance(3);
+    assert_eq!(states(&events_to(&h.serve(), 1)), [State::Done]);
+}

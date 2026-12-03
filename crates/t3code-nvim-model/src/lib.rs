@@ -4,6 +4,7 @@
 //! argument and time zones as a generic [`chrono::TimeZone`], so the board, the bridge and (later)
 //! the daemon's sans-IO hub all share one tested definition of what a thread's state is, which
 //! threads the list shows, and when a snooze preset wakes.
+pub mod children;
 pub mod json;
 pub mod key;
 pub mod list;

@@ -10,7 +10,7 @@ use t3code_nvim_model::list::is_snoozed;
 use t3code_nvim_model::requests::{request_ids, request_questions};
 use t3code_nvim_model::snooze::{parse_span, resolve_all};
 use t3code_nvim_model::text::one_line;
-use t3code_nvim_model::{obj, Get, Obj, ThreadKey};
+use t3code_nvim_model::{obj, Get, Obj, State, ThreadKey};
 use t3code_nvim_proto::event::PendingRequest;
 use t3code_nvim_proto::request::MAX_FILES;
 use t3code_nvim_proto::request::{Launch, Role, Send, Snooze, SnoozeWhen, Viewing};
@@ -208,6 +208,9 @@ impl<Tz: TimeZone> Hub<Tz> {
             _ => drop(row.insert("snoozedUntil".into(), Value::Null)),
         }
         t3code_nvim_model::set_state(row);
+        let own = State::parse(row.st("state")).unwrap_or(State::Idle);
+        let busy = self.busy_parents.contains(&(key.env().to_string(), key.thread().to_string()));
+        row.insert("state".into(), t3code_nvim_model::children::roll_up(own, busy).as_str().into());
         self.list_broadcast();
     }
 
